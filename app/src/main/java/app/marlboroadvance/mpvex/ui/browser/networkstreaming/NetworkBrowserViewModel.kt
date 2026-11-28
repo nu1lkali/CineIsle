@@ -1698,12 +1698,16 @@ class NetworkBrowserViewModel(
    * 交给 `VerticalFeedActivity` 自己管「滑到哪放哪」。取片范围、数量口径与
    * [playRandomVideos] 完全共用（同一个 `randomPlayCount` 设置项）。
    *
+   * @param startPath 抽片起点；null = 本页当前目录（顶栏 ⋮ 菜单的语义）。
+   *   文件夹长按菜单传**被长按的那层**，于是「从哪个文件夹长按就从哪个文件夹播」，
+   *   不必先点进去再开播放；穿透与否仍由 [drillDown] 决定，与顶栏开关同一口径。
    * @param onPartial 抽不满时回调（实际条数, 目标条数, 已扫目录数, 是否被时间预算掐停）
    *   —— 口径同 [playRandomVideos]：静默少给会被当成 bug
    * @param onEmpty 抽不到视频时回调，调用方负责 toast
    */
   fun startFeedPlayback(
     drillDown: Boolean = false,
+    startPath: String? = null,
     onPartial: (found: Int, want: Int, scannedDirs: Int, timedOut: Boolean) -> Unit =
       { _, _, _, _ -> },
     onEmpty: () -> Unit = {},
@@ -1718,7 +1722,7 @@ class NetworkBrowserViewModel(
       val feed = NetworkFeedLauncher.collectVideos(
         repository = repository,
         connection = connection,
-        startPath = currentPath,
+        startPath = startPath ?: currentPath,
         want = limit,
         drillDown = drillDown,
       )

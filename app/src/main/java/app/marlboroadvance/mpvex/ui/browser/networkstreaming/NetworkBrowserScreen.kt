@@ -210,6 +210,9 @@ import kotlin.math.roundToInt
  *   连播）、**穿透子文件夹**（勾选项，作用于随机播放视频、视界流、随机播放图片三项）、
  *   视图切换，全部收在竖三点里
  *   —— 顶栏常驻图标只有「更多 / 搜索 / 设置」，宽度留给文件夹标题。
+ * - **文件夹长按菜单**：属性 / 下载 / 收藏之外，目录项多一项「视界流播放」——
+ *   从被长按的那层起抽片，与顶栏同名项共用链路；可写协议下另有「上传文件到此目录」，
+ *   把本地文件直接送进这一层。文件项不出现这两项。
  * - **视频点击即播**：不起详情页，直接走 mpv 队列播放（[NetworkBrowserViewModel.playVideos]）。
  * - **照片点击进查看器**：[NetworkPhotoViewerScreen]（缩放 / 保存 / 幻灯片）。
  */
@@ -420,8 +423,11 @@ data class NetworkBrowserScreen(
     // 并修掉它几处边界问题，见 [PathNavigatorSheet] 的 KDoc。
     var showPathNavigator by remember { mutableStateOf(false) }
 
-    // 上传面板（本地文件 / 文件夹 → AList 当前目录）。只有支持写操作的协议给入口。
+    // 上传面板（本地文件 / 文件夹 → AList 目录）。只有支持写操作的协议给入口。
     var showUpload by remember { mutableStateOf(false) }
+    // 上传落点：null = 本页当前目录（顶栏 ⋮ 菜单的语义）；文件夹长按入口填
+    // 「被长按目录的 路径 to 显示名」，于是上传直接落到那个文件夹里。
+    var uploadTargetDir by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // 当前（或最近一次）上传批次：底栏那条「最小化进度」读它。
     // 队列是进程级的，所以面板关掉、甚至离开这一页，这个值照样在更新。
@@ -1132,6 +1138,7 @@ data class NetworkBrowserScreen(
                       showOverflowMenu = false
                       // 没有「所有文件访问权限」也照开：面板自己有授权引导，
                       // 直接把用户送进面板比先弹一句 toast 再让他重进一次顺。
+                      uploadTargetDir = null
                       showUpload = true
                     },
                   )
@@ -1628,6 +1635,34 @@ data class NetworkBrowserScreen(
                 toast(if (added) "已收藏「${target.name}」" else "已取消收藏「${target.name}」")
               }
             },
+            // 视界流播放：长按只决定**起点**（被长按的目录，不是当前页那一层），
+            // 其余与顶栏 ⋮ 菜单逐项一致 —— 穿透与否完全跟随同一个偏好开关，
+            // 开了才递归子文件夹，关了就只抽这一层；数量口径与起播链路也共用。
+            onFeedPlayback = {
+              actionTarget = null
+              if (drillDown) toast("正在抽取视频…")
+              viewModel.startFeedPlayback(
+                drillDown = drillDown,
+                startPath = target.path,
+                onPartial = { found, want, scanned, timedOut ->
+                  val tail = if (timedOut) "（已达时间上限）" else ""
+                  toast("抽取完成：视频 $found/$want，扫描目录 $scanned 个$tail")
+                },
+                onEmpty = {
+                  toast(
+                    if (drillDown) "「${target.name}」及其子文件夹里没有视频"
+                    else "「${target.name}」里没有视频"
+                  )
+                },
+              )
+            },
+            // 本地文件 → 被长按的这一层：面板仍挂在页面顶层（菜单一收就出组合），
+            // 这里只把落点换成 target 并打开它。
+            onUploadHere = {
+              actionTarget = null
+              uploadTargetDir = target.path to target.name
+              showUpload = true
+            },
             onRename = {
               actionTarget = null
               renameTarget = target
@@ -1816,11 +1851,18 @@ data class NetworkBrowserScreen(
       // 放在这里而不是顶栏菜单内部：菜单一旦收起就会被移出组合，
       // 挂在里面的 ModalBottomSheet 会跟着消失（菜单点击的第一帧就崩）。
       if (showUpload) {
+        // 两个入口共用同一面板，差别只在落点：顶栏 ⋮ 菜单 = 本页目录，
+        // 文件夹长按 = 被长按的目录。关面板时清掉目标，避免下次从顶栏进来
+        // 还落到上一次长按的文件夹里。
+        val destination = uploadTargetDir ?: (currentPath to dirTitle)
         NetworkUploadSheet(
           connectionId = connectionId,
-          targetDir = currentPath,
-          targetLabel = dirTitle,
-          onDismiss = { showUpload = false },
+          targetDir = destination.first,
+          targetLabel = destination.second,
+          onDismiss = {
+            showUpload = false
+            uploadTargetDir = null
+          },
         )
       }
 
@@ -1991,6 +2033,10 @@ private fun NetworkFileActionMenu(
   onDownload: () -> Unit,
   /** 收藏 / 取消收藏这个目录。**只对目录出现**，且不受 [canWrite] 限制 */
   onToggleFavorite: () -> Unit,
+  /** 视界流播放：从这一个目录起抽片。**只对目录出现**，与顶栏 ⋮ 菜单同一条链路 */
+  onFeedPlayback: () -> Unit,
+  /** 上传本地文件到这一个目录。**只对目录出现**，且只在可写协议下显示 */
+  onUploadHere: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
   /** 复制 / 移动到另一个远程目录（走目标目录选择器） */
@@ -2045,6 +2091,15 @@ private fun NetworkFileActionMenu(
         },
         onClick = onToggleFavorite,
       )
+      // ── 视界流播放 ──
+      // 与顶栏 ⋮ 菜单里的同名项共用 [NetworkBrowserViewModel.startFeedPlayback]、
+      // 同一数量口径与穿透开关；差别只在起点：这里从**被长按的目录**开始，
+      // 不必先点进去再开播。文件不挂这一项（视界流的单位是「一批视频」）。
+      DropdownMenuItem(
+        text = { Text("视界流播放") },
+        leadingIcon = { Icon(VideoFeedIcon, contentDescription = null) },
+        onClick = onFeedPlayback,
+      )
     }
     if (canWrite) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -2068,6 +2123,16 @@ private fun NetworkFileActionMenu(
         },
         onClick = onMoveTo,
       )
+      // 「上传到远程」的目录版：与顶栏 ⋮ 菜单共用 NetworkUploadSheet，
+      // 只是落点换成被长按的这一层（见调用处 uploadTargetDir）。
+      // 文件项不挂 —— 「传到此目录」对文件没有意义。
+      if (file.isDirectory) {
+        DropdownMenuItem(
+          text = { Text("上传文件到此目录") },
+          leadingIcon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
+          onClick = onUploadHere,
+        )
+      }
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
       DropdownMenuItem(
         text = { Text(stringResource(R.string.i18n_rename)) },
