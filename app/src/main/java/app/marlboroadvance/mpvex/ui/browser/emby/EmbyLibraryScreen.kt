@@ -930,10 +930,12 @@ data class EmbyLibraryScreen(
     // 此时搜索只该在这份本地数据上做名字匹配（见下面的 localSearch），不该再问服务端。
     // 而一旦把搜索词算进 key，一敲字就换一个新桶，扫完那份数据在重组时就被丢掉了 ——
     // 只剩「再向服务端要一小截」这条路，于是出现「筛选里有、搜索却搜不到」。
-    val cacheKey = "$libraryId|${category.name}|$sortBy|$sortOrder|" +
-      // 继承来的档位与主动选的同档位**查询口径不同**（见 folderDiveRecursive），
-      // 不进 key 会让两种页面互相复用同一桶缓存 —— 一边是这一层，一边是整个子树。
-      "inh=${if (categoryInherited) 1 else 0}|" +
+    // 「查询口径」= 除了排序项 / 升降序之外，决定这一页到底在查什么的一切。
+    // 单独抽出来是因为：排序只是同一批数据的另一个顺序，而下面那条「重拉回空就用
+    // 上一份数据本地重排兜底」必须能判断「这次重载是不是只换了排序」。
+    // 继承来的档位与主动选的同档位**查询口径不同**（见 folderDiveRecursive），
+    // 不进 key 会让两种页面互相复用同一桶缓存 —— 一边是这一层，一边是整个子树。
+    val querySignature = "inh=${if (categoryInherited) 1 else 0}|" +
       "${if (chineseSubsOnly) "" else searchQuery}|" +
       // 筛选段的格式与旧实现逐字节一致（见 EmbyLibraryFilterUiState.cacheSignature）：
       // 标记配置、搜索筛选、搜索范围都参与 key，浏览态不能因为这次重构而丢缓存。
@@ -942,6 +944,9 @@ data class EmbyLibraryScreen(
         searchFilterNames = searchFilters.map { it.name }.sorted().joinToString(","),
         searchScope = if (searchQuery.isNotBlank() && searchLocalOnly) 1 else 0,
       )
+    val cacheKey = "$libraryId|${category.name}|$sortBy|$sortOrder|$querySignature"
+    // 同一批数据（只差排序）的口径串：用来认「上一份非空结果和这次查询是不是同一批」。
+    val sortAgnosticKey = "$libraryId|${category.name}|$querySignature"
     val cachedEntry = remember(cacheKey) { EmbyLibraryCache.get(cacheKey) }
 
     // 搜索路径不从这里起值：搜索的「退出再进」由上面的快照（词+结果+滚动位置）回放，
@@ -1042,10 +1047,22 @@ data class EmbyLibraryScreen(
      * 只在浏览态更新（搜索态一律不碰），按 libraryId 重置 —— 换目录就是另一层了。
      */
     var layerItems by remember(libraryId) { mutableStateOf(emptyList<EmbyItem>()) }
+    /**
+     * [layerItems] 是在哪个「查询口径」下取的（见 [sortAgnosticKey]）。
+     *
+     * 它比 cacheKey 少了排序项与方向 —— 因为排序换的是「同一批数据的另一个顺序」。
+     * 有了它，[load] 才能判断「这次整批重拉回空，是不是只换了排序」：
+     * 是的话就把这份数据按新方向本地重排顶上，绝不让眼前有内容的列表变空。
+     * 换了分类 / 筛选 / 搜索词就不匹配了，那时该空就空，不拿旧数据糊。
+     */
+    var layerItemsKey by remember(libraryId) { mutableStateOf<String?>(null) }
     // 浏览态每落一批数据就记一次；搜索态**不碰**（那时 items 装的是搜索命中，不是这一层）。
     // 不用 `remember(items)`：那会在 cacheKey 变化时跟着丢，就失去意义了。
-    LaunchedEffect(items, searchQuery) {
-      if (searchQuery.isBlank() && items.isNotEmpty()) layerItems = items
+    LaunchedEffect(items, searchQuery, sortAgnosticKey) {
+      if (searchQuery.isBlank() && items.isNotEmpty()) {
+        layerItems = items
+        layerItemsKey = sortAgnosticKey
+      }
     }
     // 正在跑的扫描任务：换筛选条件 / 退出页面时取消，避免旧扫描继续拉数据
     val scanJob = remember { mutableStateOf<Job?>(null) }
@@ -1191,15 +1208,28 @@ data class EmbyLibraryScreen(
     // MediaTypes 按媒体形态筛（Video），IsFolder=false 把「本身不能播」的容器整体挡掉。
     // 「文件夹」「合集」分类要的就是容器，所以那两种分类不传。
     val effectiveMediaTypes: List<String>? = when {
-      // 内容原样：视频（Video）和照片（Photo）两种形态都要，传了就成了二选一
+      // ── 穿透模式（文件夹 + 全部）──
+      // 这一档的语义是「把这个子树里的**内容**摊平给我看」，容器一个都不要。
+      // 所以必须显式只要 Video / Photo —— **不能**沿用下面 contentAsIs 的 null。
+      // 之前正是这里漏了：剧集库里 `mediaTypesFor` 会把 tvshows 判成 null（「顶层是
+      // Series」，那个判断是为**库根**写的），再加上 contentAsIs 的 IsFolder=null，
+      // 这个请求等于在说「什么都行」。服务端于是把子目录 / Series / Season 和 Episode
+      // 一起算进 TotalRecordCount、一起塞进每一页：总数显示 1863，本地剔完只剩几十个；
+      // 某一页恰好全是容器时更是整页被剔空 —— 就是「这一层没有可播放的内容」。
+      // 总数、分页、顺序三件事都是从这个参数起错的，只能在请求这一层修。
+      folderDiveRecursive -> listOf("Video", "Photo")
+      // 内容原样：视频（Video）和照片（Photo）两种形态都要，只传一个就成了二选一
       contentAsIs -> null
       category == EmbyCategory.FOLDER || category == EmbyCategory.BOXSET -> null
       else -> mediaTypesFor(collectionType, includeItemTypes)
     }
     // 「内容原样」档**不传 IsFolder**：文件夹 / 相册这些容器本身就是要显示、
     // 要被点进去的卡片，传 false 会把它们全挡掉（那正是「点进文件夹一片空」的成因）。
-    // 其余情况沿用老口径：effectiveMediaTypes 有值就说明只要媒体本体，挡掉容器。
+    // 穿透模式是例外：它摆的就是摊平后的内容，容器不该作为卡片出现 ——
+    // 而 IsFolder=false 是 Emby 官方口径里最硬的一道闸（ExcludeItemTypes 只按类型名筛，
+    // 兼容层经常整个忽略），必须显式传。
     val effectiveIsFolder: Boolean? = when {
+      folderDiveRecursive -> false
       contentAsIs -> null
       effectiveMediaTypes == null -> null
       else -> false
@@ -1365,7 +1395,9 @@ data class EmbyLibraryScreen(
         } catch (e: Throwable) {
           isScanning = false
           isLoading = false
-          error = e.message ?: "加载失败"
+          // 空串也算「没消息」：`error != null` 会走错误卡，但文案为空的卡片
+          // 看起来就是一片空白（用户只会说「变空了」）。宁可回落到默认文案。
+          error = e.message?.takeIf { it.isNotBlank() } ?: "加载失败"
         }
       }
     }
@@ -1506,6 +1538,20 @@ data class EmbyLibraryScreen(
       }.onSuccess { page ->
         // 已被更新的加载接替：本次结果过期，整批丢弃（历史记录也不要记）
         if (gen != loadGeneration) return@onSuccess
+        // 诊断（每次整批重拉一行，低频）：穿透模式下把「请求参数 / 服务端给了多少 /
+        // 其中多少个是容器」记下来。这三个数字一旦长期背离（比如 1863 vs 几十，
+        // 且 containers 占比很高），就说明服务端没按 IsFolder / MediaTypes 过滤 ——
+        // 那要换的是策略（客户端全量扫描），不是继续调参数。留着这行省得下次再猜。
+        if (folderDiveRecursive && reset) {
+          android.util.Log.w(
+            "EmbyLibraryDive",
+            "parent=$libraryId sort=$serverSortBy/$sortOrder recursive=$recursive" +
+              " isFolder=$effectiveIsFolder mediaTypes=$effectiveMediaTypes" +
+              " exclude=${effectiveExclude?.joinToString("/")}" +
+              " serverItems=${page.items.size} serverTotal=${page.totalCount}" +
+              " containers=${page.items.count { isFolderLike(it) }}",
+          )
+        }
         // 搜索命中才记历史：一个字都没查到的词记下来只会污染列表；
         // 键盘上显式按「搜索」的那次在上面的 keyboardActions 里已经记过了。
         // 记进当前服务器名下（server 为空时本次搜索根本不会发起，这里防御性跳过）
@@ -1515,6 +1561,8 @@ data class EmbyLibraryScreen(
             searchHistoryRepository.record(historyServerId, searchQuery)
           }
         }
+        // 这一趟结果要不要写进缓存（空页不写，见下面 else 分支末尾的说明）
+        var skipCache = false
         if (chineseSubsOnly) {
           // 搜索结果本身就是完整的一批（/Items?SearchTerm 一次性给完），直接筛。
           // 筛选 + 排序一起在后台线程做完，回到主线程只进行一次赋值 —— 统一渲染，没有中间态。
@@ -1529,26 +1577,65 @@ data class EmbyLibraryScreen(
           totalCount = sorted.size
         } else {
           val beforeSize = items.size
-          items = if (reset) {
-            page.items
+          // ── 整批重拉回空 ⇒ 用「同一批数据」的上一份快照本地重排顶上 ──
+          // 用户反馈：「全部」里明明有内容，升降序切一下就显示「没东西」。
+          // 那条路径上唯一变的就是 SortBy / SortOrder —— 请求参数几乎一样，只是服务端
+          // 对某个排序组合回了个空页（或者只回了容器，被 visibleItems 那层过滤剔干净）。
+          // 拿空页去覆盖眼前这份有内容的列表，是这条链路上最不该发生的一步：
+          // 数据「有没有」不该由一次重排的成败决定。
+          //
+          // 兜底条件卡得很死：必须是同一口径（只差排序）且手上确有非空快照。
+          // 换了分类 / 筛选 / 搜索词就是另一批数据，该空就空 —— 绝不用旧数据糊上去。
+          val sortOnlyReload = layerItemsKey != null &&
+            layerItemsKey == sortAgnosticKey && layerItems.isNotEmpty()
+          val fallbackItems = if (reset && page.items.isEmpty() && sortOnlyReload) {
+            // 排序是纯 CPU 活：几百上千条比较不该压在主线程上
+            withContext(Dispatchers.Default) {
+              applyClientSort(layerItems, sortBy, sortOrder)
+            }
           } else {
-            // 分页时按 Id 去重后追加。⚠️ 必须用 HashSet —— 老写法
-            // `items.none { it.Id == new.Id }` 是 O(n×页大小)：大库翻深之后
-            // 每页要把整份列表比一遍，全在主线程，越翻越卡。
-            val seen = items.mapTo(HashSet()) { it.Id ?: it.Name ?: "" }
-            items + page.items.filter { seen.add(it.Id ?: it.Name ?: "") }
+            null
+          }
+          items = when {
+            fallbackItems != null -> fallbackItems
+            reset -> page.items
+            else -> {
+              // 分页时按 Id 去重后追加。⚠️ 必须用 HashSet —— 老写法
+              // `items.none { it.Id == new.Id }` 是 O(n×页大小)：大库翻深之后
+              // 每页要把整份列表比一遍，全在主线程，越翻越卡。
+              val seen = items.mapTo(HashSet()) { it.Id ?: it.Name ?: "" }
+              items + page.items.filter { seen.add(it.Id ?: it.Name ?: "") }
+            }
           }
           // ── 分类标注（不筛）──
           // 服务端已经随这一页把 Path / MediaSources 给回来了，这里只是在后台线程
           // 拿现成字段扫一遍标记，不发请求、不动 items，只往 chineseHits 里记 itemId。
           // reset 时整批替换（换了库 / 排序 / 筛选就是另一批结果），续页时合并。
-          val pageHits = withContext(Dispatchers.Default) {
-            annotateChineseSubtitles(page.items)
+          // 走了兜底就保留原来那份标记：兜底列表就是原来那批条目，角标不该整片消失。
+          if (fallbackItems == null) {
+            val pageHits = withContext(Dispatchers.Default) {
+              annotateChineseSubtitles(page.items)
+            }
+            chineseHits = if (reset) pageHits else chineseHits + pageHits
           }
-          chineseHits = if (reset) pageHits else chineseHits + pageHits
-          // 游标按**服务端给了多少**推进，与本地去重结果无关
-          if (reset) consumedCount = page.items.size else consumedCount += page.items.size
-          totalCount = page.totalCount
+          when {
+            // 服务端这趟一条都没给：游标对齐这份兜底数据，续页条件
+            // （consumedCount < totalCount）自然失效 —— 否则会拿 StartIndex=0
+            // 反复重拉同一个空页。数量行也跟着显示这份兜底数据的条数。
+            fallbackItems != null -> {
+              consumedCount = fallbackItems.size
+              totalCount = fallbackItems.size
+            }
+            // 游标按**服务端给了多少**推进，与本地去重结果无关
+            reset -> {
+              consumedCount = page.items.size
+              totalCount = page.totalCount
+            }
+            else -> {
+              consumedCount += page.items.size
+              totalCount = page.totalCount
+            }
+          }
           // ── 继承来的「文件夹」在本层没东西可钻 ⇒ 自动落到「全部」──
           // 「文件夹」这一档只查容器（Folder / CollectionFolder / UserView / PhotoAlbum），
           // 所以「返回 0 条」= 这一层一个子目录都没有。此时继续停在「文件夹」页上就是一片空，
@@ -1563,6 +1650,7 @@ data class EmbyLibraryScreen(
           // 落回「全部」时**保持** `categoryInherited = true`：本页的「全部」仍是
           // 「这一层装什么铺什么」，不触发穿透递归（这一层既然没有子目录，递归也没有意义）。
           if (
+            fallbackItems == null &&
             reset && category == EmbyCategory.FOLDER && categoryInherited &&
             !autoFellBackToAll && !hasActiveFilter && searchQuery.isBlank() &&
             page.items.isEmpty() && page.totalCount <= 0
@@ -1582,8 +1670,12 @@ data class EmbyLibraryScreen(
           if (!reset && (page.items.isEmpty() || items.size == beforeSize)) {
             totalCount = consumedCount
           }
+          // 空页不进缓存：这一趟的「空」很可能只是一次抽风（换个排序就好、或者重试就好）。
+          // 写进缓存会让「切回原来的排序」也拿不到东西 —— 用户反馈的「切回来还是空」
+          // 正是这么来的。空页重拉的成本只有一次请求，比留一桶空缓存划算。
+          skipCache = reset && page.items.isEmpty() && fallbackItems == null
         }
-        cacheItems()
+        if (!skipCache) cacheItems()
         // 整批替换（reset）之后要停在第一条。
         // 这一步放在数据落位**之后**才可靠：触发方的 LaunchedEffect 是在请求发出之前跑的，
         // 那时新数据还没到，归位会被 LazyGrid 的「按 key 把原第一条重新定位」抵掉 ——
@@ -1614,7 +1706,7 @@ data class EmbyLibraryScreen(
           load(reset = true)
           return@onFailure
         }
-        error = e.message ?: "加载失败"
+        error = e.message?.takeIf { it.isNotBlank() } ?: "加载失败"
       }
       // 过期请求不碰 isLoading：收尾交给当前那次加载
       if (gen == loadGeneration) isLoading = false
@@ -1803,6 +1895,33 @@ data class EmbyLibraryScreen(
     // 命中集已经扫完在本地，搜索只是它的子集筛选，全程零请求
     // （配套的三处：cacheKey 不含搜索词、load() 早退、下面这条名字过滤）
     val localSearch = chineseSubsOnly && searchQuery.isNotBlank()
+    // 这一页里有没有「能播的东西」（非容器）。
+    //
+    // 用途只有一个，但很关键：穿透模式要把容器整体剔掉（子目录已经就地展平，再摆目录卡片
+    // 就是重复入口）。可这个剔法有个致命前提 —— **服务端真的把子目录里的内容展开了**。
+    // 兼容层不认 `Recursive` / `ExcludeItemTypes` 时，它只会把这一层的子目录原样给回来；
+    // 于是「一条都不剩」，用户看到的就是「全部 里没东西」。而数据其实好端端地摆在
+    // 这一层：那些目录点进去就有。所以整页全是容器时不能再剔（见下面的过滤链）。
+    val pageHasPlayable = remember(items) {
+      items.any { item ->
+        val t = item.Type
+        val container = isFolderLike(item) ||
+          t.equals("PhotoAlbum", ignoreCase = true) ||
+          t.equals("Series", ignoreCase = true) ||
+          t.equals("Season", ignoreCase = true)
+        !container
+      }
+    }
+    // 服务端没认「只要内容」时的让步开关：穿透模式 + 整页全是容器。
+    //
+    // 这一页既然一条可播的都没有，就说明 `IsFolder=false` / `ExcludeItemTypes` /
+    // `MediaTypes` 至少有一个被服务端忽略了 —— 它只把这一层的子目录原样给回来。
+    // 这种时候所有「剔容器」的刀（`effectiveExclude` 那条、`contentAsIs` 那条、
+    // 未知库那条）都必须收手，否则一条不剩，屏幕上就是「这一层没有可播放的内容」。
+    // 把目录卡片显示出来，至少点得进去 —— 比空白有用得多。
+    // ⚠️ v368 只收手了 contentAsIs 那一刀，`effectiveExclude` 那条仍在前面剔，
+    //    所以整页全容器时照样是空。这三处必须一起让路，这就是上一版没生效的原因。
+    val releaseContainers = folderDiveRecursive && !pageHasPlayable
     // 整份过滤链必须 remember：这是 5 遍 O(n)（含 distinctBy 建 HashSet），
     // 不记忆的话**每次重组**（滚动、扫描进度文字、红心快照……都会触发）都对整个
     // items 重跑一遍 —— 大库翻深之后主线程全耗在这上面，界面发涩、像卡死。
@@ -1818,6 +1937,8 @@ data class EmbyLibraryScreen(
       contentAsIs,
       // 穿透模式下容器要整体滤掉（见下），换模式必须重算
       folderDiveRecursive,
+      // 上面那条「整页全是容器就别剔」的判据
+      pageHasPlayable,
       // 「仅本目录」参与的是下面那条本地搜索的范围判断，必须一起当依赖
       searchLocalOnly,
       libraryId,
@@ -1868,7 +1989,9 @@ data class EmbyLibraryScreen(
           // effectiveExclude 里通常就写着 FOLDER_TYPES（「全部」视图要挡掉容器），
           // 搜索态也要为文件夹让开这一刀，否则上面的白名单放行等于白放。
           if (type != null) {
-            if (!isFolderHit && effectiveExclude?.any { it.equals(type, ignoreCase = true) } == true) {
+            if (!isFolderHit && !releaseContainers &&
+              effectiveExclude?.any { it.equals(type, ignoreCase = true) } == true
+            ) {
               return@filter false
             }
             if (!isPersonHit && !isFolderHit &&
@@ -1900,7 +2023,12 @@ data class EmbyLibraryScreen(
             // 容器本身不再作为卡片出现 —— 否则「4 个文件夹 + 它们下面全部视频」混排，
             // 用户看到的仍是一堆重复入口。要浏览目录结构请切「文件夹」分类。
             // 服务端也传了 ExcludeItemTypes 做同一件事，这里是兼容层不认参数时的兜底。
-            if (folderDiveRecursive && isContainer && !isFolderHit) return@filter false
+            // ⚠️ 但**整页全是容器**时这一刀必须收手（[releaseContainers]）：那说明
+            //    服务端根本没展开子树，只是把这一层的子目录原样给回来了。再剔就一条不剩，
+            //    于是「全部 里有内容、切个排序就变空」。留着这些目录卡片，至少点得进去。
+            if (folderDiveRecursive && isContainer && !isFolderHit && !releaseContainers) {
+              return@filter false
+            }
             val isPhoto = type.equals("Photo", ignoreCase = true) ||
               mediaType?.equals("Photo", ignoreCase = true) == true
             val isVideoLike = mediaType?.equals("Video", ignoreCase = true) == true ||
@@ -1914,7 +2042,9 @@ data class EmbyLibraryScreen(
           if (type != null && want != null && effectiveTypes == null) {
             val playable = PLAYABLE_TYPES.any { it.equals(type, ignoreCase = true) }
             val isVideo = mediaType?.equals("Video", ignoreCase = true) == true
-            if (!playable && !isVideo && !isPersonHit && !isFolderHit) return@filter false
+            if (!playable && !isVideo && !isPersonHit && !isFolderHit && !releaseContainers) {
+              return@filter false
+            }
           }
           true
         }
@@ -3835,12 +3965,16 @@ data class EmbyLibraryScreen(
             modifier = Modifier.align(Alignment.Center),
           )
 
-          items.isEmpty() && !isLoading -> EmbyEmptyState(
+          // ⚠️ 判据用 `displayItems`（真正要铺的那些）而不是 `items`：
+          //    这里有整整一层**客户端过滤**（幽灵条目 / 去重 / 类型白名单 / 穿透模式剔容器）。
+          //    用 `items` 判的话，「服务端给了 20 条、全被这层筛掉」会落进下面的网格分支，
+          //    于是画出一个**没有任何提示的空白页** —— 用户只知道「空了」，看不出是被筛掉
+          //    还是真的没有。用 displayItems 判，才谈得上给出解释。
+          displayItems.isEmpty() && !isLoading -> EmbyEmptyState(
             message = when {
-              // 「内容原样」档的空库：这一层确实什么都没有（不是被口径滤空了），
-              // 措辞说清楚「空」，别让用户以为加载失败。
-              // 穿透模式要说明「含子目录」—— 否则用户会以为只看了一层
-              //（这种目录多半是「只装目录、没装媒体」，内容还得切「文件夹」逐层看）。
+              // 服务端给了东西，是本地这层筛掉的（穿透模式下最典型：这一层只有目录，
+              // 目录被就地展平的规则剔掉了）。措辞必须和「真的空」区分开。
+              items.isNotEmpty() -> "这一层没有可播放的内容，切到「文件夹」可以逐层浏览"
               contentAsIs -> if (folderDiveRecursive) {
                 "这个目录连同子目录里都没有可播放的内容，切到「文件夹」可以逐层浏览"
               } else {
