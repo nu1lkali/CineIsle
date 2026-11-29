@@ -38,6 +38,15 @@ import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
 object PlaybackColorPolicy {
   private const val TAG = "PlaybackColorPolicy"
 
+  /**
+   * 视频链重建后等待多久再校正位置。
+   *
+   * 写 `hwdec` 只是下发请求，mpv 在下次解码迭代才真正 reinit 视频链，此时 `time-pos`
+   * 还没倒退。等 300ms 足够覆盖一次 reinit + 关键帧重新解码，又不至于和第 0 帧的
+   * 真实画面对不上（太晚回位反而会打断用户已经看到的内容）。
+   */
+  private const val CHAIN_RESTORE_DELAY_MS = 300L
+
   /** null = 本次播放尚未判定过；true/false = Window 当前所处的色彩模式。 */
   @Volatile
   private var appliedHdr: Boolean? = null
@@ -95,9 +104,19 @@ object PlaybackColorPolicy {
    * 投递过一次，这里再兜一层，将来谁直接从 libmpv 线程调也不会跨线程碰 Window。
    * 判定与写入整体 `runCatching`：observer 链上抛异常 = 未捕获异常 = 进程死。
    */
+  /**
+   * @param settled 首帧是否已经上屏（`playback-restart` 之后为 true）。
+   *
+   *   **决定「能不能动 Window 色彩模式」的就是它**，而不是「片源信息读没读到」。
+   *   `file-loaded` 那一刻 `video-params/gamma` 还没出来，这次判定**必然**是 SDR；
+   *   以前照这个结论先切 DEFAULT、首帧后再切回 HDR，等于每换一集都在画面已经出来之后
+   *   做两次窗口重配（Surface 重配 → 画面黑一下再回关键帧）。现在未 `settled` 时一律不碰
+   *   Window，把色彩模式的变化收敛到首帧之后那一次。
+   */
   fun apply(
     activity: Activity,
     prefs: DecoderPreferences,
+    settled: Boolean = true,
   ) {
     if (!PlayerLib.isCoreReady || activity.isFinishing || activity.isDestroyed) return
 
@@ -114,17 +133,27 @@ object PlaybackColorPolicy {
       runCatching {
         if (wantP5Fix != p5HwdecOverridden) {
           val hwdec = if (wantP5Fix) "no" else prefs.defaultHwdec()
+          // 起播之后再写 hwdec = mpv 重建视频链 = 从上一个关键帧重新解码。
+          // 刚播两秒时那个关键帧就是第 0 帧，观感就是「跳回第一帧重播」。
+          // 起播后的这次改动允许发生（P5 不降软解会紫绿反色），但必须把位置还回去。
+          val before = runCatching { PlayerLib.getPropertyDouble("time-pos") }.getOrNull()
           PlayerLib.setPropertyString("hwdec", hwdec)
           p5HwdecOverridden = wantP5Fix
-          Log.i(TAG, "DV P5 fix=${wantP5Fix}, hwdec -> $hwdec (profile=$profile)")
+          Log.i(TAG, "DV P5 fix=${wantP5Fix}, hwdec -> $hwdec (profile=$profile, settled=$settled)")
+          PlayerDiagLog.forceLog("chain", "hwdec -> $hwdec (profile=$profile, settled=$settled)")
+          if (settled) restorePositionAfterChainChange(activity, before, "hwdec")
         }
 
-        if (wantHdr != appliedHdr) {
+        if (settled && wantHdr != appliedHdr) {
           // 首次判定且仍是 SDR：Window 本来就是 COLOR_MODE_DEFAULT，
           // 没必要为一个「没变化」触发一次窗口重配。
           if (appliedHdr != null || wantHdr) {
             activity.window.setColorMode(
               if (wantHdr) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT,
+            )
+            PlayerDiagLog.forceLog(
+              "chain",
+              "colorMode -> ${if (wantHdr) "HDR" else "SDR"} (hdrSource=$hdrSource)",
             )
           }
           appliedHdr = wantHdr
@@ -132,6 +161,62 @@ object PlaybackColorPolicy {
         }
       }.onFailure { Log.w(TAG, "apply 失败（已忽略）", it) }
     }
+  }
+
+  /**
+   * 换片前调用（**必须在 `loadfile` 之前**，主线程）。
+   *
+   * 上一集为 DV P5 把 `hwdec` 压到了软解，这层覆盖不能留给下一集 —— 但也不能等新片起播后
+   * 再"纠正"：运行期改 `hwdec` 会让 mpv 重建视频链，从上一个关键帧重新解码，用户看到的
+   * 就是「新一集播两秒后跳回第一帧重播」。所以在开新文件之前就把它恢复掉，此时还没有任何
+   * 画面，重建的代价为零。
+   *
+   * Window 色彩模式**不在这里动**：`appliedHdr` 记的是 Window 的真实状态，提前复位会让
+   * HDR 片在 SDR 窗口里播（画面发灰）。它统一由首帧后那次 [apply] 收敛。
+   */
+  fun prepareForMediaSwitch(
+    activity: Activity,
+    prefs: DecoderPreferences,
+  ) {
+    if (!PlayerLib.isCoreReady || activity.isDestroyed) return
+    if (!p5HwdecOverridden) return
+    runCatching {
+      val hwdec = prefs.defaultHwdec()
+      PlayerLib.setPropertyString("hwdec", hwdec)
+      p5HwdecOverridden = false
+      PlayerDiagLog.forceLog("chain", "switch: hwdec -> $hwdec (before loadfile)")
+    }.onFailure { Log.w(TAG, "prepareForMediaSwitch 失败（已忽略）", it) }
+  }
+
+  /**
+   * 视频链重建之后的「位置回位」。
+   *
+   * 只在**起播之后**才需要（`before` 有值且已经播过一秒以上）：重建让 mpv 从上一个关键帧
+   * 重新解码，读数会倒退；这里等重建那一拍过去，若读数确实倒退了就把位置还回去，
+   * 顺带用 [PlayerSeekTracker] 记一笔，免得这次"回位"被当成用户拖动、污染服务端进度。
+   */
+  internal fun restorePositionAfterChainChange(
+    activity: Activity,
+    before: Double?,
+    label: String,
+  ) {
+    if (before == null || before < 1.0) return
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+      {
+        runCatching {
+          if (activity.isFinishing || activity.isDestroyed) return@runCatching
+          val after = PlayerLib.getPropertyDouble("time-pos") ?: return@runCatching
+          if (after + 1.0 >= before) return@runCatching
+          PlayerSeekTracker.noteAbsoluteSeek(before.toInt())
+          PlayerLib.command("seek", before.toString(), "absolute+exact")
+          PlayerDiagLog.forceLog(
+            "chain",
+            "$label 重建视频链致位置 %.1f→%.1f，已回位".format(after, before),
+          )
+        }.onFailure { Log.w(TAG, "回位失败（已忽略）", it) }
+      },
+      CHAIN_RESTORE_DELAY_MS,
+    )
   }
 
   /**

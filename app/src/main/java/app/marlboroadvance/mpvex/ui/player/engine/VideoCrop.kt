@@ -1,5 +1,7 @@
 package app.marlboroadvance.mpvex.ui.player.engine
 
+import app.marlboroadvance.mpvex.ui.player.PlayerDiagLog
+import app.marlboroadvance.mpvex.ui.player.PlayerSeekTracker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -50,6 +52,11 @@ object VideoCrop {
    */
   suspend fun detectAndApply(timeoutMs: Long = 6000L): String? {
     clear()
+    // 挂/摘 `vf` 都会让 mpv 重建视频链 —— 它会从上一条关键帧重新解码。
+    // 这一句在「刚起播」时被调用（autoCropBlackBars 开着的话每集都跑），
+    // 那时上一条关键帧就是第 0 帧 ⇒ 观感上就是「播两秒跳回第一帧」。
+    // 滤镜该挂还是得挂，但改完要把位置还回去（见下面的 keepPosition）。
+    val beforePos = runCatching { PlayerLib.getPropertyDouble("time-pos") }.getOrNull()
     PlayerLib.command("vf", "add", "@$DETECT_LABEL:cropdetect=limit=$DETECT_LIMIT:round=2:reset=0")
 
     var detected: String? = null
@@ -70,7 +77,24 @@ object VideoCrop {
     } else {
       isApplied = false
     }
+    keepPosition(beforePos)
     return crop
+  }
+
+  /**
+   * 视频链重建后把播放位置还回去。
+   *
+   * 判据是「读数比之前小」：`time-pos` 在正常播放里单调不减，任何倒退都只可能来自
+   * 重建后的关键帧回退。用 [PlayerSeekTracker] 记一笔，是为了让这次我们自己发起的
+   * seek 不被当成用户拖动、进而污染 Emby / 本地的进度上报。
+   */
+  private fun keepPosition(before: Double?) {
+    if (before == null || before < 1.0) return
+    val after = runCatching { PlayerLib.getPropertyDouble("time-pos") }.getOrNull() ?: return
+    if (after >= before) return
+    PlayerSeekTracker.noteAbsoluteSeek(before.toInt())
+    PlayerLib.command("seek", before.toString(), "absolute+exact")
+    PlayerDiagLog.forceLog("chain", "vf 重建视频链致位置 %.1f→%.1f，已回位".format(after, before))
   }
 
   /** 摘掉探测与裁切两条滤镜。可在任意时刻重复调用。 */

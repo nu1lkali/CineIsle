@@ -2797,6 +2797,29 @@ class PlayerViewModel(
   }
 
   /**
+   * 切集前把所有「还没落地的 seek」作废。
+   *
+   * 拖动的节流协程（[scrubTo] → [dispatchAbsoluteSeek]）和相对跳转的合并协程
+   * （[coalesceSeek]）都挂在 `viewModelScope` 上，是**跨文件存活**的：上一集下发、
+   * 还没来得及执行完的那条 seek，会在 `loadfile` 之后才真正打给 mpv —— 那一刻
+   * `time-pos` 属于新一集，于是新一集一开场就被拽到上一集的时间点。
+   * 观感和「跳回去重播」完全一样，只是方向可能向前。
+   *
+   * 顺带把 seek 暂停收掉：手还按在进度条上就点了「下一集」时，新一集会在暂停态起播。
+   */
+  fun cancelPendingSeeks() {
+    scrubSeekJob?.cancel()
+    scrubSeekJob = null
+    seekCoalesceJob?.cancel()
+    seekCoalesceJob = null
+    pendingSeekOffset = 0
+    lastScrubTarget = -1
+    lastScrubCommitAt = 0L
+    lastDispatchedScrub = -1
+    endSeekPause()
+  }
+
+  /**
    * 手还在屏幕上：给 seek 暂停的安全阀续期（最多一秒续一次，别每帧都重建协程）。
    */
   private fun renewSeekPauseSafetyNet() {

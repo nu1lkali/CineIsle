@@ -486,6 +486,14 @@ open class PlayerActivity :
   private var playbackFileGeneration = 0
   /** 直出模式每条媒体最多降级一次，防止 vo / hwdec 重协商形成循环。 */
   private var directOutputFallbackApplied = false
+  /**
+   * 落盘缓存本场只体检一次。
+   *
+   * 扫目录算占用是几百毫秒级的 IO，每切一集都扫没必要；而 mpv 自己的 LRU 已经保证
+   * 「单条流不超过 cache-persize」，一场播放里真正会失控的只有「历史遗留总量」，
+   * 开播前兜一次底就够。
+   */
+  private var diskCacheTrimDone = false
   /** 卡死看门狗：解码器「出一两秒后停住」时自动切软解 / 关闭 dr。 */
   private var stallWatchJob: Job? = null
   private var stallRecoveryAttempts = 0
@@ -2682,6 +2690,7 @@ open class PlayerActivity :
       PlayerLib.setPropertyString("vo", "mediacodec_embed")
       PlayerLib.setPropertyString("hwdec", "mediacodec")
       PlayerLib.setPropertyString("vd-lavc-dr", "no")
+      PlaybackColorPolicy.restorePositionAfterChainChange(this, pos, "vo/hwdec 零拷贝直出")
       android.widget.Toast.makeText(
         this,
         "硬件回拷解码卡住，已切换零拷贝直出（字幕/OSD 可能不可用）",
@@ -2695,6 +2704,7 @@ open class PlayerActivity :
       PlayerLib.setPropertyString("vo", if (decoderPreferences.gpuNext.get()) "gpu-next" else "gpu")
       PlayerLib.setPropertyString("hwdec", "no")
       PlayerLib.setPropertyString("vd-lavc-dr", "no")
+      PlaybackColorPolicy.restorePositionAfterChainChange(this, pos, "vo/hwdec 降软解")
       android.widget.Toast.makeText(
         this,
         "硬件解码卡住，已自动切换软件解码",
@@ -2784,7 +2794,14 @@ open class PlayerActivity :
 
         // 解码器重协商（例如 P5 从硬解降软解）会再报一次 video-params/w，
         // 此刻色彩元数据才稳定 ⇒ 补一次策略判定（幂等，状态没变就不碰 Window）。
-        if (engineKind == EngineKind.MPV) PlaybackColorPolicy.apply(this, decoderPreferences)
+        // settled 跟随首帧状态：还没上屏时只允许动 hwdec，不允许动 Window 色彩模式。
+        if (engineKind == EngineKind.MPV) {
+          PlaybackColorPolicy.apply(
+            this,
+            decoderPreferences,
+            settled = viewModel.firstFrameRendered.value,
+          )
+        }
       }
     }
   }
@@ -3959,10 +3976,12 @@ private fun cancelAutoplayCountdown() {
         //    拿它当加载判据会导致「只有第一集有加载动画」。
         viewModel.onLoadingNewFile()
 
-        // 换片：track-list 此刻已就绪 ⇒ 先判 DV Profile 5（硬解颜色修正），
-        // 同时把上一部 HDR 片的 Window 色彩模式复位（video-params 还没出来，
-        // 这次判定必然是 SDR）。等首帧后再判一次就会把 HDR 片切回去。
-        PlaybackColorPolicy.apply(this, decoderPreferences)
+        // 换片：track-list 此刻已就绪 ⇒ 先判 DV Profile 5（硬解颜色修正）。
+        // ⚠️ 这里必须传 settled = false：此刻还没上屏，`video-params/gamma` 也没稳，
+        //    这次判定必然读成 SDR。以前照这个结论去切 Window 色彩模式，等于每换一集
+        //    都先切 DEFAULT、首帧后再切回 HDR —— 两次窗口重配都在画面已出之后，
+        //    表现为「播两秒跳回第一帧」。色彩模式现在只由首帧后那次 apply 收敛。
+        PlaybackColorPolicy.apply(this, decoderPreferences, settled = false)
         handleDirectOutputCodecCompatibility()
       }
 
@@ -3979,8 +3998,8 @@ private fun cancelAutoplayCountdown() {
         startStallWatchdog()
 
         // 首帧出来后 video-params（gamma / sig-peak）才可读 ⇒ 这里才是
-        // 「要不要让系统切进 HDR 显示模式」的正式判定时机。
-        PlaybackColorPolicy.apply(this, decoderPreferences)
+        // 「要不要让系统切进 HDR 显示模式」的正式判定时机（settled = true）。
+        PlaybackColorPolicy.apply(this, decoderPreferences, settled = true)
       }
 
       MPVLib.MpvEvent.MPV_EVENT_END_FILE -> handleEndFileWithError(data)
@@ -4029,9 +4048,14 @@ private fun cancelAutoplayCountdown() {
 
     val hwdec = runCatching { PlayerLib.getPropertyString("hwdec-current") }.getOrNull()
     val renderer = if (decoderPreferences.gpuNext.get()) "gpu-next" else "gpu"
+    // 运行期写 vo / hwdec ⇒ mpv 重建视频链 ⇒ 从上一条关键帧重新解码。
+    // `file-loaded` 阶段还没画面（before≈0，回位逻辑自动跳过），但看门狗那条路径是
+    // 播着播着才进来的 —— 那时不把位置还回去，画面就会倒回去一段。
+    val before = runCatching { PlayerLib.getPropertyDouble("time-pos") }.getOrNull()
     // 先切到能接收软解帧的 renderer，再保留硬解优先并允许软解兜底。
     PlayerLib.setPropertyString("vo", renderer)
     PlayerLib.setPropertyString("hwdec", "mediacodec-copy,no")
+    PlaybackColorPolicy.restorePositionAfterChainChange(this, before, "vo/hwdec 直出回退")
 
     val detail = "codec=${codec ?: "?"} reason=$reason oldHwdec=${hwdec ?: "?"} newVo=$renderer"
     PlayerDiagLog.forceLog("direct-output-fallback", detail)
@@ -4174,18 +4198,11 @@ private fun cancelAutoplayCountdown() {
     // 否则新片开头那一秒会把上一条的缓冲量算进来，速度显示跳变
     MpvNetSpeedSampler.reset()
 
-    // 落盘缓存超限就先清一遍（清单 #18）。mpv 自己的 LRU 只管「单条流不超过
-    // cache-persize」，**不管总量** —— 连看 10 部片子总占用早就撑爆了，
-    // 到那时 mpv 写不进去，表现为「缓存开着但没效果」。
-    // ⚠️ 必须扔到后台线程：之前这行就在主线程上裸跑，而 [MpvDiskCache.trimIfNeeded]
-    // 会 `deleteRecursively()` 几百 MB ~ 2GB 的缓存目录 —— 这里是 handleFileLoaded，
-    // 正好卡在「首帧要上屏」的时机上，删得越久画面越是定住不动。
-    // 缓存容量越大越慢，所以开着大缓存播大文件时表现为「卡成幻灯片」。
-    // mpv 自己写缓存是异步的，晚几百毫秒清一次完全不影响这次播放。
-    val diskCacheLimitMb = playerPreferences.diskCacheSizeMb.get()
-    lifecycleScope.launch(Dispatchers.IO) {
-      runCatching { MpvDiskCache.trimIfNeeded(this@PlayerActivity, diskCacheLimitMb) }
-    }
+    // 落盘缓存超限清理（清单 #18）**不在这里做**。
+    // 这里已经是 `file-loaded`：mpv 正在往这个文件的缓存目录里写数据，此时
+    // `MpvDiskCache.trimIfNeeded` 会 `deleteRecursively()` 整个目录 —— 删掉 mpv 正在写的
+    // 文件，表现为「新一集开头卡住 / 缓存失效 / 位置读数乱跳」。它已改到
+    // 每次开新文件**之前**执行（见 [trimDiskCacheBeforeLoad]）。
 
     val subtitleSession = viewModel.beginSubtitleSession()
     restoredSubtitleSelections.clear()
@@ -4743,6 +4760,13 @@ private fun cancelAutoplayCountdown() {
   private fun saveVideoPlaybackState(mediaTitle: String, isSync: Boolean = false) {
     if (mediaIdentifier.isBlank()) return
 
+    // ⚠️ 必须在这里把键快照下来，不能等 saveBlock 里再读字段。
+    // 切集路径是「saveVideoPlaybackState(上一集) → 改 mediaIdentifier 为下一集 → loadfile」，
+    // 而 saveBlock 跑在 IO 协程里，真正执行时字段早就被换成下一集的键了 ——
+    // 结果是上一集的进度写进下一集的记录（表现为「下一集一打开就跳到上一集的位置」，
+    // 而上一集自己的续播点被覆盖掉）。
+    val identifierAtSave = mediaIdentifier
+
     // Cancel any previous pending save operation
     savePlaybackStateJob?.cancel()
 
@@ -4794,8 +4818,8 @@ private fun cancelAutoplayCountdown() {
 
     val saveBlock: suspend () -> Unit = {
       runCatching {
-        val oldState = playbackStateRepository.getVideoDataByTitle(mediaIdentifier)
-        Log.d(TAG, "Saving playback state for: $mediaTitle (identifier: $mediaIdentifier)")
+        val oldState = playbackStateRepository.getVideoDataByTitle(identifierAtSave)
+        Log.d(TAG, "Saving playback state for: $mediaTitle (identifier: $identifierAtSave)")
 
         val duration = if (currentDuration > 0) {
           currentDuration
@@ -4826,7 +4850,7 @@ private fun cancelAutoplayCountdown() {
 
         val entity =
           PlaybackStateEntity(
-            mediaTitle = mediaIdentifier,
+            mediaTitle = identifierAtSave,
             lastPosition = lastPosition,
             playbackSpeed = speed,
             videoZoom = videoZoom,
@@ -5358,10 +5382,22 @@ private fun cancelAutoplayCountdown() {
     //   放到协程里会有「协程先把新文件load完、复位才执行」的竞态
     //   ⇒ 加载层刚要撤又被复位成显示，画面已经出来了还在转圈。
     //   （FILE_LOADED 事件里那次复位是兜底，两者都要有。）
+
+    // 同上：上一集遗留的 P5 软解覆盖必须在开新文件之前撤掉，
+    // 否则新片起播后再改 hwdec 会让 mpv 重建视频链、跳回关键帧。
+    if (engineKind == EngineKind.MPV) {
+      PlaybackColorPolicy.prepareForMediaSwitch(this, decoderPreferences)
+    }
+
+    // 上一集下发、还没跑完的 seek 必须在这里掐掉：它们跑在 viewModelScope 上，
+    // 会在新文件 loadfile 之后才落到 mpv，把新一集拽到上一集的时间点。
+    viewModel.cancelPendingSeeks()
+
     viewModel.onLoadingNewFile()
     getPlayableUriForEngine(intent)?.let { uri ->
       // Avoid blocking UI thread while mpv opens network streams (e.g., HLS).
       lifecycleScope.launch(Dispatchers.Default) {
+        trimDiskCacheBeforeLoad()
         PlayerLib.command("loadfile", uri)
       }
     }
@@ -5972,6 +6008,26 @@ private fun cancelAutoplayCountdown() {
   /**
    * Internal method to load a playlist item
    */
+  /**
+   * 落盘缓存体检：**必须在 `loadfile` 之前、同一个后台协程里同步调用**。
+   *
+   * 两件事决定了它不能待在 `file-loaded`：
+   * 1. `file-loaded` 之后 mpv 已经在往 `cache-dir` 里写这条流，`trimIfNeeded` 的
+   *    `deleteRecursively()` 会把正在写的文件一起删掉，mpv 侧表现为缓存失效 / 写入失败；
+   * 2. 它要扫目录算占用，2GB 级别的缓存几百毫秒 —— 卡在「首帧要上屏」那一刻就是画面定住。
+   *
+   * 放在 `loadfile` 之前，此刻还没有任何画面，删得再慢也只是推迟这一集的起播一点点；
+   * 而一旦超过阈值，清出来的空间正好给新的一集用。本场只做一次（见 [diskCacheTrimDone]）。
+   */
+  private fun trimDiskCacheBeforeLoad() {
+    if (diskCacheTrimDone) return
+    diskCacheTrimDone = true
+    val limitMb = runCatching { playerPreferences.diskCacheSizeMb.get() }.getOrDefault(MpvDiskCache.DEFAULT_SIZE_MB)
+    runCatching { MpvDiskCache.trimIfNeeded(this, limitMb) }
+      .onSuccess { trimmed -> if (trimmed) Log.i(TAG, "磁盘缓存超限，已在开播前清理（limit=${limitMb}MB）") }
+      .onFailure { Log.w(TAG, "清理磁盘缓存失败（已忽略）", it) }
+  }
+
   private fun loadPlaylistItemInternal(index: Int) {
     if (index < 0 || index >= playlist.size) {
       Log.e(TAG, "Invalid playlist index: $index (playlist size: ${playlist.size})")
@@ -6073,9 +6129,25 @@ private fun cancelAutoplayCountdown() {
     // Load the new video
     // ⚠️ 复位必须**同步**做在 loadfile 之前 —— 下面的协程跑在 Dispatchers.Default，
     //   复位放进协程会有竞态（见 onNewIntent 里同一处的注释）。
+
+    // 上一集若是 DV P5，`hwdec` 被压在软解上；这层覆盖必须在开新文件之前撤掉。
+    // 等新片起播后再改就是「运行期改 hwdec」= mpv 重建视频链 = 从上一个关键帧重解码，
+    // 也就是用户看到的「新一集播两秒跳回第一帧」。
+    if (engineKind == EngineKind.MPV) {
+      PlaybackColorPolicy.prepareForMediaSwitch(this, decoderPreferences)
+    }
+
+    // 上一集下发、还没跑完的 seek 必须在这里掐掉：它们跑在 viewModelScope 上，
+    // 会在新文件 loadfile 之后才落到 mpv，把新一集拽到上一集的时间点。
+    viewModel.cancelPendingSeeks()
+
     viewModel.onLoadingNewFile()
     // Avoid blocking UI thread while mpv opens network streams (e.g., HLS).
     lifecycleScope.launch(Dispatchers.Default) {
+      // 开新文件之前清一次缓存：此刻 mpv 还没开始为这条流写 cache-dir，
+      // 删目录不会和 mpv 的写入打架。反过来（放到 file-loaded 之后）就会删掉
+      // 它正在写的文件 —— 那正是「缓存开着却没效果 / 新一集开头卡顿」的来源。
+      trimDiskCacheBeforeLoad()
       PlayerLib.command("loadfile", playableUri)
     }
 
