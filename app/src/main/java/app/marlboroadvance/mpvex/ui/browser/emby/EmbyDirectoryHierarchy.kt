@@ -161,10 +161,9 @@ private fun looksTruncated(name: String, fullName: String): Boolean {
  *    它自己不是库，但它爹是库 —— 于是「HD」换成「Movies_HD」。
  * 4. **磁盘目录末段命中**：[index] 的 `bySegment` 里有 `Path` 的末段（`/mnt/data/HD` → `HD`）。
  *    这一条对上「乱码挂载目录」也成立，因为比对的是服务端给的路径，不是人起的名字。
- * 5. **名字分段命中**（启发式，兜底）：只有在 1–4 全都没命中时才用，而且**只认
- *    最浅的那一行（下标 1）**。库名按 `_ - .` 切段后与这一行的名字有交集
- *    （`Movies_HD` 与 `HD`）—— 这正是用户描述的「文本替换」，但只对一行生效，
- *    不会把深层同名子目录一起改掉。
+ * 5. **名字分段命中**（启发式，兜底）：只有在 1–4 全都没命中时才用，而且**只看最浅的
+ *    两行、浅者优先**。库名按 `_ - .` 切段后与这一行的名字有交集（`Movies_HD` 与 `HD`）
+ *    —— 这正是用户描述的「文本替换」，但只对最浅那一行生效，不会把深层同名子目录一起改掉。
  *
  * ## 为什么只认一行
  *
@@ -190,26 +189,158 @@ internal fun resolveLibraryRowNames(
   rootTitle: String?,
   libraryName: String?,
 ): Map<String, String> {
-  if (chain.size < 2) return emptyMap()
+  if (chain.isEmpty()) return emptyMap()
 
-  // 第 0 行永远显示「首页」（它代表 App 首页入口，不是库），不参与命名
-  for (i in 1 until chain.size) {
+  // 第 0 行可能是 Emby 的顶层视图（代表 App 首页入口），也可能**就是媒体库本身** ——
+  // `/Ancestors` 返回的层数不固定，有的库会少给「顶层视图」那一层，链直接从库根开始。
+  //
+  // ⚠️ 所以**不能无条件跳过第 0 行**：那样第二种库的库名整个不见。用户报的现象正是
+  //    这个 —— 同一个入口进两个库，一个导航里看得到库名、另一个看不到。
+  //
+  // 改成一律参与判定是安全的：`confidentLibraryName` 只认服务端凭据（库 Id、父级 Id、
+  // 磁盘路径），顶层视图四条都命不中，不会被误改名。
+  for (i in chain.indices) {
     val level = chain[i]
     val id = level.Id?.takeIf { it.isNotBlank() } ?: continue
     val name = confidentLibraryName(level, index, rootId, rootTitle) ?: continue
     return mapOf(id to name)
   }
 
-  // 凭据一条都没对上，才动启发式，而且**只认第 1 行**：
+  // 凭据一条都没对上，才动启发式，而且**只看最浅的两行**：
   // 库根下面那一层磁盘目录永远是最浅的真实目录，往下都是它的子目录 ——
-  // 若是逐行比对，`Movie` 这种和库名 `Movies 4K` 沾边的深层子目录也会被改名。
+  // 逐行比对的话，`Movie` 这种和库名 `Movies 4K` 沾边的深层子目录也会被改名。
+  //
+  // ⚠️ 候选里带上第 0 行（而不是固定只看第 1 行）：链可能只有一行（服务端连顶层视图
+  //    都没给，那一行就是库根），也可能两行都是真实目录。按「浅者优先」试，命中即停，
+  //    所以不会因为多看一行就把深层同名目录一起改掉。
+  if (chain.isEmpty()) return emptyMap()
   val knownLibraryName = libraryName?.takeIf { it.isNotBlank() } ?: return emptyMap()
   val wanted = nameTokens(knownLibraryName)
   if (wanted.isEmpty()) return emptyMap()
-  val shallow = chain[1]
-  val shallowId = shallow.Id?.takeIf { it.isNotBlank() } ?: return emptyMap()
-  val rowTokens = nameTokens(shallow.Name) + nameTokens(pathLastSegment(shallow.Path))
-  return if (rowTokens.any { it in wanted }) mapOf(shallowId to knownLibraryName) else emptyMap()
+  for (level in chain.take(2)) {
+    val id = level.Id?.takeIf { it.isNotBlank() } ?: continue
+    val rowTokens = nameTokens(level.Name) + nameTokens(pathLastSegment(level.Path))
+    if (rowTokens.any { it in wanted }) return mapOf(id to knownLibraryName)
+  }
+  return emptyMap()
+}
+
+/**
+ * 抽屉真正铺出来的层级 = 祖先链（必要时补一行虚拟库根）。
+ *
+ * ## 为什么要补
+ *
+ * `/Items/{Id}/Ancestors` 返回的层数**不是固定的**：有的库带回「顶层视图 + 库根」，
+ * 有的库只给顶层视图（库根那层被服务端省略）。后者的直接表现是进文件夹后
+ * 导航里**找不到自己的库名**。补出来的行 Id 用 [rootId]，所以「点它 = 跳到库根」
+ * 走的是和真实库根行完全一样的路径。
+ *
+ * ## 为什么补位要卡这么多条件
+ *
+ * 补位行是**凭空造出来的**，一旦与服务端给的某一行同名，抽屉里就会出现两行
+ * 看起来一模一样、副标题却一个「媒体库」一个「文件夹」的层级 —— 用户会以为
+ * 层级重复了。而这种情况真的会发生：库名和它索引的磁盘目录名常常就是同一个名字
+ * （或者只差空格），服务端的祖先链里两者都回来了。
+ *
+ * 所以六条闸门，按顺序：
+ *
+ * 1. 剔掉「自己」（`Id == [currentId]`）：祖先链理论上不含当前层，但个别服务端会把
+ *    当前容器也列进去，那会与抽屉末尾的「当前位置」重名。
+ * 2. **库名只准出现在一行上**：顶着库名、却不是库容器的目录让位给库容器。
+ *    ⚠️ 只针对库名。两个不同层级只是恰好同名（`视频 / 视频`）是真实层级，
+ *    不能一起删 —— 那会让用户跳不过去。
+ * 3. 库名已经由「当前位置」承担（本页标题就是库名）⇒ 连库容器那一行也不画。
+ * 4. 链里已有库容器那一行 ⇒ 不补。
+ * 5. 本页就是库容器本身 ⇒ 不补。
+ * 6. 补不出来（库名 / 库根 Id 缺失），或者补进去就是一对重名 ⇒ 不补。
+ *
+ * 名字比对用 [nameKey]（忽略大小写与空格 / 分隔符），因为「同名」在用户眼里
+ * `Movies_HD` 和 `Movies HD` 就是同一个名字。
+ *
+ * ⚠️ 不要试图用「本页是不是库根」来判重 —— 实测（生产环境 9 个库）两种形态都存在：
+ *    有的库祖先链是 `[Media Folders, 库容器]`，有的是 `[root]`（库容器不出现），
+ *    还有的深目录会把库容器排在链尾。`Id` 认不出「用户眼里的同一层」，
+ *    只有名字能。
+ *
+ * @param chain 祖先链，由远到近，不含当前层
+ * @param rowNames 「行 Id → 该行显示的名字」（见 [resolveLibraryRowNames]）
+ * @param rootId 库根 Id（可空；为空则无法补位，因为补出来的行没有可跳转的 Id）
+ * @param rootTitle 库名（可空）
+ * @param currentId 当前层 Id（可空）
+ * @param currentTitle 当前层标题 —— 抽屉末尾「当前位置」显示的就是它
+ */
+internal fun buildPathLevels(
+  chain: List<EmbyItem>,
+  rowNames: Map<String, String> = emptyMap(),
+  rootId: String? = null,
+  rootTitle: String? = null,
+  currentId: String? = null,
+  currentTitle: String? = null,
+): List<EmbyItem> {
+  // ① 剔掉自己
+  val levels = chain.filter { currentId.isNullOrBlank() || it.Id != currentId }
+  if (levels.isEmpty()) return levels
+
+  val title = rootTitle?.trim().orEmpty()
+  val titleKey = nameKey(title)
+  val currentKey = nameKey(currentTitle)
+
+  fun shownName(level: EmbyItem): String? = level.Id?.let { rowNames[it] } ?: levelDisplayName(level)
+
+  val hasContainerRow = !rootId.isNullOrBlank() && levels.any { it.Id == rootId }
+
+  // ② 库名只准出现在**一行**上：顶着库名、却不是库容器的目录让位。
+  //
+  //    ⚠️ 只针对库名，不做全局同名去重。两个不同层级只是恰好同名（`视频 / 视频`）
+  //    是真实层级，删掉一行用户就跳不过去了 —— 那是另一个 bug。
+  val withoutShadow =
+    if (titleKey.isEmpty()) {
+      levels
+    } else {
+      levels.filter { level -> level.Id == rootId || nameKey(shownName(level)) != titleKey }
+    }
+
+  // ③ 库名已经由「当前位置」承担（本页标题就是库名）⇒ 连库容器那一行也不画。
+  //
+  //    用户报的「当前位置和上一级媒体库重名」就是这一条：页内落在一个和库同名的目录上，
+  //    上面还有个「媒体库」行写着库名。名字一样，画两行就是重复。
+  val deduped =
+    if (hasContainerRow && titleKey.isNotEmpty() && currentKey == titleKey) {
+      withoutShadow.filterNot { it.Id == rootId }
+    } else {
+      withoutShadow
+    }
+
+  // ④ 链里已有库容器 ⇒ 不补
+  if (!rootId.isNullOrBlank() && deduped.any { it.Id == rootId }) return deduped
+  // ⑤ 本页就是库容器本身 ⇒ 不补
+  if (!rootId.isNullOrBlank() && currentId == rootId) return deduped
+  // ⑥ 补不出来，或者补进去就是一对重名 ⇒ 不补
+  if (titleKey.isEmpty() || rootId.isNullOrBlank()) return deduped
+  if (titleKey == currentKey) return deduped
+  if (deduped.any { nameKey(shownName(it)) == titleKey }) return deduped
+
+  return deduped.toMutableList().apply {
+    add(
+      index = 1.coerceAtMost(size),
+      element = EmbyItem(Id = rootId, Name = title, Type = "CollectionFolder"),
+    )
+  }
+}
+
+/**
+ * 名字的比对键：只保留字母 / 数字并转小写。
+ *
+ * 用于判断「两行在用户眼里是不是同一个名字」。用户说「Movies_HD」和
+ * 「Movies HD」是不一样的字符串、却是同一个名字 —— 空格、下划线、点、连字符
+ * 这些分隔符都不该影响判断，大小写同理。
+ */
+private fun nameKey(raw: String?): String {
+  val text = raw?.trim().orEmpty()
+  if (text.isEmpty()) return ""
+  return buildString(text.length) {
+    for (c in text) if (c.isLetterOrDigit()) append(c.lowercaseChar())
+  }
 }
 
 /**

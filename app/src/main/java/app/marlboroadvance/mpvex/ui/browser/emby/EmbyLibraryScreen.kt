@@ -600,9 +600,10 @@ data class EmbyLibraryScreen(
       if (!canScopeSearch) searchLocalOnly = false
     }
 
-    // ── 顶栏「跳转到」下拉导航（文件夹类别专用）──
+    // ── 顶栏「跳转到」下拉导航 ──
     // 与网络位置那边同一套范式（`NetworkBrowserScreen.PathNavigatorSheet`）：点标题弹
     // 底部抽屉，列出「库根 → 当前目录」逐级，点哪层跳哪层。
+    // v370 起所有分类档都给这个入口（判据见下面的 [pathNavEnabled]）。
     //
     // 为什么 Emby 这边要单独拉数据而不是像网络位置那样从路径拆：Emby 是 **Id 树**，
     // 页面手里只有一个 `libraryId`，既不知道自己是第几层、也不知道上面还剩哪几级。
@@ -668,6 +669,50 @@ data class EmbyLibraryScreen(
           rootTitle = chainRootTitle,
           libraryName = chainRootTitle,
         )
+      }
+
+    /**
+     * 抽屉实际铺出来的层级 = 祖先链 + （必要时）补一行虚拟库根。
+     *
+     * 判定逻辑全在纯函数 [buildPathLevels] 里（含「别补出两行同名」的四条闸门），
+     * 这里有注释也只是指路 —— 那段条件挪进网络/UI 之间会被重组时机牵着走，
+     * 已经出过一次「两行同名库根」的事故（库名与它索引的磁盘目录同名）。
+     */
+    val pathLevels =
+      remember(ancestors, libraryRowNames, chainRootId, chainRootTitle, libraryId, title) {
+        buildPathLevels(
+          chain = ancestors.orEmpty(),
+          rowNames = libraryRowNames,
+          rootId = chainRootId,
+          rootTitle = chainRootTitle,
+          currentId = libraryId,
+          // 抽屉末尾「当前位置」显示的就是本页标题：同名即重名，判定要用它
+          currentTitle = title,
+        )
+      }
+
+    /**
+     * 传给抽屉的「行 Id → 库名」= 上面的识别结果 + [pathLevels] 补出来的那一行。
+     *
+     * 补位行的 [EmbyItem.Name] 已经是库名（取的是 [chainRootTitle]），但渲染侧不能只
+     * 靠 `Name`：它同时用这张表判断「这一行是不是库根」，进而决定显示库名还是「首页」，
+     * 以及点击是跳目录还是回首页。漏登记的直接后果就是补位行被当成普通目录，
+     * 副标题显示成「媒体库」以外的东西（或干脆不显示），语义又散成两套。
+     *
+     * 只在识别结果为空时才补：识别出了库根就说明库里本来就有那一行，
+     * 再补一条只会让表里出现两个「库根」。
+     */
+    val effectiveLibraryRowNames =
+      remember(pathLevels, libraryRowNames, chainRootId, chainRootTitle) {
+        val rootTitleText = chainRootTitle.takeIf { it.isNotBlank() }
+        if (libraryRowNames.isEmpty() &&
+          rootTitleText != null &&
+          pathLevels.any { it.Id == chainRootId }
+        ) {
+          mapOf(chainRootId to rootTitleText)
+        } else {
+          libraryRowNames
+        }
       }
 
     // ── 按层级跳转（目录导航 / 返回上一级共用的唯一入口）──
@@ -845,12 +890,19 @@ data class EmbyLibraryScreen(
     /**
      * 本页是否给「跳转到」目录导航入口。
      *
-     * 口径与 [canScopeSearch] 一致：只有「点进真实文件夹的下钻页」和「文件夹档」才有
-     * 明确的目录层级可言 —— 其余档位（全部 / 合集 / 收藏）铺的是跨目录的聚合结果，
-     * 列出「祖先链」对它没有意义（那些条目的父目录和本页压根不是一回事）。
-     * 演员作品页再单独排除：它不是目录。
+     * 所有分类档都给（v370）：抽屉列的是**祖先链**（库根 → 当前层），它由
+     * `/Items/{Id}/Ancestors` 按 Id 取，与「当前在铺哪一档内容」没有关系 ——
+     * 「收藏 / 合集 / 继续播放」这些聚合档同样是在某个目录位置上看的，
+     * 想跳到同级或上层目录的诉求一模一样，把入口藏起来只是让人多退几步。
+     *
+     * 只排除两种没有目录语义的页面：
+     *  · 演员列表（[isActorListMode]）—— 铺的是人，不是目录；
+     *  · 某演员的作品子页（`personId != null`）—— 那是「按人筛出来的结果」。
+     *
+     * ⚠️ 与 [canScopeSearch] 已经**解耦**：那个管的是搜索框旁的「仅本目录」，
+     *    只在真有「本目录」的档位才成立，不要跟着一起放开。
      */
-    val pathNavEnabled = canScopeSearch && !isActorListMode && personId == null
+    val pathNavEnabled = !isActorListMode && personId == null
 
     // ── 筛选条件 ──
     // 各项可叠加；空集合、null、false 都代表「不限」。
@@ -3128,9 +3180,10 @@ data class EmbyLibraryScreen(
       } else {
       TopAppBar(
         title = {
-          // 文件夹类别下，标题变成「跳转到」下拉导航的抓手（参考网络位置那套）。
+          // 标题是「跳转到」下拉导航的抓手（参考网络位置那套）。
           // 做法是给标题右侧挂一个朝下的小箭头，整块可点 —— 只做箭头点击的话
           // 命中区太小，深目录里恰恰是最需要快速切层的时候。
+          // v370 起所有分类档都挂（原先只有「文件夹」档与文件夹下钻页）。
           if (pathNavEnabled) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -4217,20 +4270,24 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
       }
     }
 
-      // ── 「跳转到」目录导航（文件夹类别专用）──
+      // ── 「跳转到」目录导航 ──
       // 范式与网络位置那边一致（`NetworkBrowserScreen.PathNavigatorSheet`）。
       // 层级 = 祖先链（**库根在上**）+ 当前层（末尾、勾号）。顺序归一化在
       // `EmbyViewModel.loadItemAncestors`，这里直接铺，不要再倒序。
+      // 所有分类档都会走到这里（判据见 [pathNavEnabled]）。
       if (showPathNavigator && pathNavEnabled && server != null) {
         EmbyPathNavigatorSheet(
           currentTitle = title,
           // 祖先链从上到下：最外层（可能是 Emby 顶层视图）→ 各级子目录。
-          ancestors = ancestors.orEmpty(),
+          // 用 [pathLevels]（不是原始祖先链）：它可能补了一行虚拟库根，
+          // 见那个 val 的说明 —— 缺库根那层的库就靠它把库名显示出来。
+          ancestors = pathLevels,
           loading = ancestorsLoading,
           // ⭐ 库根那类行显示什么，由 `libraryRowNames` 一份结果说了算（见 Content()
           //    里 `resolveLibraryRowNames` 的说明）。这里传的是「行 Id → 名字」，
           //    抽屉按 Id 认行，不按位置 —— 链的形态（库根之上有没有顶层视图）不固定。
-          libraryNames = libraryRowNames,
+          //    再并上 [pathLevels] 补位出来的虚拟库根（见 [effectiveLibraryRowNames]）。
+          libraryNames = effectiveLibraryRowNames,
           onDismiss = { showPathNavigator = false },
           // ⭐ 最外层那一行 = 「回首页」。
           //
@@ -4269,7 +4326,7 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
               navigateToLibraryLevel(
                 targetId = targetId,
                 title =
-                  libraryRowNames[targetId]
+                  effectiveLibraryRowNames[targetId]
                     ?: if (targetId == chainRootId) {
                       chainRootTitle.takeIf { it.isNotBlank() } ?: levelDisplayName(target)
                     } else {
@@ -5589,10 +5646,14 @@ private fun isGhostItem(item: EmbyItem): Boolean {
 }
 
 /**
- * 「跳转到」目录导航抽屉（文件夹类别下的顶栏标题点击后弹出）。
+ * 「跳转到」目录导航抽屉（顶栏标题点击后弹出；v370 起所有分类档都有入口）。
  *
  * 列表内容 = **祖先链（库根在上）+ 当前层（末尾、勾号）**，逐级列出，点任意一层
  * 直接跳过去。深目录里不用再一层层按返回，也不止「回库根」一个出口。
+ *
+ * ⚠️ 它的内容只跟「当前在哪个目录位置」（`libraryId` 的祖先链）有关，与这一页
+ * 正在铺哪一档内容（全部 / 收藏 / 合集 …）无关 —— 所以在任何分类档打开都是同一份
+ * 层级，跳到某一层之后按该层的记忆档位重新铺数据。
  *
  * ## 与网络位置那版的差异（都是有意的）
  *
@@ -5619,6 +5680,59 @@ private fun isGhostItem(item: EmbyItem): Boolean {
  *   用用户在 `/Users/{uid}/Views` 里设置的库名覆盖，而且只能按 Id 认行 ——
  *   链的形态（库根之上有没有顶层视图）不固定，按位置认会贴错层。
  */
+/**
+ * 「跳转到」抽屉里的一条层级。
+ *
+ * 抽成函数是因为「首页」有两个来源 —— 祖先链最外层那一行，以及库根占了第 0 行时
+ * 单独补的一行 —— 两者排版必须一模一样。各写一份，往后改字号 / 间距就会走样，
+ * 用户看到的是同一张列表里两种风格。
+ */
+@Composable
+private fun PathNavLevelRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String?,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clickable(onClick = onClick)
+        .padding(horizontal = 24.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(22.dp),
+    )
+    Spacer(modifier = Modifier.width(16.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        // 允许折两行：相邻层级常只差前缀 / 后缀，单行省略号会把两级显示成
+        // 同一个名字，用户会以为层级丢了或顺序错了。
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      // 认不出的类型返回 null ⇒ 干脆不画副标题（编不出来的类型名比没有更困惑）
+      subtitle?.let { label ->
+        Text(
+          text = label,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EmbyPathNavigatorSheet(
@@ -5677,11 +5791,24 @@ private fun EmbyPathNavigatorSheet(
           )
         }
       } else if (ancestors.isEmpty()) {
+        // 祖先链为空：库根页（服务端对库根不返回祖先）或这次请求没拿到。
+        //
+        // ⚠️ 这里必须**仍然给「首页」这一个出口**。原先只画一句提示，意味着在库根
+        //    点开抽屉既跳不了层、也回不了首页 —— 是个彻底没有出口的死抽屉。
+        //    v370 把入口放开到所有分类档之后，库根页也会出现这个抽屉，
+        //    所以这条出口是必须的，不是可选优化。
+        // 视觉与下面循环里的「首页」行完全一致（那行本来就是代表回首页）。
+        PathNavLevelRow(
+          icon = Icons.Default.Home,
+          title = "首页",
+          subtitle = "首页",
+          onClick = onGoHome,
+        )
         Text(
-          text = "服务器没有返回上级目录信息，无法在层级间跳转",
+          text = "这一层没有更上层的目录可以跳转",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+          modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
         )
       } else {
         // 层级一般不多（几层到十几层），普通 Column + 纵向滚动即可；
@@ -5698,77 +5825,56 @@ private fun EmbyPathNavigatorSheet(
               .verticalScroll(rememberScrollState())
               .padding(vertical = 4.dp),
         ) {
-          ancestors.forEach { level ->
-            // 第一行 = 最外层。它可能是 Emby 的顶层视图（首页），也可能是库根本身 ——
-            // 两种都按「首页」处理：点它 = 退回到 App 首页（媒体库入口列表）。
-            //
-            // ⚠️ 不能把它当普通目录压一层 `EmbyLibraryScreen`：那会把顶层视图按
-            // 「文件夹下钻」口径铺开，与真正的首页不是同一个页面，用户看到的
-            // 是一堆目录而不是「媒体库入口」。首页本来就不是导航栈里的一层
-            // （它是 `MainScreen` 的固定根页），所以「去首页」= 把栈弹空。
-            val isOutermost = level === ancestors.first()
+          // 第 0 行到底代表谁？两种可能，互斥：
+          //
+          // ・Emby 的「顶层视图」（服务器根 / 媒体文件夹入口）⇒ 它是 App 首页的化身，
+          //   点它回首页；
+          // ・媒体库本身 —— 服务端**少返一层**，链直接从库根开始。
+          //
+          // ⚠️ 早先一律按第一种处理，第二种库的库名就被「首页」三个字盖掉了：
+          //    同一个入口进两个库，一个导航里看得到库名、另一个看不到，差别只在这里。
+          //    判据用 [libraryNames]（按 Id 认行，不按位置），认出来就必须显示库名。
+          val firstRowIsLibrary = ancestors.firstOrNull()?.Id?.let { libraryNames[it] } != null
+
+          if (firstRowIsLibrary) {
+            // 第 0 行被库根占用了，「回首页」单独补一行：两个语义各占一行。
+            // 让一行兼做两件事的话，点下去到底是回首页还是跳库根，没法自洽。
+            PathNavLevelRow(
+              icon = Icons.Default.Home,
+              title = "首页",
+              subtitle = "首页",
+              onClick = onGoHome,
+            )
+          }
+
+          ancestors.forEachIndexed { index, level ->
             // ⚠️ 不能直接用 `level.Name`：祖先链返回的是**磁盘目录条目**，
             //    `Name` 给的是目录名（挂 `HD` 就叫 `HD`），跟媒体库名称不是一回事。
-            //
-            // ⭐ [libraryNames] 命中的那一行用库名。按 **Id** 认行、不按位置：
-            //    链里库根之上有没有那层「媒体文件夹」顶层视图是不固定的。
-            //
-            // ⚠️⚠️ 但**最外层那一行永远不是库根** —— 它是「回 App 首页」的入口。
-            //    之前把 AggregateFolder（Emby 服务器根，Id=1、Name="root"）误当成
-            //    库根，结果最上面那一行显示成「root」，点它还跳到 Emby 的 root
-            //    目录页：入口、跳转目标、返回行为三者全不一致。
+            //    [libraryNames] 命中的那一行一律用库名。
             val libraryRowName = level.Id?.let { libraryNames[it] }
-            val levelName =
-              when {
-                // 最外层 = 回 App 首页。图标、副标题、点击行为都跟着这一条走，
-                // 与返回键在库根处的行为一致（见 `goToParent`）。
-                isOutermost -> "首页"
-                libraryRowName != null -> libraryRowName
-                else -> levelDisplayName(level) ?: "未命名目录"
-              }
-            // 最外层 = 回 App 首页（它代表服务器根 / 顶层视图，不是可跳转的目录）
-            val actsAsHome = isOutermost
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .clickable { if (actsAsHome) onGoHome() else onSelect(level) }
-                  .padding(horizontal = 24.dp, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = if (actsAsHome) Icons.Default.Home else Icons.Default.Folder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
-              )
-              Spacer(modifier = Modifier.width(16.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = levelName,
-                  style = MaterialTheme.typography.bodyLarge,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  // 允许折两行：相邻层级常只差前缀 / 后缀，单行省略号会把两级显示成
-                  // 同一个名字，用户会以为层级丢了或顺序错了。
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                // 副标题：最外层始终标「首页」—— 它代表的是 App 首页，
-                // 不管服务端给这个容器的 Type 是 CollectionFolder 还是 UserView。
-                val typeLabel =
-                  if (actsAsHome) "首页" else level.Type?.let(::embyContainerTypeLabel)
-                // 认不出的类型返回 null ⇒ 干脆不画副标题（编不出来的类型名比没有更困惑）
-                typeLabel?.let { label ->
-                  Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
+            // 最外层**且认不出是库** ⇒ 这一行是「回 App 首页」的入口。
+            //
+            // ⚠️ 不能把它当普通目录压一层 `EmbyLibraryScreen`：那会把顶层视图按
+            //    「文件夹下钻」口径铺开，看到一堆目录而不是「媒体库入口」，与真正的
+            //    首页不是同一个页面。首页本来就不是导航栈里的一层（它是 `MainScreen`
+            //    的固定根页），所以「去首页」= 把栈弹空。
+            //
+            // ⚠️⚠️ 反过来也不行：认出是库根的那一行（服务端省略顶层视图时它就在第 0 行）
+            //    必须按目录处理。之前无条件把第 0 行当首页，正是用户报的
+            //    「导航里我的库名不见了」。
+            val actsAsHome = index == 0 && libraryRowName == null
+            PathNavLevelRow(
+              icon = if (actsAsHome) Icons.Default.Home else Icons.Default.Folder,
+              title =
+                when {
+                  actsAsHome -> "首页"
+                  libraryRowName != null -> libraryRowName
+                  else -> levelDisplayName(level) ?: "未命名目录"
+                },
+              // 副标题：回首页那行标「首页」；其余按容器类型（库根 = 媒体库）
+              subtitle = if (actsAsHome) "首页" else level.Type?.let(::embyContainerTypeLabel),
+              onClick = { if (actsAsHome) onGoHome() else onSelect(level) },
+            )
           }
 
           // 当前层：祖先链不含自己，这里补在末尾并用勾号标出。

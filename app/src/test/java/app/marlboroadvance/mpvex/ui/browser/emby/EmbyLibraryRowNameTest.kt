@@ -147,9 +147,29 @@ class EmbyLibraryRowNameTest {
   }
 
   @Test
-  fun `最外层一行永远不参与命名`() {
-    // 只有一层祖先（最外层就是唯一一行）：它显示「首页」，不该被贴库名
+  fun `链上只有库根一层时也要贴库名`() {
+    // 服务端少返一层：祖先链直接从库根开始，第 0 行就是库本身。
+    //
+    // ⚠️ 这条以前断言的是「最外层一行永远不参与命名」，等于把「第 0 行画成首页」
+    //    写死成了正确行为 —— 用户报的正是它：同一个入口进两个库，一个导航里有库名、
+    //    另一个看不到。现在第 0 行照样参与判定，认得出就贴库名。
     val chain = listOf(level(library, libraryName, type = "CollectionFolder"))
+
+    val names = resolveLibraryRowNames(
+      chain = chain,
+      index = LibraryNameIndex(byId = mapOf(library to libraryName)),
+      rootId = library,
+      rootTitle = libraryName,
+      libraryName = libraryName,
+    )
+
+    assertEquals(mapOf(library to libraryName), names)
+  }
+
+  @Test
+  fun `最外层是顶层视图时不贴库名`() {
+    // 对照上一条：第 0 行确实是 Emby 的顶层视图（没有任何库凭据）⇒ 保持「首页」
+    val chain = listOf(level("t", "媒体文件夹", type = "CollectionFolder"))
 
     val names = resolveLibraryRowNames(
       chain = chain,
