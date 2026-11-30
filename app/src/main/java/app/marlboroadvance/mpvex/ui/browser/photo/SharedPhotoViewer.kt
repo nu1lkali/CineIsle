@@ -270,7 +270,23 @@ fun SharedPhotoViewer(
 
   // 沉浸（全屏）：只留照片
   var immersive by remember { mutableStateOf(false) }
-  BackHandler(enabled = immersive) { immersive = false }
+  // ⭐ 返回键必须在这里**始终接住**（v380）：
+  //  原来只在沉浸态注册回调，普通查看态没有任何处理器 ⇒ 系统返回直接落到
+  //  `NavDisplay.onBack`（backStack.removeLastOrNull()）。剧照查看器挂在
+  //  `MainActivity` 最外层、根本不在导航栈里 ⇒ 事件把媒体详情页弹掉，
+  //  表现为「看剧照时手势返回，直接退回媒体库」。
+  //  这里一个回调分两级：沉浸态先退沉浸，普通态才关查看器（调用方 onBack）。
+  //  ⚠️ 不能写成两个互斥的 BackHandler：回调顺序依赖组合顺序，容易与页面自己的
+  //     返回处理器抢事件；一个回调两级语义最稳。
+  //  照片浏览器两个入口的 onBack 本来就是 backStack.removeLastOrNull()，
+  //  与原来导航出栈的动作一致，因此行为不变。
+  BackHandler {
+    if (immersive) {
+      immersive = false
+    } else {
+      onBack()
+    }
+  }
 
   // ── 下拉关闭 ──
   // 竖向拖动的位移（px）。⚠️ 只在 graphicsLayer 的 lambda 里读 —— 那里是绘制阶段，

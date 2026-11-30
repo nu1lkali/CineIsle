@@ -4394,7 +4394,17 @@ android {
     //  · 【取舍】剧照侧保留三处差异，都是参数不是分支：不播幻灯片、保存放顶栏「更多」菜单
     //    （并保留长按直接保存）、不提供旋转。胶片条格子故意用 `EmbyImage` 而非
     //    `EmbyPhotoThumbnail` —— 后者失败时会画重试钮，44dp 格子会被它盖满、吃掉点击。
-    versionCode = 379
+    // ── v380（修复轮，versionCode +1，versionName 仍为 1.6.92）：剧照查看器返回穿透 ──
+    //  · 【现象】详情页点开剧照全屏后，系统手势/返回键不是关掉查看器，
+    //    而是连媒体详情页一起出栈，直接回到媒体库（甚至更上层）。
+    //  · 【根因】共享照片外壳只在沉浸态注册了返回回调，普通查看态没有任何处理器 ⇒
+    //    事件落到 `NavDisplay.onBack`（backStack.removeLastOrNull()）。剧照查看器挂在
+    //    MainActivity 最外层、不在导航栈里 ⇒ 被弹掉的是它下面的详情页。
+    //  · 【修法】`SharedPhotoViewer` 始终注册一个 BackHandler：沉浸态先退沉浸，
+    //    普通态调用 `onBack()`（调用方自己的关闭逻辑）。剧照侧只关覆盖层、留在详情页；
+    //    照片浏览器两个入口的 onBack 本就是 backStack.removeLastOrNull()，动作与原来一致。
+    //  · 【边界】查看器关闭后该回调随之注销，普通页面返回与其它图片入口不受影响。
+    versionCode = 380
     versionName = "1.6.92"
 
     vectorDrawables {
