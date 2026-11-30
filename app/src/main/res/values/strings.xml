@@ -1183,6 +1183,12 @@
   <string name="pref_appearance_ui_style_summary">Cine adds an image-first home page with a hero banner. Favorites, history, local and network keep the classic layout for now; switch back at any time.</string>
   <string name="pref_appearance_hide_nav_labels_title">Hide navigation labels</string>
   <string name="pref_appearance_hide_nav_labels_summary">The bottom navigation shows icons only, without the Home / Favorites / History text. Applies to both interface styles.</string>
+  <string name="pref_appearance_nav_tabs_title">Bottom navigation tabs</string>
+  <string name="pref_appearance_nav_tabs_summary">Choose which tabs appear in the bottom navigation. At least one tab must stay visible.</string>
+  <string name="pref_appearance_nav_default_tab_title">Default tab</string>
+
+  <!-- Detail page: shots / stills -->
+  <string name="emby_detail_shots_title">Shots</string>
 
   <!-- Cine interface -->
   <string name="cine_nav_home">Home</string>

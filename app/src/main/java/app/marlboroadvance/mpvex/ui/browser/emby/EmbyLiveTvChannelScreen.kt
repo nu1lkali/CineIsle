@@ -137,6 +137,7 @@ data class EmbyLiveTvChannelScreen(val channel: EmbyItem) : Screen {
             modifier = Modifier
               .size(48.dp)
               .align(Alignment.Center),
+            tint = Color.White,
           )
 
           programs.isEmpty() -> Text(

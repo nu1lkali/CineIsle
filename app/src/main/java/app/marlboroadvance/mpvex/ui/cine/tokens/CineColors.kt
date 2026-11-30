@@ -66,6 +66,15 @@ data class CineColors(
   val onChipSelected: Color,
   /** 分区标题右侧「全部 / 换一批」 */
   val sectionAction: Color,
+  /**
+   * 分区标题左侧的装饰竖条（纯装饰，不承载语义）。
+   *
+   * 为什么单独开一个字段而不是直接用 [sectionAction]：竖条是**色块**，
+   * 而 sectionAction 是给 12.5sp 文字用的 —— 换到强调色上时两者的明度要求不同
+   * （文字要够深才读得清，色块反而要够亮才不糊成一坨灰）。分开后可以各自调，
+   * 也不必让「改一个文字颜色」意外动到首页所有标题的观感。
+   */
+  val sectionAccent: Color,
   /** 骨架屏色块 */
   val skeleton: Color,
   /** 错误态图标容器（用 errorContainer，不用 primary —— 错误该刺眼） */
@@ -146,6 +155,7 @@ fun rememberCineColors(scheme: ColorScheme = MaterialTheme.colorScheme): CineCol
       chipSelected = scheme.primaryContainer,
       onChipSelected = scheme.onPrimaryContainer,
       sectionAction = scheme.primary,
+      sectionAccent = scheme.primary,
       skeleton = scheme.surfaceContainerHigh,
       dangerContainer = scheme.errorContainer,
       onDangerContainer = scheme.onErrorContainer,
@@ -219,6 +229,8 @@ fun cineColorsForPoster(base: CineColors, posterColor: Color?): CineColors {
   return base.copy(
     ratingAccent = if (darkEnoughForSmallText) accent else base.ratingAccent,
     sectionAction = if (darkEnoughForSmallText) accent else base.sectionAction,
+    // 竖条是色块不是文字：浅色主题下也照常染（上面的注释只针对小字对比度）
+    sectionAccent = accent,
     progressFill = accent,
     chipBorder = mix(base.chipBorder, accent, 0.45f),
     glassTint = mix(base.glassTint, accent, 0.10f),

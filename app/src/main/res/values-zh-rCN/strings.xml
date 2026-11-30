@@ -1183,6 +1183,12 @@
   <string name="pref_appearance_ui_style_summary">部分页面使用新版布局</string>
   <string name="pref_appearance_hide_nav_labels_title">隐藏导航栏标题</string>
   <string name="pref_appearance_hide_nav_labels_summary">底部导航只显示图标</string>
+  <string name="pref_appearance_nav_tabs_title">底部导航页签</string>
+  <string name="pref_appearance_nav_tabs_summary">选择底部导航显示哪些页签。至少需要保留一个。</string>
+  <string name="pref_appearance_nav_default_tab_title">默认页签</string>
+
+  <!-- 详情页 · 剧照 -->
+  <string name="emby_detail_shots_title">剧照</string>
 
   <!-- Cine 界面文案 -->
   <string name="cine_nav_home">首页</string>

@@ -84,6 +84,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyItemLookupInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteImageInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteSearchResult
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
+import app.marlboroadvance.mpvex.domain.emby.EmbyTitleCode
 import app.marlboroadvance.mpvex.domain.emby.EmbyUserData
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPersonScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
@@ -828,7 +829,8 @@ fun EmbyEditImagesDialog(
   ) {
     if (loading) {
       Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator()
+        // 同 EmbyIdentifyDialog：Yamby 那批动画内容只占画布五六成，裸调 40dp 会显成小点
+        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 64.dp, tint = Color.White)
       }
     } else {
       // 分组标题（参考图里网格上方那行「图片」）
@@ -1043,7 +1045,8 @@ fun EmbyRemoteImagePickerDialog(
     val list = candidates
     if (list == null) {
       Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator()
+        // 同 EmbyIdentifyDialog：Yamby 那批动画内容只占画布五六成，裸调 40dp 会显成小点
+        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 64.dp, tint = Color.White)
       }
     } else if (list.isEmpty()) {
       Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
@@ -1146,7 +1149,12 @@ fun EmbyIdentifyDialog(
   val scope = viewModel.viewModelScope
   val itemId = item.Id
 
-  var title by remember { mutableStateOf(item.Name ?: "") }
+  // ⚠️ 标题框预填**番号**而不是整条片名。
+  //   番号类片名进来通常是「KAWD-522 新人NO.1STYLE 専属デビュー 三上悠亜」这种，
+  //   而 Emby 的元数据源是按标题模糊匹配的 —— 把整串日文丢过去几乎匹配不到，
+  //   用户的实际做法是自己删到只剩番号再搜。这件事由 App 做掉。
+  //   认不出番号时（普通电影 / 剧集）仍然预填原名，行为与以前一致。
+  var title by remember { mutableStateOf(EmbyTitleCode.of(item.Name) ?: item.Name.orEmpty()) }
   var year by remember { mutableStateOf(item.ProductionYear?.toString() ?: "") }
   // 已刮削过的外部 ID 预填进去：值在 item.ProviderIds 上（ExternalIdInfos 只描述「支持哪些」，
   // 返回体里并没有当前值），用户想微调时不用自己去翻条目详情
@@ -1175,7 +1183,9 @@ fun EmbyIdentifyDialog(
         searchType = remoteSearchTypeOf(item),
         itemId = itemId,
         lookup = EmbyItemLookupInfo(
-          Name = title.ifBlank { item.Name },
+          // 发出去的也再收一次番号：用户可能在里面又敲回了完整片名
+          // （输入框允许自由编辑，这里不能假设内容一定干净）。
+          Name = EmbyTitleCode.of(title) ?: title.ifBlank { item.Name },
           Year = year.toIntOrNull(),
           ProviderIds = ids.ifEmpty { null },
           // 剧集按季号 / 集号帮服务器定位，不然整部剧的同名集会一起返回
@@ -1260,12 +1270,13 @@ fun EmbyIdentifyDialog(
           Spacer(modifier = Modifier.height(10.dp))
         }
         Text(
-          text = "留空的外部 ID 不参与匹配；填写后优先按 ID 精确匹配",
+          text = "标题框已自动截取番号；认不出番号时按原名检索。" +
+            "ID 留空不参与匹配，填写后优先按 ID 精确匹配",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("标题 / 番号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit) }, label = { Text("年份") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(modifier = Modifier.height(8.dp))
@@ -1291,7 +1302,13 @@ fun EmbyIdentifyDialog(
           modifier = Modifier.matchParentSize(),
           contentAlignment = Alignment.Center,
         ) {
-          app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator()
+          // ⚠️ 这里必须显式给基准尺寸（同 `EmbySectionHeader` 那批 Yamby 动画的坑）：
+          //   恐龙 / 蜜蜂等的**内容只占画布五六成**（恐龙实测画布 300×300，
+          //   图形只有 160×232）⇒ 默认 40dp 画布下恐龙实际只有 21dp 宽，
+          //   跟旁边 44dp 高的输入框一比就像个小点。
+          //   抽屉里是独立一块的加载态（不是行内微指示器），按 64dp 给；
+          //   仍会乘「外观 → 加载动画 → 大小」的缩放系数。
+          app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 64.dp, tint = Color.White)
         }
       }
       }

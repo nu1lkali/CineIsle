@@ -82,6 +82,8 @@ import app.marlboroadvance.mpvex.repository.NetworkRepository
 import app.marlboroadvance.mpvex.utils.update.UpdateDialog
 import app.marlboroadvance.mpvex.utils.update.UpdateViewModel
 import app.marlboroadvance.mpvex.ui.browser.MainScreen
+import app.marlboroadvance.mpvex.ui.browser.emby.components.LocalShotViewer
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerHost
 import app.marlboroadvance.mpvex.ui.cine.CineRoute
 import app.marlboroadvance.mpvex.ui.cine.LocalUiStyle
 import app.marlboroadvance.mpvex.ui.cine.UiStyle
@@ -295,6 +297,23 @@ class MainActivity : ComponentActivity() {
                       },
                 ) {
                   Navigator()
+
+                  // 剧照全屏查看器：**必须挂在这里**（Navigator 之外、Surface 之内）。
+                  // 详情页原来是 `Dialog`，而 Dialog 的窗口强制 `decorFitsSystemWindows = true`，
+                  // 内容区被系统栏裁住，外面那圈是宿主露出的底色 —— 再黑的背景也盖不到
+                  // 状态栏 / 导航条底下。挪到这里才和主界面同在一个 Window，
+                  // 配合 `enableEdgeToEdge` 才能铺到屏幕物理边缘。
+                  //
+                  // 渲染顺序：放在 Navigator **之后**，兄弟节点里后画的在上。
+                  val shotScene = LocalShotViewer.current
+                  if (shotScene != null) {
+                    ShotViewerHost(
+                      urls = shotScene.urls,
+                      visibleIndex = shotScene.index,
+                      onDismiss = shotScene.dismiss,
+                      downloadNamePrefix = shotScene.namePrefix,
+                    )
+                  }
                 }
 
                 if (showSplash) {

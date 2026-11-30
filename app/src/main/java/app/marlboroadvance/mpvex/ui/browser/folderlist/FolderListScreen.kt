@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -521,7 +522,7 @@ object FolderListScreen : Screen {
                     contentAlignment = Alignment.Center,
                   ) {
                     // 48dp：整页加载态统一尺寸（原为默认 40dp）
-                    app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp)
+                    app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp, tint = Color.White)
                   }
                 } else if (searchResults.isEmpty()) {
                   // No results

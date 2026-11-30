@@ -2757,6 +2757,37 @@ private fun isLocalIsoProxyUrl(url: String): Boolean =
     return repository.imageUrl(server, id, imageType, tag, maxWidth)
   }
 
+  /**
+   * 全部背景图（剧照）URL，[maxWidth] 为解码宽度。
+   *
+   * 为什么不能直接循环调 [imageUrl]：那个函数对 `Backdrop` **永远只取
+   * `BackdropImageTags.firstOrNull()`**，循环十次拿到的还是同一张 —— 所以必须
+   * 走带序号的端点 `/Images/Backdrop/{i}`。
+   *
+   * 序号端点不传 tag（服务端自己按序号取图），传了反而可能因 tag 与序号不匹配而 404
+   * （详见 [EmbyClient.imageUrl] 的 `index` 说明）。
+   *
+   * 返回上限 [limit]：详情页一行横滑再多也没人看完，而且每张都是独立网络请求，
+   * 白白占带宽与内存。
+   *
+   * **只返回条目自身的背景图**：`EmbyItem` 没有解析 `ParentBackdropImageTags`，
+   * 父级兜底由调用方决定（剧集没有背景图时，详情页本来就会展示季/集列表，不需要
+   * 拿父级画面冒充「本片剧照」—— 那会让用户以为截图是这一集的）。
+   */
+  fun backdropUrls(
+    server: EmbyServer,
+    item: EmbyItem,
+    maxWidth: Int = 960,
+    limit: Int = 12,
+  ): List<String> {
+    val id = item.Id ?: return emptyList()
+    val count = minOf(item.BackdropImageTags.size, limit)
+    if (count <= 0) return emptyList()
+    return (0 until count).map { index ->
+      repository.imageUrl(server, id, "Backdrop", tag = null, maxWidth = maxWidth, index = index)
+    }
+  }
+
   // ── 照片（图集）──
   // 全部是薄封装（UI 不直接摸 EmbyClient），IO 线程执行。
   // 相册 / 照片两个查询的参数语义见 EmbyClient.getPhotoAlbums / getPhotos。

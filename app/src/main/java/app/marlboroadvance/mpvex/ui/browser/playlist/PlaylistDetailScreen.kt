@@ -56,6 +56,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.database.repository.PlaylistRepository
@@ -568,7 +569,7 @@ private fun PlaylistVideoListContent(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
       ) {
-        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp)
+        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp, tint = Color.White)
       }
     }
 

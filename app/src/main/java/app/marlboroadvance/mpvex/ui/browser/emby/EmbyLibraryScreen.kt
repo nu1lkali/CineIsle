@@ -3987,7 +3987,7 @@ data class EmbyLibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
                 // 48dp：整页加载态统一尺寸（原为默认 40dp）
-                app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp)
+                app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp, tint = Color.White)
                 Text(
                   text = "正在扫描媒体库… 已扫 $scanScanned" +
                     (if (totalCount > 0) " / $totalCount" else ""),
@@ -4264,7 +4264,7 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
           ) {
             // ⚠️ 用 size 参数（96dp，还会乘「加载动画大小」的缩放）而不是
             //    Modifier.size —— 后者不走那个缩放（见 AppLoadingIndicator 的 KDoc）。
-            app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 96.dp)
+            app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 96.dp, tint = Color.White)
           }
         }
       }

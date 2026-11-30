@@ -47,7 +47,18 @@ import app.marlboroadvance.mpvex.preferences.preference.collectAsState
  *    ⇒ 保留 `CircularProgressIndicator`。Lottie 是带细节的矢量动画，
  *    压到 20dp 以下只会糊成一团色块，反而比转圈更难看，还白付一次解析开销。
  *
- * @param tint 着色。给 null 时 Lottie 保持原色；转圈分支会回落到主题 primary。
+ * ## ⚠️ 全局加载态默认白色（v379 起）
+ *
+ * v379 之前只有播放器画面层那三处传了 `tint = Color.White`，其余二十来处都没传 ⇒
+ * 走的是「Lottie 原色」分支。而 yamby 那批动画（恐龙等）的 json 里填充色本身就写着
+ * 绿色 `[0.58, 0.84, 0.58]` ⇒ 于是同一次启动里，播放器上的加载层是白的、
+ * 列表页 / 详情页 / 弹窗里的是绿的。用户看到的就是「一会儿白一会儿绿」。
+ *
+ * ⇒ 口径统一为：**凡是加载态都传 `tint = Color.White`**（`src/main` 下已全量覆盖，
+ * 由 `AppLoadingIndicatorTintTest` 守住）。原色分支保留，留给将来明确需要「播放 json
+ * 自身配色」的场景；但列表 / 弹窗 / 整页加载态**不要在**这里留口子。
+ *
+ * @param tint 着色。给 null 时 Lottie 保持原色（见上，日常不要这么做）；转圈分支会回落到主题 primary。
  *   播放器画面上的加载层要传白色（压在画面上，主题色会看不见）。
  * @param size 基准尺寸（会被「外观 → 加载动画 → 大小」的缩放系数乘一下），
  *   仅在调用方**没给** [modifier] 时生效 —— 调用方已经写了

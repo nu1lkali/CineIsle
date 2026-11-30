@@ -288,7 +288,7 @@ class MediaInfoActivity : ComponentActivity() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp),
       ) {
-        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp)
+        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 48.dp, tint = Color.White)
         Text(
           text = stringResource(R.string.i18n_mediainfo_analyzing),
           style = MaterialTheme.typography.bodyLarge,

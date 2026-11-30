@@ -39,10 +39,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.preferences.AppearancePreferences
+import app.marlboroadvance.mpvex.preferences.resolveNavTabConfig
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.browser.folderlist.FolderListScreen
@@ -72,7 +76,7 @@ object MainScreen : Screen {
    */
   private var pendingTab: Int? = null
 
-  /** 请求下次回到本页时切到指定 tab（0 = 首页 / 媒体库入口）。 */
+  /** 请求下次回到本页时切到指定 tab（[ClassicTab.ordinal]）。 */
   fun requestTab(tab: Int) {
     pendingTab = tab
   }
@@ -95,12 +99,37 @@ object MainScreen : Screen {
     // separate MainScreen instances.
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
+    // 设置 → 外观 →「导航栏页签」。与 Cine 共用同一份配置（`AppearancePreferences`），
+    // 所以用户在两种界面之间切换时，勾掉的页签不会「复活」。
+    val appearancePreferences = koinInject<AppearancePreferences>()
+    val hideNavLabels by appearancePreferences.hideNavigationBarLabels.collectAsState()
+    val visibleTabNames by appearancePreferences.nanoBarVisibleTabs.collectAsState()
+    val defaultTabName by appearancePreferences.nanoBarDefaultTab.collectAsState()
+    val navConfig = remember(visibleTabNames, defaultTabName) {
+      resolveNavTabConfig(visibleTabNames, defaultTabName)
+    }
+    val navTabs = remember(navConfig.visible) {
+      navConfig.visible.mapNotNull { navTab ->
+        ClassicTab.entries.firstOrNull { it.name == navTab.name }
+      }
+    }
+    val defaultTab = ClassicTab.entries.firstOrNull { it.name == navConfig.default.name }
+      ?: ClassicTab.Home
+
     // 消费「回首页」票据：只在本次进入时生效一次，消费后清空。
     // 放在 selectedTab 声明之后、Scaffold 之前 —— tab 内容还没组合，切过去不会闪一下旧 tab。
     LaunchedEffect(Unit) {
       pendingTab?.let { target ->
         pendingTab = null
-        selectedTab = target
+        // 「回首页」的目标页若被用户关掉了，落到默认页签 —— 否则会显示一个
+        // 导航栏上不存在的页面，用户再没有回退入口。
+        selectedTab = if (navTabs.any { it.ordinal == target }) target else defaultTab.ordinal
+      }
+    }
+    // 用户运行中改了设置（关掉当前停留的页签）：平滑挪到默认页签。
+    LaunchedEffect(navTabs, defaultTab) {
+      if (navTabs.isNotEmpty() && navTabs.none { it.ordinal == selectedTab }) {
+        selectedTab = defaultTab.ordinal
       }
     }
     // AnimatedContent disposes the previous tab after its transition. Keep each tab's
@@ -114,10 +143,9 @@ object MainScreen : Screen {
     // Classic 外壳状态：底部导航可见性 / 权限态。页面级持有，不再挂在 MainScreen 单例上。
     val classicChrome = remember { ClassicChromeState() }
 
-    // 设置 → 外观 →「隐藏导航栏标题」：只留图标。
-    // 标签为 null 时 Material3 会把图标挪到正中，导航条高度不变。
-    val appearancePreferences = koinInject<AppearancePreferences>()
-    val hideNavLabels by appearancePreferences.hideNavigationBarLabels.collectAsState()
+    // 只剩一个可见页签时导航栏没有存在意义（点了也不换页），整条收起，
+    // 同时不再给内容留底边距 —— 否则下方会凭空空出一块。
+    val showNavBar = classicChrome.bottomBarVisible && navConfig.showBar
 
     // Scaffold with bottom navigation bar
     Scaffold(
@@ -125,7 +153,7 @@ object MainScreen : Screen {
       bottomBar = {
         // Animated bottom navigation bar with slide animations
         AnimatedVisibility(
-          visible = classicChrome.bottomBarVisible,
+          visible = showNavBar,
           enter = slideInVertically(
             animationSpec = tween(durationMillis = 300),
             initialOffsetY = { fullHeight -> fullHeight }
@@ -146,43 +174,26 @@ object MainScreen : Screen {
                 )
               )
           ) {
-            NavigationBarItem(
-              icon = { Icon(Icons.Filled.Home, contentDescription = "首页") },
-              label = if (hideNavLabels) null else ({ Text("首页") }),
-              selected = selectedTab == 0,
-              onClick = { selectedTab = 0 }
-            )
-            NavigationBarItem(
-              icon = { Icon(Icons.Filled.Favorite, contentDescription = "收藏") },
-              label = if (hideNavLabels) null else ({ Text("收藏") }),
-              selected = selectedTab == 1,
-              onClick = { selectedTab = 1 }
-            )
-            NavigationBarItem(
-              icon = { Icon(Icons.Filled.History, contentDescription = "历史") },
-              label = if (hideNavLabels) null else ({ Text("历史") }),
-              selected = selectedTab == 2,
-              onClick = { selectedTab = 2 }
-            )
-            NavigationBarItem(
-              icon = { Icon(Icons.Filled.Folder, contentDescription = "本地") },
-              label = if (hideNavLabels) null else ({ Text("本地") }),
-              selected = selectedTab == 3,
-              onClick = { selectedTab = 3 }
-            )
-            NavigationBarItem(
-              icon = { Icon(Icons.Filled.Language, contentDescription = "网络") },
-              label = if (hideNavLabels) null else ({ Text("网络") }),
-              selected = selectedTab == 4,
-              onClick = { selectedTab = 4 }
-            )
+            // 页签按「枚举顺序」排列且只渲染可见项。Material3 的 NavigationBar
+            // 自己会把子项等分，所以 2 项就是把屏幕分两半，不会留出原来那几格空位。
+            navTabs.forEach { tab ->
+              val label = stringResource(tab.labelRes)
+              NavigationBarItem(
+                icon = { Icon(tab.icon, contentDescription = label) },
+                label = if (hideNavLabels) null else ({ Text(label) }),
+                selected = selectedTab == tab.ordinal,
+                onClick = { selectedTab = tab.ordinal }
+              )
+            }
           }
         }
       }
     ) { paddingValues ->
       Box(modifier = Modifier.fillMaxSize()) {
-        // Always use 80dp bottom padding regardless of navigation bar visibility
-        val fabBottomPadding = 80.dp
+        // 底部留空跟着导航栏走：条在就给 80dp（原值），条收了就给 0。
+        // 原实现无条件 80dp，为的是「滑动时导航栏隐藏但内容不跳」—— 那是**滚动临时隐藏**，
+        // 而这里收起的是**用户配置的永久隐藏**，两者语义不同，不该共用同一个常数。
+        val fabBottomPadding = if (showNavBar) 80.dp else 0.dp
 
         AnimatedContent(
           targetState = selectedTab,
@@ -250,12 +261,14 @@ object MainScreen : Screen {
               LocalClassicChrome provides classicChrome,
               LocalNavigationBarHeight provides fabBottomPadding,
             ) {
+              // ⚠️ 这里用 ordinal 而不是 `ClassicTab.entries[...]`：nav3 的 entry 恢复
+              // 只保证 selectedTab 是 0..4 内的合法下标，用 when(Int) 保持与原实现一致的分发。
               when (targetTab) {
-                0 -> EmbyHomeRoute()
-                1 -> app.marlboroadvance.mpvex.ui.browser.emby.EmbyFavoritesScreen()
-                2 -> app.marlboroadvance.mpvex.ui.browser.emby.EmbyHistoryScreen()
-                3 -> FolderListScreen.Content()
-                4 -> NetworkStreamingScreen.Content()
+                ClassicTab.Home.ordinal -> EmbyHomeRoute()
+                ClassicTab.Favorites.ordinal -> app.marlboroadvance.mpvex.ui.browser.emby.EmbyFavoritesScreen()
+                ClassicTab.History.ordinal -> app.marlboroadvance.mpvex.ui.browser.emby.EmbyHistoryScreen()
+                ClassicTab.Local.ordinal -> FolderListScreen.Content()
+                ClassicTab.Network.ordinal -> NetworkStreamingScreen.Content()
               }
             }
           }
@@ -355,3 +368,24 @@ private fun EmbyHomeRoute() {
 
 // CompositionLocal for navigation bar height
 val LocalNavigationBarHeight = compositionLocalOf { 0.dp }
+
+/**
+ * Classic 底部导航的五个页签。
+ *
+ * ⚠️ [ordinal] 就是历史沿用的 tab 下标（0=首页 … 4=网络）：
+ * `selectedTab`、`MainScreen.requestTab(...)`、`pendingTab` 票据全用它。
+ * 新增页签只能往后追加，不能插在中间 —— 否则 `rememberSaveable` 存下的旧下标会串页。
+ *
+ * 与偏好层 [app.marlboroadvance.mpvex.preferences.NavTab] 按 `name` 一一对应，
+ * 顺序也必须一致（用户在设置页看到的顺序 = 导航栏从左到右的顺序）。
+ */
+private enum class ClassicTab(
+  val labelRes: Int,
+  val icon: ImageVector,
+) {
+  Home(R.string.cine_nav_home, Icons.Filled.Home),
+  Favorites(R.string.cine_nav_favorites, Icons.Filled.Favorite),
+  History(R.string.cine_nav_history, Icons.Filled.History),
+  Local(R.string.cine_nav_local, Icons.Filled.Folder),
+  Network(R.string.cine_nav_network, Icons.Filled.Language),
+}

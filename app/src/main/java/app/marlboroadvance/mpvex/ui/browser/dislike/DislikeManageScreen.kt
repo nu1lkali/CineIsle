@@ -373,7 +373,8 @@ fun DislikeManageContent(onBack: () -> Unit) {
               modifier = Modifier.padding(24.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator()
+              // Yamby 那批动画内容只占画布五六成，裸调默认 40dp 会显成小点
+              app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 64.dp, tint = Color.White)
               Spacer(Modifier.height(16.dp))
               Text("正在删除 $done/$total", style = MaterialTheme.typography.titleMedium)
               Text(

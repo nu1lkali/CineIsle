@@ -112,6 +112,16 @@ fun CineSectionHeader(
         .padding(end = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      // 分区标题左侧的主题色竖条（装饰用，不承载语义）。
+      // 高 15dp 略小于标题行高 —— 与文字齐平会显得像「选中指示」，略短才像装饰。
+      Box(
+        modifier = Modifier
+          .width(3.dp)
+          .height(15.dp)
+          .clip(RoundedCornerShape(2.dp))
+          .background(colors.sectionAccent),
+      )
+      Spacer(Modifier.width(8.dp))
       Text(
         text = title,
         style = type.sectionTitle,

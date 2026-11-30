@@ -1306,7 +1306,8 @@ class EmbyRepository(
     tag: String? = null,
     maxWidth: Int = 480,
     maxHeight: Int? = null,
-  ): String = EmbyClient.imageUrl(server, itemId, imageType, tag, maxWidth, maxHeight)
+    index: Int? = null,
+  ): String = EmbyClient.imageUrl(server, itemId, imageType, tag, maxWidth, maxHeight, index)
 
   fun videoStreamUrl(
     server: EmbyServer,

@@ -52,6 +52,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyItemLookupInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteSearchResult
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
+import app.marlboroadvance.mpvex.domain.emby.EmbyTitleCode
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyRemoteImagePickerDialog
@@ -80,7 +81,10 @@ fun CineIdentifyDialog(
   val scope = viewModel.viewModelScope
   val itemId = item.Id
 
-  var title by remember { mutableStateOf(item.Name ?: "") }
+  // ⚠️ 标题框预填**番号**而不是整条片名（与 Classic 的 EmbyIdentifyDialog 同一口径）：
+  //   Emby 的元数据源按标题模糊匹配，扔整串「KAWD-522 新人NO.1STYLE …」几乎匹配不到，
+  //   用户的实际做法是自己删到只剩番号再搜。认不出番号时仍用原名。
+  var title by remember { mutableStateOf(EmbyTitleCode.of(item.Name) ?: item.Name.orEmpty()) }
   var year by remember { mutableStateOf(item.ProductionYear?.toString() ?: "") }
   var imdb by remember { mutableStateOf(providerIdOf(item, "imdb")) }
   var tmdb by remember { mutableStateOf(providerIdOf(item, "tmdb")) }
@@ -106,7 +110,8 @@ fun CineIdentifyDialog(
         searchType = remoteSearchTypeOf(item),
         itemId = itemId,
         lookup = EmbyItemLookupInfo(
-          Name = title.ifBlank { item.Name },
+          // 发出去的也再收一次番号：输入框允许自由编辑，不能假设内容一定干净
+          Name = EmbyTitleCode.of(title) ?: title.ifBlank { item.Name },
           Year = year.toIntOrNull(),
           ProviderIds = ids.ifEmpty { null },
           // 剧集按季号 / 集号帮服务器定位，否则整部剧的同名集会一起返回
@@ -186,11 +191,12 @@ fun CineIdentifyDialog(
         )
       }
       Text(
-        text = "留空的外部 ID 不参与匹配；填了 ID 会优先按 ID 精确匹配。",
+        text = "标题框已自动截取番号；认不出番号时按原名检索。" +
+          "填了 ID 会优先按 ID 精确匹配。",
         style = CineTheme.type.cardMeta,
         color = CineTheme.colors.onSurfaceVariant,
       )
-      CineSheetTextField(value = title, onValueChange = { title = it }, label = "标题")
+      CineSheetTextField(value = title, onValueChange = { title = it }, label = "标题 / 番号")
       CineSheetTextField(
         value = year,
         onValueChange = { year = it.filter(Char::isDigit) },
@@ -466,7 +472,9 @@ fun CineEditImagesDialog(
           .padding(vertical = 24.dp),
         contentAlignment = Alignment.Center,
       ) {
-        AppLoadingIndicator()
+        // 与 Classic 同一口径：Yamby 那批动画内容只占画布五六成，
+        // 裸调默认 40dp 会显成小点，抽屉里的独立加载态按 64dp 给
+        AppLoadingIndicator(size = 64.dp, tint = Color.White)
       }
     } else {
       val cellWidthDp = (LocalConfiguration.current.screenWidthDp - 40 - 12) / 2f

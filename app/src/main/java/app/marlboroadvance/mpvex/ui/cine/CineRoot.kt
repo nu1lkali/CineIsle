@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.preferences.AppearancePreferences
+import app.marlboroadvance.mpvex.preferences.resolveNavTabConfig
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyDetailScreen
@@ -36,6 +39,7 @@ import app.marlboroadvance.mpvex.ui.cine.components.CineDrawerEntry
 import app.marlboroadvance.mpvex.ui.cine.components.CineDrawerOverlay
 import app.marlboroadvance.mpvex.ui.cine.components.CineRail
 import app.marlboroadvance.mpvex.ui.cine.components.CineTab
+import app.marlboroadvance.mpvex.ui.cine.components.toCineTabs
 import app.marlboroadvance.mpvex.ui.cine.list.CineFavoritesScreen
 import app.marlboroadvance.mpvex.ui.cine.list.CineHistoryScreen
 import app.marlboroadvance.mpvex.ui.cine.local.CineLocalScreen
@@ -75,10 +79,19 @@ fun CineRoot(modifier: Modifier = Modifier) {
   // 设置 → 外观 →「隐藏导航栏标题」：Dock 与 Rail 都只是不画那行字，图标与点击区域不变。
   val appearancePreferences = koinInject<AppearancePreferences>()
   val showNavLabels = !appearancePreferences.hideNavigationBarLabels.collectAsState().value
+  // 设置 → 外观 →「导航栏页签」：可见集合 + 默认页签。
+  // 两个 Preference 都订阅成 State，用户在设置页勾/取消勾会立刻反映到导航栏（无需重启）。
+  val visibleTabNames = appearancePreferences.nanoBarVisibleTabs.collectAsState().value
+  val defaultTabName = appearancePreferences.nanoBarDefaultTab.collectAsState().value
+  val navConfig = remember(visibleTabNames, defaultTabName) {
+    resolveNavTabConfig(visibleTabNames, defaultTabName)
+  }
+  val dockTabs = remember(navConfig.visible) { navConfig.visible.toCineTabs() }
+  val defaultTab = CineTab.fromNavTab(navConfig.default) ?: CineTab.Home
 
-  // 0 = 首页（Cine），1..4 = 收藏 / 历史 / 本地 / 网络（Classic 实现）。
+  // 启动落在哪个 tab：默认页签。
   // rememberSaveable：转屏、进程被回收后回来还停在原来那个 tab。
-  var tabIndex by rememberSaveable { mutableStateOf(0) }
+  var tabIndex by rememberSaveable { mutableIntStateOf(defaultTab.ordinal) }
   var dockHidden by remember { mutableStateOf(false) }
   // 搜索层跨「详情页压栈」留存（需求：搜索结果返回保持 v1）：
   // searchOpen 与 CineSearchOverlay 里的词/结果都是页面内 remember，进详情就全没了，
@@ -96,7 +109,7 @@ fun CineRoot(modifier: Modifier = Modifier) {
   // 网格只是「把这一行展开」，没必要再打一次服务端。
   var grid by remember { mutableStateOf<CineGridPayload?>(null) }
 
-  val selectedTab = CineTab.entries.getOrElse(tabIndex) { CineTab.Home }
+  val selectedTab = CineTab.entries.getOrElse(tabIndex) { defaultTab }
 
   fun selectTab(tab: CineTab) {
     tabIndex = tab.ordinal
@@ -151,24 +164,43 @@ fun CineRoot(modifier: Modifier = Modifier) {
     }
   }
 
-  // 非首页 tab 上按返回 → 回首页，而不是直接退出 App。
+  // 非默认页签上按返回 → 回默认页签，而不是直接退出 App。
   // 与经典底部导航的行为一致（经典那边切 tab，不参与返回栈）。
-  BackHandler(enabled = tabIndex != 0 && !searchOpen && grid == null) {
-    selectTab(CineTab.Home)
+  // 「回哪个」用 defaultTab 而不是写死 Home：用户把默认页设成收藏时，
+  // 在历史页按返回应该回收藏 —— 那才是他定义的「主页面」。
+  BackHandler(enabled = selectedTab != defaultTab && !searchOpen && grid == null) {
+    selectTab(defaultTab)
+  }
+
+  // 用户可能在设置里把「当前停留的 tab」关掉了：要么它本就不在可见集合里（首次进入），
+  // 要么是运行中改设置导致的。两种情况都平滑挪到默认页签，而不是继续显示一个
+  // 导航栏上根本不存在的页面（那样会没有回退入口）。
+  LaunchedEffect(dockTabs, defaultTab) {
+    if (dockTabs.isNotEmpty() && selectedTab !in dockTabs) {
+      tabIndex = defaultTab.ordinal
+    }
   }
 
   CompositionLocalProvider(
-    LocalNavigationBarHeight provides if (wide) 0.dp else space.contentBottomInset,
+    // 底部留空必须跟着「导航栏到底在不在」走：
+    // 窄屏且只剩一个可见页签时 Dock 不画（点了也不换页），此时再下发 96dp 会凭空多出一块空白；
+    // 宽屏走 Rail 侧栏，本来就不占底部。
+    LocalNavigationBarHeight provides if (wide || !navConfig.showBar) 0.dp else space.contentBottomInset,
   ) {
     Box(modifier = modifier.fillMaxSize()) {
       if (wide) {
         Row(modifier = Modifier.fillMaxSize()) {
-          CineRail(
-            selected = selectedTab,
-            onSelect = ::selectTab,
-            showLabels = showNavLabels,
-            modifier = Modifier.fillMaxHeight(),
-          )
+          // 宽屏同样尊重可见集合：只剩一个页签时 Rail 没有存在价值，整列不画，
+          // 把宽度让给内容（否则左边会留一条永远点不出变化的空栏）。
+          if (navConfig.showBar) {
+            CineRail(
+              selected = selectedTab,
+              onSelect = ::selectTab,
+              showLabels = showNavLabels,
+              modifier = Modifier.fillMaxHeight(),
+              tabs = dockTabs,
+            )
+          }
           Box(
             modifier = Modifier
               .weight(1f)
@@ -199,13 +231,14 @@ fun CineRoot(modifier: Modifier = Modifier) {
         )
 
         // 覆盖层打开时不画 Dock：它要么被搜索页整块遮住、要么在网格页底下露出一角
-        if (!searchOpen && grid == null) {
+        if (!searchOpen && grid == null && navConfig.showBar) {
           CineDock(
             selected = selectedTab,
             onSelect = ::selectTab,
             hidden = dockHidden,
             showLabels = showNavLabels,
             modifier = Modifier.align(Alignment.BottomCenter),
+            tabs = dockTabs,
           )
         }
       }

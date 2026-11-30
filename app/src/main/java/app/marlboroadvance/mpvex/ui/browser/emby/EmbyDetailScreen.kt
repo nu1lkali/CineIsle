@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -80,6 +81,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,6 +106,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -119,6 +122,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.marlboroadvance.mpvex.domain.dislike.DislikeKey
+import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.domain.dislike.DislikeRepository
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
 import app.marlboroadvance.mpvex.domain.emby.EmbyDownloadStatus
@@ -178,6 +182,9 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EpisodeDownloadState
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EpisodeListSection
 import app.marlboroadvance.mpvex.ui.browser.emby.components.RelatedEpisodes
 import app.marlboroadvance.mpvex.ui.browser.emby.components.RelatedEpisodesSection
+import app.marlboroadvance.mpvex.ui.browser.emby.components.LocalShotViewer
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotStrip
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerScene
 import app.marlboroadvance.mpvex.ui.browser.emby.components.isSpecial
 import app.marlboroadvance.mpvex.ui.browser.emby.components.ExternalPlayerPickerDialog
 import app.marlboroadvance.mpvex.ui.browser.emby.components.FavoriteHeartIcon
@@ -584,6 +591,11 @@ data class EmbyDetailScreen(
     // DetailBody **外面**（PullRefreshBox 包着它），而「封面收着的时候禁止下拉刷新」
     // 这个判断需要读到折叠进度。详见下面 PullRefreshBox 处的注释。
     val listState = rememberLazyListState()
+    // 剧照全屏查看器当前下标（null = 关闭）。**渲染不在这里**：
+    // 查看器必须盖住状态栏 / 导航条，只能挂在 `MainActivity` 的最外层
+    // （Dialog 的窗口会被系统栏裁住，露边），见 `LocalShotViewer` 的 KDoc。
+    // 这里只负责写「要看哪一张」，并通过同一个 CompositionLocal 交出去。
+    var shotViewerIndex by remember(itemId) { mutableStateOf<Int?>(null) }
     // 详情页推荐区开关：关闭后「推荐」与「同类型推荐」两块整块不渲染，也不发那几次请求。
     val recommendPreferences = koinInject<BrowserPreferences>()
     val showRecommendations by recommendPreferences.embyShowRecommendations.collectAsState()
@@ -713,934 +725,974 @@ data class EmbyDetailScreen(
       )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-      when {
-        isLoading && item == null -> EmbySkeletonDetail()
-
-        error != null && item == null -> EmbyEmptyState(
-          message = error ?: "加载失败",
-          buttonText = "重试",
-          onAction = { scope.launch { load() } },
-          isError = true,
-          modifier = Modifier.align(Alignment.Center),
+    // ── 剧照全屏查看器：只「交上去」，不在这里渲染 ──
+    // 地址由当前条目重新推导（与 DetailBody 里传给 ShotStrip 的是同一份），
+    // 这样查看器不与下面那层 Box 的生命周期耦合 —— Box 里的内容会随页面切换重建，
+    // 而查看器要一直活到用户自己关掉。
+    // ⚠️ 真正的 UI 在 `MainActivity` 最外层画，才盖得住状态栏 / 导航条
+    //    （Dialog 的窗口被系统栏裁住，外面必然露一圈宿主底色）。
+    val viewerItem = item
+    val viewerServer = server
+    val shotUrls = remember(viewerItem?.Id, viewerServer?.id) {
+      if (viewerItem != null && viewerServer != null) {
+        viewModel.backdropUrls(viewerServer, viewerItem, maxWidth = 0)
+      } else {
+        emptyList()
+      }
+    }
+    val scene = remember(shotUrls, shotViewerIndex) {
+      if (shotViewerIndex == null) {
+        null
+      } else {
+        ShotViewerScene(
+          urls = shotUrls,
+          index = shotViewerIndex,
+          namePrefix = viewerItem?.Name.orEmpty(),
+          dismiss = { shotViewerIndex = null },
         )
+      }
+    }
 
-        else -> {
-          val current = item ?: return@Box
-          val currentServer = server ?: return@Box
-          // 多版本媒体：真正要播放的版本 Id。只有存在多个版本时才非空 ——
-          // 单版本媒体一律 null，播放链路与改动前完全一致。
-          // 用户没在下拉框里选过时，按设置里的「多版本优先选择」规则自动挑。
-          val playSourceId =
-            effectiveEmbyMediaSourceId(current, selectedMediaSourceId, autoSourcePreference)
-          // 版本显示名（与下拉框里显示的**一模一样**）——播放页顶栏据此显示「正在播的是哪个版本」。
-          // 单版本条目为 null：那时片名后面不该多出一截。
-          // ⚠️ 这个名字必须由 UI 传下去，不能让播放页自己重算：两边算出不同标签就会出现
-          //   「下拉里写着 1080P、播放页顶栏写着别的」。
-          val playSourceLabel = playSourceId
-            ?.let { id -> current.MediaSources.orEmpty().firstOrNull { it.Id == id } }
-            ?.let { source ->
-              embyMediaSourceTitle(source, source.Id?.let(::customVersionLabelOf), current.Name)
+    CompositionLocalProvider(LocalShotViewer provides scene) {
+      Box(modifier = Modifier.fillMaxSize()) {
+        when {
+          isLoading && item == null -> EmbySkeletonDetail()
+
+          error != null && item == null -> EmbyEmptyState(
+            message = error ?: "加载失败",
+            buttonText = "重试",
+            onAction = { scope.launch { load() } },
+            isError = true,
+            modifier = Modifier.align(Alignment.Center),
+          )
+
+          else -> {
+            val current = item ?: return@Box
+            val currentServer = server ?: return@Box
+            // ── 剧照（画面）──
+            // 只由条目自带的 BackdropImageTags 数量推导地址，不发请求；
+            // 用 remember 按条目缓存：每帧重算会生成新字符串，EmbyImage 的加载 key 随之失效。
+            val shots = remember(current.Id, currentServer.id) {
+              viewModel.backdropUrls(currentServer, current, maxWidth = 960)
             }
-          // 该条目当前的下载任务（没有就是 null）：按钮的文字、进度、图标都由它决定
-          val currentDownload = current.Id?.let { id ->
-            downloadTasks.firstOrNull { it.itemId == id }
-          }
+            // 多版本媒体：真正要播放的版本 Id。只有存在多个版本时才非空 ——
+            // 单版本媒体一律 null，播放链路与改动前完全一致。
+            // 用户没在下拉框里选过时，按设置里的「多版本优先选择」规则自动挑。
+            val playSourceId =
+              effectiveEmbyMediaSourceId(current, selectedMediaSourceId, autoSourcePreference)
+            // 版本显示名（与下拉框里显示的**一模一样**）——播放页顶栏据此显示「正在播的是哪个版本」。
+            // 单版本条目为 null：那时片名后面不该多出一截。
+            // ⚠️ 这个名字必须由 UI 传下去，不能让播放页自己重算：两边算出不同标签就会出现
+            //   「下拉里写着 1080P、播放页顶栏写着别的」。
+            val playSourceLabel = playSourceId
+              ?.let { id -> current.MediaSources.orEmpty().firstOrNull { it.Id == id } }
+              ?.let { source ->
+                embyMediaSourceTitle(source, source.Id?.let(::customVersionLabelOf), current.Name)
+              }
+            // 该条目当前的下载任务（没有就是 null）：按钮的文字、进度、图标都由它决定
+            val currentDownload = current.Id?.let { id ->
+              downloadTasks.firstOrNull { it.itemId == id }
+            }
 
-          // ── 下拉刷新 ──
-          // 详情页的数据（进度、已看状态、演员、推荐）都是进页面那一次拉回来的，
-          // 从播放器返回时虽然有 800ms 延迟的自动刷新，但用户手动拉一下仍然是最直接的重取方式。
-          // 新版折叠头部已经**不再消费任何手势**（封面高度只是列表滚动位置的函数），
-          // 所以这里只要老老实实把 listState 传进去 + 加一道「封面已完全展开」的闸门，
-          // 两者就不会再抢手势：
-          //  - `listState` ⇒ PullRefreshBox 只在列表贴顶时才接管下拉；
-          //  - `enabled = collapse.isExpanded` ⇒ 封面还没完全放回来时，下拉继续归列表
-          //    （那段下拉本来就是「把封面滚回来」用的）。
-          PullRefreshBox(
-            isRefreshing = isRefreshing,
-            // 下拉刷新：详情 + 两块推荐一起重取（推荐靠 recommendReloadKey 触发上面那个
-            // LaunchedEffect；不加这一句的话下拉只会刷新详情，推荐原地不动）。
-            onRefresh = {
-              load()
-              recommendReloadKey++
-              episodesReloadKey++
-              // 用户在服务端补了字幕，手动下拉就该看到；不递增的话键没变、effect 不会重跑
-              subtitleReloadKey++
-            },
-            enabled = collapse.isExpanded,
-            listState = listState,
-            modifier = Modifier.fillMaxSize(),
-          ) {
-            DetailBody(
-              item = current,
-              server = currentServer,
+            // ── 下拉刷新 ──
+            // 详情页的数据（进度、已看状态、演员、推荐）都是进页面那一次拉回来的，
+            // 从播放器返回时虽然有 800ms 延迟的自动刷新，但用户手动拉一下仍然是最直接的重取方式。
+            // 新版折叠头部已经**不再消费任何手势**（封面高度只是列表滚动位置的函数），
+            // 所以这里只要老老实实把 listState 传进去 + 加一道「封面已完全展开」的闸门，
+            // 两者就不会再抢手势：
+            //  - `listState` ⇒ PullRefreshBox 只在列表贴顶时才接管下拉；
+            //  - `enabled = collapse.isExpanded` ⇒ 封面还没完全放回来时，下拉继续归列表
+            //    （那段下拉本来就是「把封面滚回来」用的）。
+            PullRefreshBox(
+              isRefreshing = isRefreshing,
+              // 下拉刷新：详情 + 两块推荐一起重取（推荐靠 recommendReloadKey 触发上面那个
+              // LaunchedEffect；不加这一句的话下拉只会刷新详情，推荐原地不动）。
+              onRefresh = {
+                load()
+                recommendReloadKey++
+                episodesReloadKey++
+                // 用户在服务端补了字幕，手动下拉就该看到；不递增的话键没变、effect 不会重跑
+                subtitleReloadKey++
+              },
+              enabled = collapse.isExpanded,
               listState = listState,
-              collapse = collapse,
-              showRecommendations = showRecommendations,
-              // 字幕预览（null = 本条目不是可播的单一条目：季 / 合集 / 文件夹 / 空剧集）
-              subtitle = subtitleForUi,
-              onRetrySubtitle = { subtitleReloadKey++ },
-              // 「打开所在文件夹」：父目录 Id 由 detail 请求里的 ParentId 给（见 EmbyClient 的
-              // ITEM_FIELDS_WITH_EXTERNAL_URLS），拿不到就不给入口。
-              //
-              // title 必须**现拉一次父目录**拿真名：不能从文件路径截 —— `.strm` 条目的
-              // Path 是指向外部的网络地址（`https://cdn.xxx/movie.mkv`），截出来是 CDN
-              // 路径末段而不是文件夹名；挂载盘 / UNC 路径同理不可靠。拉失败退到「文件夹」：
-              // 标题难看可以接受，跳不过去不行。
-              //
-              // 参数口径与 `EmbyLibraryScreen.openItem` 的 "Folder" 分支一致：
-              // isFolderDive = true 走「内容原样」（否则文件夹内视频会被类型过滤整层滤空）；
-              // collectionType 必须继承本条的（Emby 只在库根写 CollectionType）。
-              onOpenFolder = { parentId, collectionType ->
-                scope.launch {
-                  val folder = viewModel.loadItem(currentServer, parentId)
-                  // 顺便带上文件夹的父级：进了文件夹后按返回能直接回到它的上一层
-                  // （按目录层级退，而不是弹历史栈）。`ParentId` 已在详情字段清单里，
-                  // 这次 loadItem 顺带就拿到了，不用额外请求。
-                  val folderName = folder?.Name?.takeIf { it.isNotBlank() }
+              modifier = Modifier.fillMaxSize(),
+            ) {
+              DetailBody(
+                item = current,
+                server = currentServer,
+                listState = listState,
+                collapse = collapse,
+                showRecommendations = showRecommendations,
+                // 剧照：纯由条目字段推导（不发请求），条目没有背景图时是空列表 ⇒ 整块不渲染
+                shots = shots,
+                onOpenShot = { shotViewerIndex = it },
+                // 字幕预览（null = 本条目不是可播的单一条目：季 / 合集 / 文件夹 / 空剧集）
+                subtitle = subtitleForUi,
+                onRetrySubtitle = { subtitleReloadKey++ },
+                // 「打开所在文件夹」：父目录 Id 由 detail 请求里的 ParentId 给（见 EmbyClient 的
+                // ITEM_FIELDS_WITH_EXTERNAL_URLS），拿不到就不给入口。
+                //
+                // title 必须**现拉一次父目录**拿真名：不能从文件路径截 —— `.strm` 条目的
+                // Path 是指向外部的网络地址（`https://cdn.xxx/movie.mkv`），截出来是 CDN
+                // 路径末段而不是文件夹名；挂载盘 / UNC 路径同理不可靠。拉失败退到「文件夹」：
+                // 标题难看可以接受，跳不过去不行。
+                //
+                // 参数口径与 `EmbyLibraryScreen.openItem` 的 "Folder" 分支一致：
+                // isFolderDive = true 走「内容原样」（否则文件夹内视频会被类型过滤整层滤空）；
+                // collectionType 必须继承本条的（Emby 只在库根写 CollectionType）。
+                onOpenFolder = { parentId, collectionType ->
+                  scope.launch {
+                    val folder = viewModel.loadItem(currentServer, parentId)
+                    // 顺便带上文件夹的父级：进了文件夹后按返回能直接回到它的上一层
+                    // （按目录层级退，而不是弹历史栈）。`ParentId` 已在详情字段清单里，
+                    // 这次 loadItem 顺带就拿到了，不用额外请求。
+                    val folderName = folder?.Name?.takeIf { it.isNotBlank() }
 
-                  // ⭐⭐ 库根名**以媒体库的名称为准**，不是「第一个有名字的祖先目录」。
-                  //
-                  //    Emby 里媒体库的名字是用户在服务端**手动设置**的（如
-                  //    「Movies_HD」），跟它索引的那个磁盘目录名（如 `HD`）
-                  //    完全是两回事。`/Items/{Id}/Ancestors` 返回的那几层是磁盘
-                  //    目录条目，`Name` 给的是目录名；只有 `/Users/{uid}/Views`
-                  //    里的 `Name` 才是库名。拿目录名当库名，就会出现「同一个库
-                  //    从首页进叫 A、从详情页进叫 B」，以及「挂到张三目录就显示张三」。
-                  //
-                  //    所以分两步：先定位**库根是哪一层**，再拿这个 Id 去媒体库列表
-                  //    里查它「官方叫什么」。
-                  //
-                  // ⚠️⚠️ 判库根时**绝不能把 AggregateFolder 当库根**：
-                  //    Emby 的服务器根就是 AggregateFolder（Id=1、Name="root"）。
-                  //    误认成库根的后果是实打实的：目录导航最上面那一行会显示成
-                  //    「root」，点它还会跳到 Emby 的 root 目录页 —— 而不是回 App 首页。
-                  var probeRootId: String? = null
-                  var probeRootName: String? = null
-                  var probeId: String? = parentId
-                  var probe: EmbyItem? = folder
-                  var depth = 0
-                  while (depth < 8) {
-                    // probeId 是可空且会被重新赋值，先落成非空局部变量再判断/使用，
-                    // 否则 `isNotBlank()` 与 `loadItem(id)` 都过不了编译
-                    val currentProbeId = probeId?.takeIf { it.isNotBlank() } ?: break
-                    val item = probe ?: viewModel.loadItem(currentServer, currentProbeId) ?: break
-                    // ① 权威判据：这个 Id 就是 `/Users/{uid}/Views` 里的某个媒体库。
-                    //    ⚠️ 必须优先用它：这类库的库根在祖先链上的 `Type` 会显示成
-                    //    Folder（磁盘目录条目），只认 CollectionFolder 会一路走到
-                    //    服务器根去 —— 那正是「顶部显示 root」的成因。
-                    val libraryName = EmbyClient.libraryDisplayName(currentServer, item.Id)
-                    // ② 补充判据：服务端把它标成库容器。
-                    val isLibraryContainer =
-                      item.Type == "CollectionFolder" || item.Type == "UserView"
-                    if (libraryName != null || isLibraryContainer) {
-                      probeRootId = item.Id
-                      probeRootName = libraryName ?: item.Name?.takeIf { it.isNotBlank() }
-                      break
+                    // ⭐⭐ 库根名**以媒体库的名称为准**，不是「第一个有名字的祖先目录」。
+                    //
+                    //    Emby 里媒体库的名字是用户在服务端**手动设置**的（如
+                    //    「Movies_HD」），跟它索引的那个磁盘目录名（如 `HD`）
+                    //    完全是两回事。`/Items/{Id}/Ancestors` 返回的那几层是磁盘
+                    //    目录条目，`Name` 给的是目录名；只有 `/Users/{uid}/Views`
+                    //    里的 `Name` 才是库名。拿目录名当库名，就会出现「同一个库
+                    //    从首页进叫 A、从详情页进叫 B」，以及「挂到张三目录就显示张三」。
+                    //
+                    //    所以分两步：先定位**库根是哪一层**，再拿这个 Id 去媒体库列表
+                    //    里查它「官方叫什么」。
+                    //
+                    // ⚠️⚠️ 判库根时**绝不能把 AggregateFolder 当库根**：
+                    //    Emby 的服务器根就是 AggregateFolder（Id=1、Name="root"）。
+                    //    误认成库根的后果是实打实的：目录导航最上面那一行会显示成
+                    //    「root」，点它还会跳到 Emby 的 root 目录页 —— 而不是回 App 首页。
+                    var probeRootId: String? = null
+                    var probeRootName: String? = null
+                    var probeId: String? = parentId
+                    var probe: EmbyItem? = folder
+                    var depth = 0
+                    while (depth < 8) {
+                      // probeId 是可空且会被重新赋值，先落成非空局部变量再判断/使用，
+                      // 否则 `isNotBlank()` 与 `loadItem(id)` 都过不了编译
+                      val currentProbeId = probeId?.takeIf { it.isNotBlank() } ?: break
+                      val item = probe ?: viewModel.loadItem(currentServer, currentProbeId) ?: break
+                      // ① 权威判据：这个 Id 就是 `/Users/{uid}/Views` 里的某个媒体库。
+                      //    ⚠️ 必须优先用它：这类库的库根在祖先链上的 `Type` 会显示成
+                      //    Folder（磁盘目录条目），只认 CollectionFolder 会一路走到
+                      //    服务器根去 —— 那正是「顶部显示 root」的成因。
+                      val libraryName = EmbyClient.libraryDisplayName(currentServer, item.Id)
+                      // ② 补充判据：服务端把它标成库容器。
+                      val isLibraryContainer =
+                        item.Type == "CollectionFolder" || item.Type == "UserView"
+                      if (libraryName != null || isLibraryContainer) {
+                        probeRootId = item.Id
+                        probeRootName = libraryName ?: item.Name?.takeIf { it.isNotBlank() }
+                        break
+                      }
+                      val nextParent = item.ParentId?.takeIf { it.isNotBlank() } ?: break
+                      probeId = nextParent
+                      probe = null
+                      depth++
                     }
-                    val nextParent = item.ParentId?.takeIf { it.isNotBlank() } ?: break
-                    probeId = nextParent
-                    probe = null
-                    depth++
-                  }
 
-                  pushChild(
-                    EmbyLibraryScreen(
-                      libraryId = parentId,
-                      title = folderName ?: "文件夹",
-                      collectionType = collectionType,
-                      isFolderDive = true,
-                      parentId = folder?.ParentId?.takeIf { it.isNotBlank() },
-                      // 媒体库名称：入口已明确带库 Id 时优先用 /Views 的权威库名
-                      rootTitle = libraryId?.let { EmbyClient.libraryDisplayName(currentServer, it) }
-                        ?: probeRootName
-                        ?: folderName,
-                      // 导航根可兜底猜测；播放器权威归属只由 playbackLibraryId 传递
-                      rootId = libraryId ?: probeRootId ?: parentId,
-                      playbackLibraryId = libraryId,
+                    pushChild(
+                      EmbyLibraryScreen(
+                        libraryId = parentId,
+                        title = folderName ?: "文件夹",
+                        collectionType = collectionType,
+                        isFolderDive = true,
+                        parentId = folder?.ParentId?.takeIf { it.isNotBlank() },
+                        // 媒体库名称：入口已明确带库 Id 时优先用 /Views 的权威库名
+                        rootTitle = libraryId?.let { EmbyClient.libraryDisplayName(currentServer, it) }
+                          ?: probeRootName
+                          ?: folderName,
+                        // 导航根可兜底猜测；播放器权威归属只由 playbackLibraryId 传递
+                        rootId = libraryId ?: probeRootId ?: parentId,
+                        playbackLibraryId = libraryId,
+                      ),
+                    )
+                  }
+                },
+                // 剧照当封面区的整张背景图用，所以要按屏幕级别的宽度取（1080 足够铺满常见机型）：
+                // 之前取 128px 是为了「放大即虚化」的糊底效果，用户不喜欢 —— 现在直接看清晰大图。
+                // EmbyImageLoader 的 maxWidth 只做客户端降采样、不会改写 URL，
+                // 所以尺寸必须从源头（这个 URL）给定。
+                backdropUrl = viewModel.imageUrl(currentServer, current, "Backdrop", 1080),
+                posterUrl = viewModel.imageUrl(currentServer, current, "Primary", 600),
+                onPlay = onPlay@{ resume, engine ->
+                  if (current.Type == "Series" && episodesResolved && seriesEpisodes.isEmpty()) {
+                    Toast.makeText(context, "未获取到分集，正在重试", Toast.LENGTH_SHORT).show()
+                    episodesReloadKey++
+                    return@onPlay
+                  }
+                  // 长按选内核时给个明确反馈，否则用户不知道这一下到底换了什么
+                  engine?.let {
+                    Toast.makeText(context, "使用 ${it.label} 内核播放", Toast.LENGTH_SHORT).show()
+                  }
+                  // 已经点过一次就别再放一次（连点会起两个播放页）
+                  if (!playLaunching) {
+                    playLaunching = true
+                    scope.launch {
+                      try {
+                        viewModel.play(
+                          server = currentServer,
+                          item = current,
+                          resumeSeconds = resume,
+                          mediaSourceId = playSourceId,
+                          mediaSourceLabel = playSourceLabel,
+                          engineOverride = engine,
+                          libraryId = libraryId,
+                        )
+                      } finally {
+                        // ⚠️ 只在**没成功拉起播放器**时复位（比如解析失败 / 抛异常），
+                        //  成功拉起时本页已经不显示了，复位也会随重组被丢掉；
+                        //  但若这里无条件复位，慢路径下会让转圈提前消失、用户又能连点。
+                        playLaunching = false
+                      }
+                    }
+                  }
+                },
+                playLaunching = playLaunching,
+                // 电视剧「从头播放」：走独立的入口，不受大按钮「挑有进度的那集」影响。
+                onPlayFromStart = onPlayFromStart@{
+                  if (current.Type == "Series" && episodesResolved && seriesEpisodes.isEmpty()) {
+                    Toast.makeText(context, "未获取到分集，正在重试", Toast.LENGTH_SHORT).show()
+                    episodesReloadKey++
+                    return@onPlayFromStart
+                  }
+                  if (!playLaunching) {
+                    playLaunching = true
+                    scope.launch {
+                      try {
+                        viewModel.play(
+                          currentServer,
+                          current,
+                          0L,
+                          false,
+                          playSourceId,
+                          mediaSourceLabel = playSourceLabel,
+                          fromStart = true,
+                          libraryId = libraryId,
+                        )
+                      } finally {
+                        playLaunching = false
+                      }
+                    }
+                  }
+                },
+                selectedMediaSourceId = selectedMediaSourceId,
+                onSelectMediaSource = { selectedMediaSourceId = it },
+                versionResumeSeconds = versionResumeSeconds,
+                customVersionLabelOf = ::customVersionLabelOf,
+                onEditVersionLabel = { editingVersionSource = it },
+                onToggleFavorite = {
+                  if (!favoriteBusy) {
+                    val wasFavorite = current.UserData?.IsFavorite == true
+                    // 目标状态在**这里**定死，并显式传给 ViewModel：
+                    // 由 ViewModel 从传进去的 item 反推方向的话，item 是旧快照时
+                    // 方向就会跟用户看到的相反（红心只能点亮、取消不了）。
+                    val target = !wasFavorite
+                    favoriteBusy = true
+                    // 乐观更新：先把红心翻过来，动效才跟得上手指；失败再回滚
+                    item = current.copy(
+                      UserData = (current.UserData ?: EmbyUserData()).copy(IsFavorite = target),
+                    )
+                    scope.launch {
+                      val result = viewModel.toggleFavorite(currentServer, current, target)
+                      val nowFavorite = result.getOrNull()
+                      item = current.copy(
+                        UserData = (current.UserData ?: EmbyUserData())
+                          .copy(IsFavorite = nowFavorite ?: wasFavorite),
+                      )
+                      favoriteBusy = false
+                      // 同步媒体库的进程内缓存：从详情页返回列表时命中缓存、不重新请求，
+                      // 缓存不同步的话列表卡片上的红心会停在旧状态
+                      current.Id?.let { id ->
+                        EmbyLibraryCache.updateFavorite(id, nowFavorite ?: wasFavorite)
+                      }
+                      // 红心有动效，但「到底收没收藏成功」得给个字，服务端失败时才不会误以为成了
+                      Toast.makeText(
+                        context,
+                        when (nowFavorite) {
+                          true -> "已加入收藏"
+                          false -> "已取消收藏"
+                          null -> "收藏失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+                        },
+                        Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  }
+                },
+                onTogglePlayed = { played ->
+                  val playedItemId = current.Id ?: return@DetailBody
+                  // 乐观更新：先把勾翻到预期状态，失败再回滚
+                  item = current.copy(
+                    UserData = (current.UserData ?: EmbyUserData()).copy(
+                      Played = played,
+                      PlaybackPositionTicks = if (played) {
+                        current.UserData?.PlaybackPositionTicks ?: 0
+                      } else {
+                        0
+                      },
                     ),
                   )
-                }
-              },
-              // 剧照当封面区的整张背景图用，所以要按屏幕级别的宽度取（1080 足够铺满常见机型）：
-              // 之前取 128px 是为了「放大即虚化」的糊底效果，用户不喜欢 —— 现在直接看清晰大图。
-              // EmbyImageLoader 的 maxWidth 只做客户端降采样、不会改写 URL，
-              // 所以尺寸必须从源头（这个 URL）给定。
-              backdropUrl = viewModel.imageUrl(currentServer, current, "Backdrop", 1080),
-              posterUrl = viewModel.imageUrl(currentServer, current, "Primary", 600),
-              onPlay = onPlay@{ resume, engine ->
-                if (current.Type == "Series" && episodesResolved && seriesEpisodes.isEmpty()) {
-                  Toast.makeText(context, "未获取到分集，正在重试", Toast.LENGTH_SHORT).show()
-                  episodesReloadKey++
-                  return@onPlay
-                }
-                // 长按选内核时给个明确反馈，否则用户不知道这一下到底换了什么
-                engine?.let {
-                  Toast.makeText(context, "使用 ${it.label} 内核播放", Toast.LENGTH_SHORT).show()
-                }
-                // 已经点过一次就别再放一次（连点会起两个播放页）
-                if (!playLaunching) {
-                  playLaunching = true
                   scope.launch {
-                    try {
-                      viewModel.play(
-                        server = currentServer,
-                        item = current,
-                        resumeSeconds = resume,
-                        mediaSourceId = playSourceId,
-                        mediaSourceLabel = playSourceLabel,
-                        engineOverride = engine,
-                        libraryId = libraryId,
-                      )
-                    } finally {
-                      // ⚠️ 只在**没成功拉起播放器**时复位（比如解析失败 / 抛异常），
-                      //  成功拉起时本页已经不显示了，复位也会随重组被丢掉；
-                      //  但若这里无条件复位，慢路径下会让转圈提前消失、用户又能连点。
-                      playLaunching = false
-                    }
-                  }
-                }
-              },
-              playLaunching = playLaunching,
-              // 电视剧「从头播放」：走独立的入口，不受大按钮「挑有进度的那集」影响。
-              onPlayFromStart = onPlayFromStart@{
-                if (current.Type == "Series" && episodesResolved && seriesEpisodes.isEmpty()) {
-                  Toast.makeText(context, "未获取到分集，正在重试", Toast.LENGTH_SHORT).show()
-                  episodesReloadKey++
-                  return@onPlayFromStart
-                }
-                if (!playLaunching) {
-                  playLaunching = true
-                  scope.launch {
-                    try {
-                      viewModel.play(
-                        currentServer,
-                        current,
-                        0L,
-                        false,
-                        playSourceId,
-                        mediaSourceLabel = playSourceLabel,
-                        fromStart = true,
-                        libraryId = libraryId,
-                      )
-                    } finally {
-                      playLaunching = false
-                    }
-                  }
-                }
-              },
-              selectedMediaSourceId = selectedMediaSourceId,
-              onSelectMediaSource = { selectedMediaSourceId = it },
-              versionResumeSeconds = versionResumeSeconds,
-              customVersionLabelOf = ::customVersionLabelOf,
-              onEditVersionLabel = { editingVersionSource = it },
-              onToggleFavorite = {
-                if (!favoriteBusy) {
-                  val wasFavorite = current.UserData?.IsFavorite == true
-                  // 目标状态在**这里**定死，并显式传给 ViewModel：
-                  // 由 ViewModel 从传进去的 item 反推方向的话，item 是旧快照时
-                  // 方向就会跟用户看到的相反（红心只能点亮、取消不了）。
-                  val target = !wasFavorite
-                  favoriteBusy = true
-                  // 乐观更新：先把红心翻过来，动效才跟得上手指；失败再回滚
-                  item = current.copy(
-                    UserData = (current.UserData ?: EmbyUserData()).copy(IsFavorite = target),
-                  )
-                  scope.launch {
-                    val result = viewModel.toggleFavorite(currentServer, current, target)
-                    val nowFavorite = result.getOrNull()
-                    item = current.copy(
-                      UserData = (current.UserData ?: EmbyUserData())
-                        .copy(IsFavorite = nowFavorite ?: wasFavorite),
-                    )
-                    favoriteBusy = false
-                    // 同步媒体库的进程内缓存：从详情页返回列表时命中缓存、不重新请求，
-                    // 缓存不同步的话列表卡片上的红心会停在旧状态
-                    current.Id?.let { id ->
-                      EmbyLibraryCache.updateFavorite(id, nowFavorite ?: wasFavorite)
-                    }
-                    // 红心有动效，但「到底收没收藏成功」得给个字，服务端失败时才不会误以为成了
+                    val result = viewModel.setPlayed(currentServer, playedItemId, played)
+                    if (result.isFailure) item = current
+                    // 勾的填充色会变，但点完到底成没成要有字说得清楚
                     Toast.makeText(
                       context,
-                      when (nowFavorite) {
-                        true -> "已加入收藏"
-                        false -> "已取消收藏"
-                        null -> "收藏失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+                      when {
+                        result.isSuccess && played -> "已标记为已播放"
+                        result.isSuccess -> "已标记为未播放"
+                        else -> "标记失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
                       },
                       Toast.LENGTH_SHORT,
                     ).show()
                   }
-                }
-              },
-              onTogglePlayed = { played ->
-                val playedItemId = current.Id ?: return@DetailBody
-                // 乐观更新：先把勾翻到预期状态，失败再回滚
-                item = current.copy(
-                  UserData = (current.UserData ?: EmbyUserData()).copy(
-                    Played = played,
-                    PlaybackPositionTicks = if (played) {
-                      current.UserData?.PlaybackPositionTicks ?: 0
-                    } else {
-                      0
-                    },
-                  ),
-                )
-                scope.launch {
-                  val result = viewModel.setPlayed(currentServer, playedItemId, played)
-                  if (result.isFailure) item = current
-                  // 勾的填充色会变，但点完到底成没成要有字说得清楚
-                  Toast.makeText(
-                    context,
-                    when {
-                      result.isSuccess && played -> "已标记为已播放"
-                      result.isSuccess -> "已标记为未播放"
-                      else -> "标记失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
-                    },
-                    Toast.LENGTH_SHORT,
-                  ).show()
-                }
-              },
-              onBack = { backStack.removeLastOrNull() },
-              onDelete = { showDeleteConfirm = true },
-              onDownload = {
-                // 已有任务时，这个按钮变成「暂停 / 继续」开关（与下载管理页同一套动作）：
-                //   下载中 / 排队中 → 暂停；已暂停 / 失败 → 继续；已完成 → 只提示。
-                // 没有任务才走去重入队，行为与以前一致。
-                val downloadItemId = current.Id
-                val existing = downloadItemId?.let { id ->
-                  downloadTasks.firstOrNull { it.itemId == id }
-                }
-                when (existing?.status) {
-                  EmbyDownloadStatus.RUNNING, EmbyDownloadStatus.QUEUED -> {
-                    downloadViewModel.pause(existing.itemId)
-                    Toast.makeText(
-                      context,
-                      if (existing.status == EmbyDownloadStatus.QUEUED) "已暂停下载（已移出队列）" else "已暂停下载",
-                      Toast.LENGTH_SHORT,
-                    ).show()
+                },
+                onBack = { backStack.removeLastOrNull() },
+                onDelete = { showDeleteConfirm = true },
+                onDownload = {
+                  // 已有任务时，这个按钮变成「暂停 / 继续」开关（与下载管理页同一套动作）：
+                  //   下载中 / 排队中 → 暂停；已暂停 / 失败 → 继续；已完成 → 只提示。
+                  // 没有任务才走去重入队，行为与以前一致。
+                  val downloadItemId = current.Id
+                  val existing = downloadItemId?.let { id ->
+                    downloadTasks.firstOrNull { it.itemId == id }
                   }
-
-                  EmbyDownloadStatus.PAUSED, EmbyDownloadStatus.FAILED -> {
-                    downloadViewModel.resume(existing.itemId)
-                    Toast.makeText(context, "已继续下载", Toast.LENGTH_SHORT).show()
-                  }
-
-                  EmbyDownloadStatus.COMPLETED ->
-                    Toast.makeText(context, "该媒体已经下载过了", Toast.LENGTH_SHORT).show()
-
-                  null ->
-                    when (downloadViewModel.enqueue(currentServer, current)) {
-                      EmbyEnqueueResult.STARTED ->
-                        Toast.makeText(context, "已加入下载队列", Toast.LENGTH_SHORT).show()
-
-                      EmbyEnqueueResult.EXISTS ->
-                        Toast.makeText(context, "该媒体已在下载列表中", Toast.LENGTH_SHORT).show()
-
-                      EmbyEnqueueResult.COMPLETED ->
-                        Toast.makeText(context, "该媒体已经下载过了", Toast.LENGTH_SHORT).show()
-
-                      EmbyEnqueueResult.INVALID ->
-                        Toast.makeText(context, "该媒体不支持下载", Toast.LENGTH_SHORT).show()
+                  when (existing?.status) {
+                    EmbyDownloadStatus.RUNNING, EmbyDownloadStatus.QUEUED -> {
+                      downloadViewModel.pause(existing.itemId)
+                      Toast.makeText(
+                        context,
+                        if (existing.status == EmbyDownloadStatus.QUEUED) "已暂停下载（已移出队列）" else "已暂停下载",
+                        Toast.LENGTH_SHORT,
+                      ).show()
                     }
-                }
-              },
-              downloadLabel = currentDownload?.let { task ->
-                when (task.status) {
-                  EmbyDownloadStatus.COMPLETED -> "已下载"
-                  EmbyDownloadStatus.PAUSED -> "已暂停"
-                  EmbyDownloadStatus.FAILED -> "下载失败"
-                  EmbyDownloadStatus.QUEUED -> "排队中"
-                  EmbyDownloadStatus.RUNNING ->
-                    "下载中 ${((task.progressFraction ?: 0f) * 100).toInt()}%"
-                }
-              },
-              downloadStatus = currentDownload?.status,
-              // 下载按钮的自下而上填充进度：下载中/暂停用真实进度，已完成填满，
-              // 排队给一个 0 值（按钮内部会做呼吸式待机动画），没任务传 null 不画
-              downloadProgress = currentDownload?.let { task ->
-                when (task.status) {
-                  EmbyDownloadStatus.RUNNING -> task.progressFraction ?: 0f
-                  EmbyDownloadStatus.PAUSED -> task.progressFraction ?: 0f
-                  EmbyDownloadStatus.COMPLETED -> 1f
-                  EmbyDownloadStatus.QUEUED -> 0f
-                  EmbyDownloadStatus.FAILED -> 0f
-                }
-              },
-              downloadFailed = currentDownload?.status == EmbyDownloadStatus.FAILED,
-              onCast = {
-                val id = current.Id
-                if (id != null) {
-                  val url = viewModel.getStreamUrl(currentServer, id, true, playSourceId)
-                  dlnaManager.pendingPayload =
-                    CastPayload(Uri.parse(url), viewModel.displayTitle(current))
-                  castSheetShown = true
-                }
-              },
-              // 外部播放器：先枚举本机能吃这条流的播放器，再用我们自己的列表让用户挑
-              // （为什么不用系统选择器，见 ExternalPlayerPickerDialog 的注释）。
-              // 一个都没枚举到时把原因说出来，否则点了没反应会让人以为是按钮坏了
-              onPlayExternal = {
-                viewModel.listExternalPlayers(currentServer, current, playSourceId)
-                  .onSuccess { list ->
-                    externalLastKey = viewModel.lastExternalPlayerKey()
-                    externalPlayers = list
+
+                    EmbyDownloadStatus.PAUSED, EmbyDownloadStatus.FAILED -> {
+                      downloadViewModel.resume(existing.itemId)
+                      Toast.makeText(context, "已继续下载", Toast.LENGTH_SHORT).show()
+                    }
+
+                    EmbyDownloadStatus.COMPLETED ->
+                      Toast.makeText(context, "该媒体已经下载过了", Toast.LENGTH_SHORT).show()
+
+                    null ->
+                      when (downloadViewModel.enqueue(currentServer, current)) {
+                        EmbyEnqueueResult.STARTED ->
+                          Toast.makeText(context, "已加入下载队列", Toast.LENGTH_SHORT).show()
+
+                        EmbyEnqueueResult.EXISTS ->
+                          Toast.makeText(context, "该媒体已在下载列表中", Toast.LENGTH_SHORT).show()
+
+                        EmbyEnqueueResult.COMPLETED ->
+                          Toast.makeText(context, "该媒体已经下载过了", Toast.LENGTH_SHORT).show()
+
+                        EmbyEnqueueResult.INVALID ->
+                          Toast.makeText(context, "该媒体不支持下载", Toast.LENGTH_SHORT).show()
+                      }
                   }
-                  .onFailure { e ->
-                    Toast.makeText(
-                      context,
-                      e.message ?: "打开外部播放器失败",
-                      Toast.LENGTH_LONG,
-                    ).show()
+                },
+                downloadLabel = currentDownload?.let { task ->
+                  when (task.status) {
+                    EmbyDownloadStatus.COMPLETED -> "已下载"
+                    EmbyDownloadStatus.PAUSED -> "已暂停"
+                    EmbyDownloadStatus.FAILED -> "下载失败"
+                    EmbyDownloadStatus.QUEUED -> "排队中"
+                    EmbyDownloadStatus.RUNNING ->
+                      "下载中 ${((task.progressFraction ?: 0f) * 100).toInt()}%"
                   }
-              },
-              // 服务器转码：要先向服务器问一次播放方案（有网络往返），
-              // 所以立刻回一个提示，免得点完一两秒里毫无动静、让人以为没反应
-              onPlayTranscoded = {
-                // 与播放键同一套续播口径：多版本条目优先用「该版本自己的」本地进度
-                val resumeSeconds = versionResumeSeconds
-                  ?: EmbyTicks.ticksToSeconds(current.UserData?.PlaybackPositionTicks ?: 0L)
-                Toast.makeText(context, "正在请求服务器转码…", Toast.LENGTH_SHORT).show()
-                scope.launch {
-                  viewModel.playTranscoded(
-                    currentServer,
-                    current,
-                    resumeSeconds,
-                    mediaSourceId = playSourceId,
-                    libraryId = libraryId,
-                  )
+                },
+                downloadStatus = currentDownload?.status,
+                // 下载按钮的自下而上填充进度：下载中/暂停用真实进度，已完成填满，
+                // 排队给一个 0 值（按钮内部会做呼吸式待机动画），没任务传 null 不画
+                downloadProgress = currentDownload?.let { task ->
+                  when (task.status) {
+                    EmbyDownloadStatus.RUNNING -> task.progressFraction ?: 0f
+                    EmbyDownloadStatus.PAUSED -> task.progressFraction ?: 0f
+                    EmbyDownloadStatus.COMPLETED -> 1f
+                    EmbyDownloadStatus.QUEUED -> 0f
+                    EmbyDownloadStatus.FAILED -> 0f
+                  }
+                },
+                downloadFailed = currentDownload?.status == EmbyDownloadStatus.FAILED,
+                onCast = {
+                  val id = current.Id
+                  if (id != null) {
+                    val url = viewModel.getStreamUrl(currentServer, id, true, playSourceId)
+                    dlnaManager.pendingPayload =
+                      CastPayload(Uri.parse(url), viewModel.displayTitle(current))
+                    castSheetShown = true
+                  }
+                },
+                // 外部播放器：先枚举本机能吃这条流的播放器，再用我们自己的列表让用户挑
+                // （为什么不用系统选择器，见 ExternalPlayerPickerDialog 的注释）。
+                // 一个都没枚举到时把原因说出来，否则点了没反应会让人以为是按钮坏了
+                onPlayExternal = {
+                  viewModel.listExternalPlayers(currentServer, current, playSourceId)
+                    .onSuccess { list ->
+                      externalLastKey = viewModel.lastExternalPlayerKey()
+                      externalPlayers = list
+                    }
                     .onFailure { e ->
                       Toast.makeText(
                         context,
-                        e.message ?: "服务器转码失败",
+                        e.message ?: "打开外部播放器失败",
                         Toast.LENGTH_LONG,
                       ).show()
                     }
-                }
-              },
-              // 以前这两项是「点了直接对服务器发一把 full 刷新」，现在换成
-              // 媒体库长按菜单同款的抽屉：刮削=可检索的识别（EmbyIdentifyDialog），
-              // 刷新=带选项的确认（EmbyRefreshMetadataDialog），见文件底部挂载处
-              onRefreshMetadata = { showRefreshSheet = true },
-              onScrapeMetadata = { showIdentifySheet = true },
-              onEditMetadata = { showEditMeta = true },
-              onPersonClick = { pid, pname, tag ->
-                pushChild(
-                  EmbyPersonScreen(personId = pid, personName = pname, personImageTag = tag),
-                )
-              },
-              // 点类型 / 标签 / 工作室 chip：进「按该维度找片」的结果页
-              onMetaClick = { keyword, kind, filterId ->
-                pushChild(
-                  EmbyTagItemsScreen(keyword = keyword, kind = kind, filterId = filterId),
-                )
-              },
-              moreMenuExpanded = showMoreMenu,
-              onMoreMenuChange = { showMoreMenu = it },
-              isDisliked = isDisliked,
-              showDislikeInMenu = showDislikeInMenu && dislikeKey != null,
-              onToggleDislike = {
-                val key = dislikeKey
-                if (key != null) {
-                  val target = item
-                  if (isDisliked) {
-                    dislikeRepository.unmark(key)
-                    Toast.makeText(context, "已取消标记", Toast.LENGTH_SHORT).show()
-                  } else {
-                    dislikeRepository.mark(
-                      key = key,
-                      title = target?.Name.orEmpty(),
-                      reason = null,
-                      // ImageTags 是 Map（见 EmbyModels），不是对象 ——
-                      // 写 .Primary 会被解析成别的成员，报 "Unresolved reference 'Primary'"。
-                      imageUrl = target?.ImageTags?.get("Primary")?.let { tag ->
-                        dislikeServer?.let { s -> embyRepositoryForDislike.imageUrl(s, itemId, tag = tag) }
-                      },
-                    )
-                    Toast.makeText(context, "已标记为不喜欢", Toast.LENGTH_SHORT).show()
-                  }
-                }
-              },
-              // 推荐（按演员 / 导演）与同类型推荐的数据：由本层加载好后传进去，
-              // 详情区内只负责画 —— 避免滚动时 item 被回收 / 重组而反复发请求。
-              recommendItems = recommendItems,
-              genreRecommendLabel = genreRecommendLabel,
-              genreRecommendItems = genreRecommendItems,
-              // 点推荐卡片：同一位演员 / 导演的另一部片子，直接再开一层详情页
-              onRecommendClick = { id, name ->
-                pushChild(EmbyDetailScreen(itemId = id, title = name))
-              },
-              episodes = seriesEpisodes,
-              episodesLoading = episodesLoading,
-              onRetryEpisodes = { episodesReloadKey++ },
-              relatedEpisodes = relatedEpisodes,
-              // 点某一集 = 播这一集（并带后续连播）。
-              // ⚠️ 这里**不要**再走详情页的 playLaunching 闸门：那个闸门是给
-              //    「点播放按钮」防连点用的，而分集卡片各自独立，连点不同集是正常操作。
-              onPlayEpisode = { episode, resume ->
-                val currentServer = server
-                // 服务器尚未解析出来时点集：不静默吞掉点击，也不带着 null 往下走
-                //（launchPlaylist 的 server 不可空）。此时页面下方就是加载态，
-                // 用户再点一次即可 —— 比「点下去什么都没发生」好排查。
-                if (currentServer != null) {
+                },
+                // 服务器转码：要先向服务器问一次播放方案（有网络往返），
+                // 所以立刻回一个提示，免得点完一两秒里毫无动静、让人以为没反应
+                onPlayTranscoded = {
+                  // 与播放键同一套续播口径：多版本条目优先用「该版本自己的」本地进度
+                  val resumeSeconds = versionResumeSeconds
+                    ?: EmbyTicks.ticksToSeconds(current.UserData?.PlaybackPositionTicks ?: 0L)
+                  Toast.makeText(context, "正在请求服务器转码…", Toast.LENGTH_SHORT).show()
                   scope.launch {
-                    // 点某一集时把**整季**带进播放队列（从这一集起），而不是只播这一条：
-                    // - 队列里有兄弟集 ⇒ 片尾能自动连播、切集时标题对得上；
-                    // - 队列里每条都带着自己的集号 ⇒ 弹幕按真实集号匹配，
-                    //   否则单独播第 5 集时队列只有 1 条，弹幕会取成第 1 集。
-                    // 单集详情页没有 seriesEpisodes，队列只有这一条 ⇒ 追「同季」的后续：
-                    // 否则从第 3 集点进去就再也连播不到第 4 集（片尾只能退出）。
-                    val base = sortEpisodesForQueue(
-                      seriesEpisodes.ifEmpty {
-                        relatedEpisodes.sameSeason.ifEmpty { listOf(episode) }
-                      },
-                    )
-                    val seasonQueue = episode.ParentIndexNumber?.let { season ->
-                      base.filter { it.ParentIndexNumber == season }
-                    } ?: base
-                    val from = seasonQueue.indexOfFirst { it.Id == episode.Id }
-                      .takeIf { it >= 0 } ?: 0
-                    val queue = seasonQueue.drop(from).ifEmpty { listOf(episode) }
-                    viewModel.launchPlaylistResolvingStrm(
-                      server = currentServer,
-                      items = queue,
-                      resumeSeconds = resume,
+                    viewModel.playTranscoded(
+                      currentServer,
+                      current,
+                      resumeSeconds,
+                      mediaSourceId = playSourceId,
                       libraryId = libraryId,
                     )
+                      .onFailure { e ->
+                        Toast.makeText(
+                          context,
+                          e.message ?: "服务器转码失败",
+                          Toast.LENGTH_LONG,
+                        ).show()
+                      }
                   }
-                }
-              },
-              // 长按某一集 = 进这一集的详情页（看简介 / 换版本 / 换音轨）
-              onOpenEpisode = { epId, epName ->
-                pushChild(EmbyDetailScreen(itemId = epId, title = epName, libraryId = libraryId))
-              },
-              // 分集卡上的「下载这一集」：状态直接从已有的 downloadTasks 里查，
-              // 不额外发请求 —— 下载管理页与本页看的是同一份 Flow。
-              downloadStateOf = { ep ->
-                val task = ep.Id?.let { id -> downloadTasks.firstOrNull { it.itemId == id } }
-                when (task?.status) {
-                  null -> null
-                  EmbyDownloadStatus.COMPLETED -> EpisodeDownloadState.Done
-                  else -> EpisodeDownloadState.Queued
-                }
-              },
-              // 整季批量下载：只挑**还没下过、没在队列里**的集，重复入队会刷一堆
-              // 「已在下载列表中」的提示，而这里用户是明确要「补齐这一季」。
-              // 全部下过 → 直接给一句提示，不要静默什么都不发生。
-              onDownloadSeason = { seasonEpisodes ->
-                val currentServer = server
-                if (currentServer != null) {
-                  val pending = seasonEpisodes.filter { ep ->
-                    ep.Id == null || downloadTasks.none { it.itemId == ep.Id }
-                  }
-                  if (pending.isEmpty()) {
-                    Toast.makeText(context, "这一季都已经下载过了", Toast.LENGTH_SHORT).show()
-                  } else {
-                    var added = 0
-                    pending.forEach { ep ->
-                      if (downloadViewModel.enqueue(currentServer, ep) == EmbyEnqueueResult.STARTED) added++
+                },
+                // 以前这两项是「点了直接对服务器发一把 full 刷新」，现在换成
+                // 媒体库长按菜单同款的抽屉：刮削=可检索的识别（EmbyIdentifyDialog），
+                // 刷新=带选项的确认（EmbyRefreshMetadataDialog），见文件底部挂载处
+                onRefreshMetadata = { showRefreshSheet = true },
+                onScrapeMetadata = { showIdentifySheet = true },
+                onEditMetadata = { showEditMeta = true },
+                onPersonClick = { pid, pname, tag ->
+                  pushChild(
+                    EmbyPersonScreen(personId = pid, personName = pname, personImageTag = tag),
+                  )
+                },
+                // 点类型 / 标签 / 工作室 chip：进「按该维度找片」的结果页
+                onMetaClick = { keyword, kind, filterId ->
+                  pushChild(
+                    EmbyTagItemsScreen(keyword = keyword, kind = kind, filterId = filterId),
+                  )
+                },
+                moreMenuExpanded = showMoreMenu,
+                onMoreMenuChange = { showMoreMenu = it },
+                isDisliked = isDisliked,
+                showDislikeInMenu = showDislikeInMenu && dislikeKey != null,
+                onToggleDislike = {
+                  val key = dislikeKey
+                  if (key != null) {
+                    val target = item
+                    if (isDisliked) {
+                      dislikeRepository.unmark(key)
+                      Toast.makeText(context, "已取消标记", Toast.LENGTH_SHORT).show()
+                    } else {
+                      dislikeRepository.mark(
+                        key = key,
+                        title = target?.Name.orEmpty(),
+                        reason = null,
+                        // ImageTags 是 Map（见 EmbyModels），不是对象 ——
+                        // 写 .Primary 会被解析成别的成员，报 "Unresolved reference 'Primary'"。
+                        imageUrl = target?.ImageTags?.get("Primary")?.let { tag ->
+                          dislikeServer?.let { s -> embyRepositoryForDislike.imageUrl(s, itemId, tag = tag) }
+                        },
+                      )
+                      Toast.makeText(context, "已标记为不喜欢", Toast.LENGTH_SHORT).show()
                     }
-                    Toast.makeText(
-                      context,
-                      if (added > 0) "已加入 $added 集到下载队列" else "这些集都已在下队列中",
-                      Toast.LENGTH_SHORT,
-                    ).show()
                   }
-                }
-              },
-              onDownloadEpisode = { ep ->
-                val currentServer = server
-                if (currentServer != null) {
-                  val result = downloadViewModel.enqueue(currentServer, ep)
-                  val text =
-                    when (result) {
-                      EmbyEnqueueResult.STARTED -> "已加入下载队列"
-                      EmbyEnqueueResult.EXISTS -> "这一集已经在队列里了"
-                      EmbyEnqueueResult.COMPLETED -> "这一集已经下载过了"
-                      EmbyEnqueueResult.INVALID -> "这一集没有可下载的媒体文件"
+                },
+                // 推荐（按演员 / 导演）与同类型推荐的数据：由本层加载好后传进去，
+                // 详情区内只负责画 —— 避免滚动时 item 被回收 / 重组而反复发请求。
+                recommendItems = recommendItems,
+                genreRecommendLabel = genreRecommendLabel,
+                genreRecommendItems = genreRecommendItems,
+                // 点推荐卡片：同一位演员 / 导演的另一部片子，直接再开一层详情页
+                onRecommendClick = { id, name ->
+                  pushChild(EmbyDetailScreen(itemId = id, title = name))
+                },
+                episodes = seriesEpisodes,
+                episodesLoading = episodesLoading,
+                onRetryEpisodes = { episodesReloadKey++ },
+                relatedEpisodes = relatedEpisodes,
+                // 点某一集 = 播这一集（并带后续连播）。
+                // ⚠️ 这里**不要**再走详情页的 playLaunching 闸门：那个闸门是给
+                //    「点播放按钮」防连点用的，而分集卡片各自独立，连点不同集是正常操作。
+                onPlayEpisode = { episode, resume ->
+                  val currentServer = server
+                  // 服务器尚未解析出来时点集：不静默吞掉点击，也不带着 null 往下走
+                  //（launchPlaylist 的 server 不可空）。此时页面下方就是加载态，
+                  // 用户再点一次即可 —— 比「点下去什么都没发生」好排查。
+                  if (currentServer != null) {
+                    scope.launch {
+                      // 点某一集时把**整季**带进播放队列（从这一集起），而不是只播这一条：
+                      // - 队列里有兄弟集 ⇒ 片尾能自动连播、切集时标题对得上；
+                      // - 队列里每条都带着自己的集号 ⇒ 弹幕按真实集号匹配，
+                      //   否则单独播第 5 集时队列只有 1 条，弹幕会取成第 1 集。
+                      // 单集详情页没有 seriesEpisodes，队列只有这一条 ⇒ 追「同季」的后续：
+                      // 否则从第 3 集点进去就再也连播不到第 4 集（片尾只能退出）。
+                      val base = sortEpisodesForQueue(
+                        seriesEpisodes.ifEmpty {
+                          relatedEpisodes.sameSeason.ifEmpty { listOf(episode) }
+                        },
+                      )
+                      val seasonQueue = episode.ParentIndexNumber?.let { season ->
+                        base.filter { it.ParentIndexNumber == season }
+                      } ?: base
+                      val from = seasonQueue.indexOfFirst { it.Id == episode.Id }
+                        .takeIf { it >= 0 } ?: 0
+                      val queue = seasonQueue.drop(from).ifEmpty { listOf(episode) }
+                      viewModel.launchPlaylistResolvingStrm(
+                        server = currentServer,
+                        items = queue,
+                        resumeSeconds = resume,
+                        libraryId = libraryId,
+                      )
                     }
-                  Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-                }
-              },
-            )
+                  }
+                },
+                // 长按某一集 = 进这一集的详情页（看简介 / 换版本 / 换音轨）
+                onOpenEpisode = { epId, epName ->
+                  pushChild(EmbyDetailScreen(itemId = epId, title = epName, libraryId = libraryId))
+                },
+                // 分集卡上的「下载这一集」：状态直接从已有的 downloadTasks 里查，
+                // 不额外发请求 —— 下载管理页与本页看的是同一份 Flow。
+                downloadStateOf = { ep ->
+                  val task = ep.Id?.let { id -> downloadTasks.firstOrNull { it.itemId == id } }
+                  when (task?.status) {
+                    null -> null
+                    EmbyDownloadStatus.COMPLETED -> EpisodeDownloadState.Done
+                    else -> EpisodeDownloadState.Queued
+                  }
+                },
+                // 整季批量下载：只挑**还没下过、没在队列里**的集，重复入队会刷一堆
+                // 「已在下载列表中」的提示，而这里用户是明确要「补齐这一季」。
+                // 全部下过 → 直接给一句提示，不要静默什么都不发生。
+                onDownloadSeason = { seasonEpisodes ->
+                  val currentServer = server
+                  if (currentServer != null) {
+                    val pending = seasonEpisodes.filter { ep ->
+                      ep.Id == null || downloadTasks.none { it.itemId == ep.Id }
+                    }
+                    if (pending.isEmpty()) {
+                      Toast.makeText(context, "这一季都已经下载过了", Toast.LENGTH_SHORT).show()
+                    } else {
+                      var added = 0
+                      pending.forEach { ep ->
+                        if (downloadViewModel.enqueue(currentServer, ep) == EmbyEnqueueResult.STARTED) added++
+                      }
+                      Toast.makeText(
+                        context,
+                        if (added > 0) "已加入 $added 集到下载队列" else "这些集都已在下队列中",
+                        Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  }
+                },
+                onDownloadEpisode = { ep ->
+                  val currentServer = server
+                  if (currentServer != null) {
+                    val result = downloadViewModel.enqueue(currentServer, ep)
+                    val text =
+                      when (result) {
+                        EmbyEnqueueResult.STARTED -> "已加入下载队列"
+                        EmbyEnqueueResult.EXISTS -> "这一集已经在队列里了"
+                        EmbyEnqueueResult.COMPLETED -> "这一集已经下载过了"
+                        EmbyEnqueueResult.INVALID -> "这一集没有可下载的媒体文件"
+                      }
+                    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                  }
+                },
+              )
+            }
           }
         }
       }
-    }
 
-    if (castSheetShown) {
-      DlnaSheet(onDismissRequest = { castSheetShown = false })
-    }
-
-    // ── 外部播放器选择弹窗：把本机能吃这条流的播放器全列出来（已剔除自家两个播放页）──
-    externalPlayers?.let { list ->
-      val playerTarget = item
-      val serverTarget = server
-      ExternalPlayerPickerDialog(
-        players = list,
-        lastUsedKey = externalLastKey.takeIf { it.isNotEmpty() },
-        onPick = { player ->
-          externalPlayers = null
-          if (playerTarget != null && serverTarget != null) {
-            scope.launch {
-              viewModel.playWithExternalPlayer(
-                serverTarget,
-                playerTarget,
-                player,
-                effectiveEmbyMediaSourceId(
-                  playerTarget,
-                  selectedMediaSourceId,
-                  autoSourcePreference,
-                ),
-              )
-                .onFailure { e ->
-                  Toast.makeText(context, e.message ?: "打开外部播放器失败", Toast.LENGTH_LONG).show()
-                }
-            }
-          }
-        },
-        onSystemChooser = {
-          externalPlayers = null
-          if (playerTarget != null && serverTarget != null) {
-            scope.launch {
-              viewModel.playWithExternalPlayerChooser(
-                serverTarget,
-                playerTarget,
-                effectiveEmbyMediaSourceId(
-                  playerTarget,
-                  selectedMediaSourceId,
-                  autoSourcePreference,
-                ),
-              )
-                .onFailure { e ->
-                  Toast.makeText(context, e.message ?: "打开外部播放器失败", Toast.LENGTH_LONG).show()
-                }
-            }
-          }
-        },
-        onDismiss = { externalPlayers = null },
-      )
-    }
-
-    // ── 刮削元数据（= Emby 的「识别」）：与媒体库长按菜单同一个组件 ──
-    // ⚠️ 这两个弹窗此前**只声明了开关、忘了挂载**，所以「更多」里点它们毫无反应。
-    val identifyItem = item
-    val identifyServer = server
-    if (showIdentifySheet && identifyItem != null && identifyServer != null) {
-      EmbyIdentifyDialog(
-        server = identifyServer,
-        item = identifyItem,
-        viewModel = viewModel,
-        onDismissRequest = { showIdentifySheet = false },
-        // 应用成功后片名 / 简介 / 图片都可能被换掉，重拉一次详情
-        onApplied = { scope.launch { load() } },
-      )
-    }
-
-    // ── 刷新元数据：与媒体库长按菜单同一个二级选项框（可选强制覆盖）──
-    if (showRefreshSheet && item != null) {
-      val refreshName = item?.Name ?: ""
-      EmbyRefreshMetadataDialog(
-        name = refreshName,
-        kindLabel = "条目",
-        onDismissRequest = { showRefreshSheet = false },
-        onConfirm = { replaceMetadata, replaceImages ->
-          showRefreshSheet = false
-          runEmbyLibraryAction(
-            context = context,
-            // 抽屉一点完就关：这类「发出去就该跑完」的动作挂 ViewModel 作用域，
-            // 免得退出页面把请求连坐取消（与 EmbyIdentifyDialog 同一口径）
-            scope = viewModel.viewModelScope,
-            server = server,
-            itemId = itemId,
-            name = refreshName,
-            okMessage = "已通知服务器刷新「$refreshName」的元数据，稍后下拉刷新查看",
-            action = { s, id ->
-              runCatching { viewModel.refreshLibraryMetadata(s, id, replaceMetadata, replaceImages) }
-            },
-          )
-        },
-      )
-    }
-
-    // ── 版本名手动补全：只写本机偏好，不碰 Emby ──
-    val labelSource = editingVersionSource
-    val labelServer = server
-    if (labelSource != null && labelServer != null) {
-      val labelSourceId = labelSource.Id
-      if (labelSourceId != null) {
-        val labelItemId = item?.Id ?: itemId
-        VersionLabelDialog(
-          source = labelSource,
-          titleHint = item?.Name,
-          customLabel = versionLabels[
-            EmbyVersionLabels.key(labelServer.id, labelItemId, labelSourceId)
-          ],
-          onSave = { text ->
-            versionLabelStore.set(labelServer.id, labelItemId, labelSourceId, text)
-            editingVersionSource = null
-          },
-          onClear = {
-            versionLabelStore.clear(labelServer.id, labelItemId, labelSourceId)
-            editingVersionSource = null
-          },
-          onDismiss = { editingVersionSource = null },
-        )
-      } else {
-        editingVersionSource = null
-      }
-    }
-
-    // ── 编辑元数据弹窗：名称 / 原名 / 排序名 / 简介 / 年份 / 首映日期 /
-    //    类型 / 标签 / 制作地区 / 工作室 / 评分 / 分级 / 演员与导演，整体 PUT 回服务器 ──
-    if (showEditMeta && item != null) {
-      val targetItem = item
-      val targetServer = server
-      var nameState by remember { mutableStateOf(targetItem?.Name ?: "") }
-      var originalTitleState by remember { mutableStateOf(targetItem?.OriginalTitle ?: "") }
-      var sortNameState by remember { mutableStateOf(targetItem?.SortName ?: "") }
-      var overviewState by remember { mutableStateOf(targetItem?.Overview ?: "") }
-      var yearState by remember { mutableStateOf(targetItem?.ProductionYear?.toString() ?: "") }
-      var premiereState by remember { mutableStateOf(targetItem?.PremiereDate?.take(10) ?: "") }
-      var genresState by remember { mutableStateOf(targetItem?.Genres?.joinToString("、") ?: "") }
-      var tagsState by remember { mutableStateOf(targetItem?.Tags?.joinToString("、") ?: "") }
-      var locationsState by remember {
-        mutableStateOf(targetItem?.ProductionLocations?.joinToString("、") ?: "")
-      }
-      var studiosState by remember {
-        mutableStateOf(targetItem?.Studios?.mapNotNull { it.Name }?.joinToString("、") ?: "")
-      }
-      var ratingState by remember { mutableStateOf(targetItem?.CommunityRating?.toString() ?: "") }
-      var officialState by remember { mutableStateOf(targetItem?.OfficialRating ?: "") }
-      var peopleState by remember {
-        mutableStateOf<List<EmbyPerson>>(targetItem?.People?.map { it.copy() } ?: emptyList())
+      if (castSheetShown) {
+        DlnaSheet(onDismissRequest = { castSheetShown = false })
       }
 
-      AlertDialog(
-        onDismissRequest = { showEditMeta = false },
-        title = { Text("编辑元数据") },
-        text = {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            OutlinedTextField(
-              value = nameState,
-              onValueChange = { nameState = it },
-              label = { Text("名称") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = originalTitleState,
-              onValueChange = { originalTitleState = it },
-              label = { Text("原名") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = sortNameState,
-              onValueChange = { sortNameState = it },
-              label = { Text("排序名") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = overviewState,
-              onValueChange = { overviewState = it },
-              label = { Text("简介") },
-              minLines = 3,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedTextField(
-                value = yearState,
-                onValueChange = { yearState = it },
-                label = { Text("年份") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-              )
-              OutlinedTextField(
-                value = premiereState,
-                onValueChange = { premiereState = it },
-                label = { Text("首映日期") },
-                placeholder = { Text("2020-05-01") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
-            }
-            OutlinedTextField(
-              value = genresState,
-              onValueChange = { genresState = it },
-              label = { Text("类型（、或逗号分隔）") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = tagsState,
-              onValueChange = { tagsState = it },
-              label = { Text("标签（、或逗号分隔）") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = locationsState,
-              onValueChange = { locationsState = it },
-              label = { Text("制作地区（、或逗号分隔）") },
-              singleLine = true,
-            )
-            OutlinedTextField(
-              value = studiosState,
-              onValueChange = { studiosState = it },
-              label = { Text("工作室（、或逗号分隔）") },
-              singleLine = true,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedTextField(
-                value = ratingState,
-                onValueChange = { ratingState = it },
-                label = { Text("评分") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-              )
-              OutlinedTextField(
-                value = officialState,
-                onValueChange = { officialState = it },
-                label = { Text("分级") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
-            }
-
-            // ── 演员与导演：可改姓名 / 角色，可删除 ──
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(
-                imageVector = Icons.Default.People,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("演员与导演", style = MaterialTheme.typography.titleSmall)
-            }
-            peopleState.forEachIndexed { index, person ->
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                  value = person.Name ?: "",
-                  onValueChange = { v ->
-                    peopleState = peopleState.toMutableList().also {
-                      it[index] = it[index].copy(Name = v)
-                    }
-                  },
-                  label = { Text("姓名") },
-                  singleLine = true,
-                  modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                OutlinedTextField(
-                  value = person.Role ?: "",
-                  onValueChange = { v ->
-                    peopleState = peopleState.toMutableList().also {
-                      it[index] = it[index].copy(Role = v.ifBlank { null })
-                    }
-                  },
-                  label = { Text("角色") },
-                  singleLine = true,
-                  modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = {
-                  peopleState = peopleState.toMutableList().also { it.removeAt(index) }
-                }) {
-                  Icon(Icons.Default.Delete, contentDescription = "删除该人员")
-                }
-              }
-            }
-          }
-        },
-        confirmButton = {
-          TextButton(onClick = {
-            if (targetItem != null && targetServer != null) {
+      // ── 外部播放器选择弹窗：把本机能吃这条流的播放器全列出来（已剔除自家两个播放页）──
+      externalPlayers?.let { list ->
+        val playerTarget = item
+        val serverTarget = server
+        ExternalPlayerPickerDialog(
+          players = list,
+          lastUsedKey = externalLastKey.takeIf { it.isNotEmpty() },
+          onPick = { player ->
+            externalPlayers = null
+            if (playerTarget != null && serverTarget != null) {
               scope.launch {
-                val ok = viewModel.updateItemMetadata(
-                  targetServer,
-                  targetItem.copy(
-                    Name = nameState.trim().ifBlank { null },
-                    OriginalTitle = originalTitleState.trim().ifBlank { null },
-                    SortName = sortNameState.trim().ifBlank { null },
-                    Overview = overviewState.ifBlank { null },
-                    ProductionYear = yearState.trim().toIntOrNull(),
-                    PremiereDate = premiereState.trim().ifBlank { null },
-                    Genres = parseMetaList(genresState),
-                    Tags = parseMetaList(tagsState),
-                    ProductionLocations = parseMetaList(locationsState),
-                    Studios = parseMetaList(studiosState)
-                      .map { EmbyStudio(Name = it) }
-                      .takeIf { it.isNotEmpty() },
-                    CommunityRating = ratingState.trim().toDoubleOrNull(),
-                    OfficialRating = officialState.trim().ifBlank { null },
-                    People = peopleState.takeIf { it.isNotEmpty() },
+                viewModel.playWithExternalPlayer(
+                  serverTarget,
+                  playerTarget,
+                  player,
+                  effectiveEmbyMediaSourceId(
+                    playerTarget,
+                    selectedMediaSourceId,
+                    autoSourcePreference,
                   ),
                 )
-                Toast.makeText(
-                  context,
-                  if (ok) "已保存元数据" else "保存失败",
-                  Toast.LENGTH_SHORT,
-                ).show()
+                  .onFailure { e ->
+                    Toast.makeText(context, e.message ?: "打开外部播放器失败", Toast.LENGTH_LONG).show()
+                  }
               }
             }
-            showEditMeta = false
-          }) { Text("保存") }
-        },
-        dismissButton = {
-          TextButton(onClick = { showEditMeta = false }) { Text("取消") }
-        },
-      )
-    }
-
-    if (showDeleteConfirm && item != null) {
-      ConfirmDialog(
-        title = "删除媒体",
-        subtitle = "确定要从 Emby 服务器删除「${item?.Name}」吗？\n" +
-          "这会同时删除服务器上的物理文件，且无法撤销。",
-        onConfirm = {
-          showDeleteConfirm = false
-          val current = server
-          if (current != null) {
-            viewModel.deleteItem(current, itemId)
-            backStack.removeLastOrNull()
-          }
-        },
-        onCancel = { showDeleteConfirm = false },
-      )
-    }
-
-    // ── 「正在打开播放器」整页加载层 ──────────────────────────────
-    // 详情页点播放 → 播放器真正起来之间有段网络 Prep（解析直链 / ISO 探测 /
-    // 建连播列表，慢的时候要好几秒）。原来只有播放按钮里一枚 20dp 小转圈，
-    // 用户视线不在按钮上就等于「点了没反应」。
-    // ⇒ 整页居中渲染大加载动画（走统一入口，「外观 → 加载动画」在这里也生效）；
-    //   按钮内的小转圈随之撤掉（见 PlayButton），免得两处同时转、互相抢注意力。
-    // ⚠️ 挂在**内容 Box 之后**（同一个 Content() 体层级）：后声明的子节点画在
-    //   上层，才盖得住页面内容。这层的对话框（castSheet / externalPlayers /
-    //   identify / refresh / editMeta / deleteConfirm）本来就是挂在这层的 ——
-    //   Dialog 是独立窗口，声明位置只影响组合顺序、不影响层级。
-    // ⚠️ 这里**拿不到 BoxScope**（不在内容 Box 的 lambda 里），用不了
-    //   `Modifier.align` ⇒ 自己套一个 `Box(contentAlignment = Center)`。
-    // ⚠️ 尺寸必须写进 modifier —— AppLoadingIndicator 的 `size` 参数只在
-    //   **完全没传 modifier** 时生效（`if (modifier == Modifier)`），传了
-    //   modifier 就得自带 size，否则 Lottie 分支会按 composition 固有像素渲染
-    //   （yamby 那批是 500×500px ≈ 170dp，直接变成巨物）。
-    // ⚠️ `playLaunching` 的复位在 onPlay 的 finally 里：解析失败才会留下来
-    //   （供用户重点一次），成功拉起时本页随即被播放页盖住。
-    if (playLaunching) {
-      Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        // ⚠️ 用 size 参数（基准 96dp，还会乘用户设的缩放系数）而不是
-        //   Modifier.size —— 后者不走「加载动画大小」缩放。
-        app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(
-          size = 96.dp,
+          },
+          onSystemChooser = {
+            externalPlayers = null
+            if (playerTarget != null && serverTarget != null) {
+              scope.launch {
+                viewModel.playWithExternalPlayerChooser(
+                  serverTarget,
+                  playerTarget,
+                  effectiveEmbyMediaSourceId(
+                    playerTarget,
+                    selectedMediaSourceId,
+                    autoSourcePreference,
+                  ),
+                )
+                  .onFailure { e ->
+                    Toast.makeText(context, e.message ?: "打开外部播放器失败", Toast.LENGTH_LONG).show()
+                  }
+              }
+            }
+          },
+          onDismiss = { externalPlayers = null },
         )
       }
-    }
+
+      // ── 刮削元数据（= Emby 的「识别」）：与媒体库长按菜单同一个组件 ──
+      // ⚠️ 这两个弹窗此前**只声明了开关、忘了挂载**，所以「更多」里点它们毫无反应。
+      val identifyItem = item
+      val identifyServer = server
+      if (showIdentifySheet && identifyItem != null && identifyServer != null) {
+        EmbyIdentifyDialog(
+          server = identifyServer,
+          item = identifyItem,
+          viewModel = viewModel,
+          onDismissRequest = { showIdentifySheet = false },
+          // 应用成功后片名 / 简介 / 图片都可能被换掉，重拉一次详情
+          onApplied = { scope.launch { load() } },
+        )
+      }
+
+      // ── 刷新元数据：与媒体库长按菜单同一个二级选项框（可选强制覆盖）──
+      if (showRefreshSheet && item != null) {
+        val refreshName = item?.Name ?: ""
+        EmbyRefreshMetadataDialog(
+          name = refreshName,
+          kindLabel = "条目",
+          onDismissRequest = { showRefreshSheet = false },
+          onConfirm = { replaceMetadata, replaceImages ->
+            showRefreshSheet = false
+            runEmbyLibraryAction(
+              context = context,
+              // 抽屉一点完就关：这类「发出去就该跑完」的动作挂 ViewModel 作用域，
+              // 免得退出页面把请求连坐取消（与 EmbyIdentifyDialog 同一口径）
+              scope = viewModel.viewModelScope,
+              server = server,
+              itemId = itemId,
+              name = refreshName,
+              okMessage = "已通知服务器刷新「$refreshName」的元数据，稍后下拉刷新查看",
+              action = { s, id ->
+                runCatching { viewModel.refreshLibraryMetadata(s, id, replaceMetadata, replaceImages) }
+              },
+            )
+          },
+        )
+      }
+
+      // ── 版本名手动补全：只写本机偏好，不碰 Emby ──
+      val labelSource = editingVersionSource
+      val labelServer = server
+      if (labelSource != null && labelServer != null) {
+        val labelSourceId = labelSource.Id
+        if (labelSourceId != null) {
+          val labelItemId = item?.Id ?: itemId
+          VersionLabelDialog(
+            source = labelSource,
+            titleHint = item?.Name,
+            customLabel = versionLabels[
+              EmbyVersionLabels.key(labelServer.id, labelItemId, labelSourceId)
+            ],
+            onSave = { text ->
+              versionLabelStore.set(labelServer.id, labelItemId, labelSourceId, text)
+              editingVersionSource = null
+            },
+            onClear = {
+              versionLabelStore.clear(labelServer.id, labelItemId, labelSourceId)
+              editingVersionSource = null
+            },
+            onDismiss = { editingVersionSource = null },
+          )
+        } else {
+          editingVersionSource = null
+        }
+      }
+
+      // ── 编辑元数据弹窗：名称 / 原名 / 排序名 / 简介 / 年份 / 首映日期 /
+      //    类型 / 标签 / 制作地区 / 工作室 / 评分 / 分级 / 演员与导演，整体 PUT 回服务器 ──
+      if (showEditMeta && item != null) {
+        val targetItem = item
+        val targetServer = server
+        var nameState by remember { mutableStateOf(targetItem?.Name ?: "") }
+        var originalTitleState by remember { mutableStateOf(targetItem?.OriginalTitle ?: "") }
+        var sortNameState by remember { mutableStateOf(targetItem?.SortName ?: "") }
+        var overviewState by remember { mutableStateOf(targetItem?.Overview ?: "") }
+        var yearState by remember { mutableStateOf(targetItem?.ProductionYear?.toString() ?: "") }
+        var premiereState by remember { mutableStateOf(targetItem?.PremiereDate?.take(10) ?: "") }
+        var genresState by remember { mutableStateOf(targetItem?.Genres?.joinToString("、") ?: "") }
+        var tagsState by remember { mutableStateOf(targetItem?.Tags?.joinToString("、") ?: "") }
+        var locationsState by remember {
+          mutableStateOf(targetItem?.ProductionLocations?.joinToString("、") ?: "")
+        }
+        var studiosState by remember {
+          mutableStateOf(targetItem?.Studios?.mapNotNull { it.Name }?.joinToString("、") ?: "")
+        }
+        var ratingState by remember { mutableStateOf(targetItem?.CommunityRating?.toString() ?: "") }
+        var officialState by remember { mutableStateOf(targetItem?.OfficialRating ?: "") }
+        var peopleState by remember {
+          mutableStateOf<List<EmbyPerson>>(targetItem?.People?.map { it.copy() } ?: emptyList())
+        }
+
+        AlertDialog(
+          onDismissRequest = { showEditMeta = false },
+          title = { Text("编辑元数据") },
+          text = {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedTextField(
+                value = nameState,
+                onValueChange = { nameState = it },
+                label = { Text("名称") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = originalTitleState,
+                onValueChange = { originalTitleState = it },
+                label = { Text("原名") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = sortNameState,
+                onValueChange = { sortNameState = it },
+                label = { Text("排序名") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = overviewState,
+                onValueChange = { overviewState = it },
+                label = { Text("简介") },
+                minLines = 3,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                  value = yearState,
+                  onValueChange = { yearState = it },
+                  label = { Text("年份") },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                  modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                  value = premiereState,
+                  onValueChange = { premiereState = it },
+                  label = { Text("首映日期") },
+                  placeholder = { Text("2020-05-01") },
+                  singleLine = true,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              OutlinedTextField(
+                value = genresState,
+                onValueChange = { genresState = it },
+                label = { Text("类型（、或逗号分隔）") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = tagsState,
+                onValueChange = { tagsState = it },
+                label = { Text("标签（、或逗号分隔）") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = locationsState,
+                onValueChange = { locationsState = it },
+                label = { Text("制作地区（、或逗号分隔）") },
+                singleLine = true,
+              )
+              OutlinedTextField(
+                value = studiosState,
+                onValueChange = { studiosState = it },
+                label = { Text("工作室（、或逗号分隔）") },
+                singleLine = true,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                  value = ratingState,
+                  onValueChange = { ratingState = it },
+                  label = { Text("评分") },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                  modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                  value = officialState,
+                  onValueChange = { officialState = it },
+                  label = { Text("分级") },
+                  singleLine = true,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+
+              // ── 演员与导演：可改姓名 / 角色，可删除 ──
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Default.People,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("演员与导演", style = MaterialTheme.typography.titleSmall)
+              }
+              peopleState.forEachIndexed { index, person ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  OutlinedTextField(
+                    value = person.Name ?: "",
+                    onValueChange = { v ->
+                      peopleState = peopleState.toMutableList().also {
+                        it[index] = it[index].copy(Name = v)
+                      }
+                    },
+                    label = { Text("姓名") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  OutlinedTextField(
+                    value = person.Role ?: "",
+                    onValueChange = { v ->
+                      peopleState = peopleState.toMutableList().also {
+                        it[index] = it[index].copy(Role = v.ifBlank { null })
+                      }
+                    },
+                    label = { Text("角色") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                  IconButton(onClick = {
+                    peopleState = peopleState.toMutableList().also { it.removeAt(index) }
+                  }) {
+                    Icon(Icons.Default.Delete, contentDescription = "删除该人员")
+                  }
+                }
+              }
+            }
+          },
+          confirmButton = {
+            TextButton(onClick = {
+              if (targetItem != null && targetServer != null) {
+                scope.launch {
+                  val ok = viewModel.updateItemMetadata(
+                    targetServer,
+                    targetItem.copy(
+                      Name = nameState.trim().ifBlank { null },
+                      OriginalTitle = originalTitleState.trim().ifBlank { null },
+                      SortName = sortNameState.trim().ifBlank { null },
+                      Overview = overviewState.ifBlank { null },
+                      ProductionYear = yearState.trim().toIntOrNull(),
+                      PremiereDate = premiereState.trim().ifBlank { null },
+                      Genres = parseMetaList(genresState),
+                      Tags = parseMetaList(tagsState),
+                      ProductionLocations = parseMetaList(locationsState),
+                      Studios = parseMetaList(studiosState)
+                        .map { EmbyStudio(Name = it) }
+                        .takeIf { it.isNotEmpty() },
+                      CommunityRating = ratingState.trim().toDoubleOrNull(),
+                      OfficialRating = officialState.trim().ifBlank { null },
+                      People = peopleState.takeIf { it.isNotEmpty() },
+                    ),
+                  )
+                  Toast.makeText(
+                    context,
+                    if (ok) "已保存元数据" else "保存失败",
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+              }
+              showEditMeta = false
+            }) { Text("保存") }
+          },
+          dismissButton = {
+            TextButton(onClick = { showEditMeta = false }) { Text("取消") }
+          },
+        )
+      }
+
+      if (showDeleteConfirm && item != null) {
+        ConfirmDialog(
+          title = "删除媒体",
+          subtitle = "确定要从 Emby 服务器删除「${item?.Name}」吗？\n" +
+            "这会同时删除服务器上的物理文件，且无法撤销。",
+          onConfirm = {
+            showDeleteConfirm = false
+            val current = server
+            if (current != null) {
+              viewModel.deleteItem(current, itemId)
+              backStack.removeLastOrNull()
+            }
+          },
+          onCancel = { showDeleteConfirm = false },
+        )
+      }
+
+      // ── 「正在打开播放器」整页加载层 ──────────────────────────────
+      // 详情页点播放 → 播放器真正起来之间有段网络 Prep（解析直链 / ISO 探测 /
+      // 建连播列表，慢的时候要好几秒）。原来只有播放按钮里一枚 20dp 小转圈，
+      // 用户视线不在按钮上就等于「点了没反应」。
+      // ⇒ 整页居中渲染大加载动画（走统一入口，「外观 → 加载动画」在这里也生效）；
+      //   按钮内的小转圈随之撤掉（见 PlayButton），免得两处同时转、互相抢注意力。
+      // ⚠️ 挂在**内容 Box 之后**（同一个 Content() 体层级）：后声明的子节点画在
+      //   上层，才盖得住页面内容。这层的对话框（castSheet / externalPlayers /
+      //   identify / refresh / editMeta / deleteConfirm）本来就是挂在这层的 ——
+      //   Dialog 是独立窗口，声明位置只影响组合顺序、不影响层级。
+      // ⚠️ 这里**拿不到 BoxScope**（不在内容 Box 的 lambda 里），用不了
+      //   `Modifier.align` ⇒ 自己套一个 `Box(contentAlignment = Center)`。
+      // ⚠️ 尺寸必须写进 modifier —— AppLoadingIndicator 的 `size` 参数只在
+      //   **完全没传 modifier** 时生效（`if (modifier == Modifier)`），传了
+      //   modifier 就得自带 size，否则 Lottie 分支会按 composition 固有像素渲染
+      //   （yamby 那批是 500×500px ≈ 170dp，直接变成巨物）。
+      // ⚠️ `playLaunching` 的复位在 onPlay 的 finally 里：解析失败才会留下来
+      //   （供用户重点一次），成功拉起时本页随即被播放页盖住。
+      if (playLaunching) {
+        Box(
+          modifier = Modifier.fillMaxSize(),
+          contentAlignment = Alignment.Center,
+        ) {
+          // ⚠️ 用 size 参数（基准 96dp，还会乘用户设的缩放系数）而不是
+          //   Modifier.size —— 后者不走「加载动画大小」缩放。
+          app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(
+            size = 96.dp,
+            tint = Color.White,
+          )
+        }
+      }
+    } // CompositionLocalProvider(LocalShotViewer)
   }
 }
 
@@ -1657,6 +1709,10 @@ private fun DetailBody(
   collapse: HeaderCollapse,
   /** 详情页推荐区开关。由 [EmbyDetailScreen] 读出后传进来。 */
   showRecommendations: Boolean,
+  /** 剧照地址（由条目字段推导，渲染层不请求）。空 = 该片没有背景图，整块不渲染。 */
+  shots: List<String>,
+  /** 点击某张剧照（打开全屏查看器，传下标）。 */
+  onOpenShot: (Int) -> Unit,
   backdropUrl: String?,
   posterUrl: String?,
   /** resumeSeconds = 续播秒数（0 = 从头）；engine = 长按选择的内核（null = 默认） */
@@ -2210,6 +2266,18 @@ private fun DetailBody(
             genre = genreRecommendLabel,
             picks = genreRecommendItems,
             onOpenItem = onRecommendClick,
+          )
+        }
+      }
+
+      // ── 画面 / 剧照 ──
+      // 放在推荐之后、媒体信息之前：先看「这部片长什么样」，再看编码参数这类工程信息。
+      // 一张背景图都没有时整块不出现（不是画空盒子）。
+      if (shots.isNotEmpty()) {
+        item {
+          ShotSection(
+            shots = shots,
+            onOpen = onOpenShot,
           )
         }
       }
@@ -4058,6 +4126,55 @@ private const val RECOMMEND_MAX_PERSONS = 5
  * @param recommendations 已经加载好、且已经随机取样过的推荐列表；空则不渲染整块
  * @param onOpenItem 打开推荐项的详情页（itemId / 标题）
  */
+/**
+ * 详情页的「画面 / 剧照」区（纯渲染）。
+ *
+ * 与 [RecommendationSection] 一样：这里只画，不请求 —— 地址在页面层由
+ * `backdropUrls` 一次算好传进来，避免列表滚动时 item 被回收又重新推导/重载。
+ *
+ * 与「推荐」两区的视觉口径保持一致（16dp 顶距、16dp 左内边距、标题行带一个主题色图标），
+ * 因为它们在详情页是连续相邻的几块，风格不一致会显得拼装感很重。
+ */
+@Composable
+private fun ShotSection(
+  shots: List<String>,
+  onOpen: (Int) -> Unit,
+) {
+  if (shots.isEmpty()) return
+
+  Column(modifier = Modifier.padding(top = 16.dp)) {
+    Row(
+      modifier = Modifier.padding(horizontal = 16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Default.PhotoLibrary,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = stringResource(R.string.emby_detail_shots_title),
+        style = MaterialTheme.typography.titleMedium,
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = "${shots.size}",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.outline,
+      )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    ShotStrip(
+      urls = shots,
+      onOpen = onOpen,
+      screenPadding = 16.dp,
+      itemGap = 12.dp,
+    )
+  }
+}
+
 @Composable
 private fun RecommendationSection(
   server: EmbyServer?,

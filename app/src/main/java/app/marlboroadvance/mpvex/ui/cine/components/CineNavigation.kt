@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.R
+import app.marlboroadvance.mpvex.preferences.NavTab
 import app.marlboroadvance.mpvex.ui.cine.CineTheme
 
 /**
@@ -72,7 +73,25 @@ enum class CineTab(
   History(R.string.cine_nav_history, Icons.Rounded.History),
   Local(R.string.cine_nav_local, Icons.Rounded.Folder),
   Network(R.string.cine_nav_network, Icons.Rounded.Cloud),
+  ;
+
+  /** 偏好层的对应项。两者按 `name` 一一对应，改动时必须同步。 */
+  fun toNavTab(): NavTab = NavTab.valueOf(name)
+
+  companion object {
+    /**
+     * 偏好层 [NavTab] → 本枚举。
+     *
+     * 用 `entries.firstOrNull { it.name == nav.name }` 而不是 `valueOf`：
+     * 万一日后某一侧先增删了枚举项，这里返回 null（调用方丢弃该项），
+     * 而不是在渲染导航栏时抛 `IllegalArgumentException` 崩掉整个主界面。
+     */
+    fun fromNavTab(nav: NavTab): CineTab? = entries.firstOrNull { it.name == nav.name }
+  }
 }
+
+/** 偏好层可见列表 → 本枚举的可见列表（顺序沿用 [NavTab] 的枚举顺序）。 */
+fun List<NavTab>.toCineTabs(): List<CineTab> = mapNotNull(CineTab::fromNavTab)
 
 /**
  * 手机端悬浮 Dock。
@@ -97,6 +116,7 @@ fun CineDock(
   hidden: Boolean,
   modifier: Modifier = Modifier,
   showLabels: Boolean = true,
+  tabs: List<CineTab> = CineTab.entries,
 ) {
   val space = CineTheme.space
   val capsule = remember { RoundedCornerShape(32.dp) }
@@ -105,6 +125,10 @@ fun CineDock(
     animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
     label = "cineDockShift",
   )
+
+  // 页签少了就别再撑满整屏 —— 两个图标的胶囊横贯屏幕会显得空荡且点击区错位。
+  // 三颗起保持原来的满宽（此时 SpaceEvenly 分得开才好看），两颗及以下收成自适应宽度。
+  val fillWidth = tabs.size >= 3
 
   Box(
     modifier = modifier
@@ -119,7 +143,14 @@ fun CineDock(
   ) {
     Row(
       modifier = Modifier
-        .fillMaxWidth()
+        .then(
+          if (fillWidth) {
+            Modifier.fillMaxWidth()
+          } else {
+            // 两颗图标各 44dp + 内边距 ≈ 130dp；居中摆放，左右由外层 Box 的 center 对齐
+            Modifier.width(104.dp * tabs.size + 20.dp)
+          },
+        )
         .height(space.dockHeight)
         // 真模糊 + 14dp 投影（设计稿 .dock 的 box-shadow）。v131 之前只有半透明色，
         // 所以「玻璃」看起来只是一条色带 —— 这一条是 v132 观感修正的核心
@@ -128,11 +159,12 @@ fun CineDock(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-      CineTab.entries.forEach { tab ->
+      tabs.forEach { tab ->
         DockItem(
           tab = tab,
           selected = tab == selected,
           showLabel = showLabels,
+          // 只有两三项时选中项照常展开文字，其余项不展开 —— 空间足够，不必强制收起
           onClick = { onSelect(tab) },
         )
       }
@@ -204,6 +236,7 @@ fun CineRail(
   onSelect: (CineTab) -> Unit,
   modifier: Modifier = Modifier,
   showLabels: Boolean = true,
+  tabs: List<CineTab> = CineTab.entries,
 ) {
   val colors = CineTheme.colors
   val space = CineTheme.space
@@ -229,7 +262,7 @@ fun CineRail(
     // 设计稿 .rail：padding 14 0 20 + gap 6
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    CineTab.entries.forEach { tab ->
+    tabs.forEach { tab ->
       RailItem(
         tab = tab,
         selected = tab == selected,

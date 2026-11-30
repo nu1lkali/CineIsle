@@ -1717,7 +1717,7 @@ data class NetworkBrowserScreen(
         ) {
           // ⚠️ 用 size 参数（96dp，还会乘「加载动画大小」的缩放）而不是
           //    Modifier.size —— 后者不走那个缩放（见 AppLoadingIndicator 的 KDoc）。
-          app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 96.dp)
+          app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 96.dp, tint = Color.White)
         }
       }
       }

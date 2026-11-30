@@ -127,6 +127,7 @@ object EmbyLiveTvScreen : Screen {
             //   ≈ 170dp，直接变成巨物；自研的 200×200px ≈ 67dp，也不统一）。
             //   48dp 与其他整页加载态（视频列表 / 最近播放 / 文件浏览…）一致。
             modifier = Modifier.size(48.dp).align(Alignment.Center),
+            tint = Color.White,
           )
           channels.isNotEmpty() -> LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 110.dp),

@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.Color
 import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.domain.emby.MediaInfoEntry
 import app.marlboroadvance.mpvex.domain.emby.buildEmbyMediaInfoEntries
@@ -256,7 +257,7 @@ private fun LoadingContent() {
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    AppLoadingIndicator(size = 48.dp)
+    AppLoadingIndicator(size = 48.dp, tint = Color.White)
     Spacer(modifier = Modifier.height(14.dp))
     Text(
       text = "正在读取媒体信息…",

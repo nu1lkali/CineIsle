@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -965,10 +966,28 @@ fun EmbySectionHeader(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-    Text(
-      text = title,
-      style = MaterialTheme.typography.titleMedium,
-    )
+    Row(
+      // weight(1f)：标题过长时在右侧 action 之前省略，而不是把 action 挤出屏幕
+      modifier = Modifier.weight(1f),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // 标题左侧的主题色竖条（纯装饰）。刻意比标题略矮一档（15dp），
+      // 与文字齐平会读成「选中指示」，略短才像装饰。
+      Box(
+        modifier = Modifier
+          .width(3.dp)
+          .height(15.dp)
+          .clip(RoundedCornerShape(2.dp))
+          .background(MaterialTheme.colorScheme.primary),
+      )
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
     action?.invoke()
   }
 }

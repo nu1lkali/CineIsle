@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
@@ -515,6 +516,7 @@ data class EmbyPhotoGridScreen(
               modifier = Modifier
                 .size(48.dp)
                 .align(Alignment.Center),
+              tint = Color.White,
             )
 
             errorMessage != null -> Text(

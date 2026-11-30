@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,6 +38,8 @@ import app.marlboroadvance.mpvex.preferences.AppearancePreferences
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
 import app.marlboroadvance.mpvex.preferences.GesturePreferences
 import app.marlboroadvance.mpvex.preferences.MultiChoiceSegmentedButton
+import app.marlboroadvance.mpvex.preferences.NavTab
+import app.marlboroadvance.mpvex.preferences.toNavTabs
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.cine.UiStyle
@@ -47,6 +50,7 @@ import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.serialization.Serializable
+import me.zhanghai.compose.preference.ListPreference
 import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.ProvidePreferenceLocals
 import me.zhanghai.compose.preference.SliderPreference
@@ -224,6 +228,14 @@ object AppearancePreferencesScreen : Screen {
                                     )
                                 },
                             )
+
+                            PreferenceDivider()
+
+                            // ── 底部导航的页签配置 ──
+                            // 两块：① 哪些页签出现（逐行开关）；② 启动落在哪一页（单选列表）。
+                            // 用「逐行 SwitchPreference」而不是一个多选弹窗：页签只有五项，
+                            // 全摊开比「点开弹窗勾选再确定」少两次点击，也能直接看到当前状态。
+                            NavTabsSection(preferences)
                         }
                     }
 
@@ -467,4 +479,120 @@ object AppearancePreferencesScreen : Screen {
             }
         }
     }
+}
+
+/**
+ * 底部导航的页签配置（外观 → 界面 卡片的下半部分）。
+ *
+ * 两块内容：
+ * 1. **显示哪些页签**：五个逐行开关。最后一项**不允许关闭** —— 全部关掉用户就彻底
+ *    失去切页入口，只能清数据才能救回来；「至少留一个」这条约束在 UI 层拦截比在
+ *    数据层兜底好得多（用户能看到原因，而不是关完发现导航栏还赖着一个）。
+ * 2. **默认页签**：单选列表。被隐藏的页签仍然可选作默认页 —— 它仍然是可以进入的
+ *    页面（只是不在导航栏上），切过去后按返回回默认页，语义自洽。
+ *
+ * @param preferences 由调用方注入，避免本函数再 `koinInject` 一遍（同一个卡片内两套实例没意义）。
+ */
+@Composable
+private fun NavTabsSection(preferences: AppearancePreferences) {
+    val visibleNames by preferences.nanoBarVisibleTabs.collectAsState()
+    val defaultTab by preferences.nanoBarDefaultTab.collectAsState()
+
+    // 存储里是 Set<String>；勾选状态一律按「名字是否在集合里」算，
+    // 这样即使存储里混进了未知名字（降级安装 / 手改备份），也不影响这五个开关。
+    fun isChecked(tab: NavTab) = tab.name in visibleNames
+
+    fun setChecked(tab: NavTab, checked: Boolean) {
+        val next = if (checked) {
+            visibleNames + tab.name
+        } else {
+            // 至少保留一个：剩下的集合为空时直接忽略这次「关闭」
+            val remaining = visibleNames - tab.name
+            if (remaining.isEmpty()) return
+            remaining
+        }
+        preferences.nanoBarVisibleTabs.set(next)
+        // 关掉的正好是默认页签：把默认页挪到剩下的第一个，避免出现
+        // 「默认页不在导航栏上」这种需要用户自己理解的回退。
+        if (!checked && defaultTab == tab) {
+            next.toNavTabs().firstOrNull()?.let { preferences.nanoBarDefaultTab.set(it) }
+        }
+    }
+
+    PreferenceSectionHeader(title = stringResource(id = R.string.pref_appearance_nav_tabs_title))
+
+    NavTab.entries.forEachIndexed { index, tab ->
+        if (index > 0) PreferenceDivider()
+        SwitchPreference(
+            icon = {
+                Icon(
+                    Icons.Outlined.Segment,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            value = isChecked(tab),
+            // 只剩它一个时开关置灰：点了也不会发生任何事（见 setChecked 的 early return），
+            // 与其「点了没反应」不如直接告诉用户「这是最后一个，不能关」。
+            enabled = !(isChecked(tab) && visibleNames.size == 1),
+            onValueChange = { setChecked(tab, it) },
+            modifier = if (index == 0) {
+                Modifier.settingsAnchor(R.string.pref_appearance_nav_tabs_title)
+            } else {
+                Modifier
+            },
+            title = {
+                Text(
+                    text = stringResource(navTabLabelRes(tab)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            summary = if (index == 0) {
+                {
+                    Text(
+                        text = stringResource(id = R.string.pref_appearance_nav_tabs_summary),
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    PreferenceDivider()
+
+    // 默认页签：单选。ListPreference 的 values 传索引（Int），onValueChange 再把索引换回枚举。
+    // 不用「页签名」当 value：名字是给存储看的稳定标识，直接暴露在 UI 层的选择值上，
+    // 日后改名就会连 UI 逻辑一起牵动。
+    ListPreference(
+        icon = {
+            Icon(
+                Icons.Outlined.TouchApp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        title = { Text(stringResource(R.string.pref_appearance_nav_default_tab_title)) },
+        summary = {
+            Text(
+                text = stringResource(navTabLabelRes(defaultTab)),
+                color = MaterialTheme.colorScheme.outline,
+            )
+        },
+        values = NavTab.entries.indices.toList(),
+        valueToText = { AnnotatedString(stringResource(navTabLabelRes(NavTab.entries[it]))) },
+        value = defaultTab.ordinal,
+        onValueChange = { preferences.nanoBarDefaultTab.set(NavTab.entries[it]) },
+    )
+}
+
+/** 页签的显示名。两套界面共用同一组字符串（`cine_nav_*`），保证导航栏读起来一致。 */
+private fun navTabLabelRes(tab: NavTab): Int = when (tab) {
+    NavTab.Home -> R.string.cine_nav_home
+    NavTab.Favorites -> R.string.cine_nav_favorites
+    NavTab.History -> R.string.cine_nav_history
+    NavTab.Local -> R.string.cine_nav_local
+    NavTab.Network -> R.string.cine_nav_network
 }

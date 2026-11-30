@@ -48,6 +48,31 @@ class AppearancePreferences(
    */
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_nav_labels", false)
 
+  /**
+   * 底部导航里**哪些页签可见**（首页 / 收藏 / 历史 / 本地 / 网络）。
+   *
+   * 存的是 `CineTab.name` 的集合，不是下标 —— 下标会随今后加页签而错位，
+   * 名字是稳定标识（`getEnum` 同理）。**发布后这些字符串不可改名**。
+   *
+   * ⚠️ 默认值是「全部可见」：老用户升级后一个像素都不能变。
+   * ⚠️ 空集不是合法状态：消费方（[visibleNavTabs]）会兜底成「只显示首页」，
+   *    而不是干脆不画导航栏 —— 那样用户会彻底失去切页入口，只能清数据。
+   */
+  val nanoBarVisibleTabs =
+    preferenceStore.getStringSet("nav_tabs_visible_v1", NavTab.allNames)
+
+
+  /**
+   * 启动时的默认页签。
+   *
+   * ⚠️ 与 [nanoBarVisibleTabs] 是两个独立的 key：把「启动落在哪页」和
+   *    「导航栏显示哪些」混成一个字段，会导致「取消勾选默认页签」时
+   *    顺带把默认页改掉，用户意图被悄悄改写。
+   * ⚠️ 默认页签可能不在可见集合里（用户在设置里关掉了它）⇒ 消费方必须回退，
+   *    回退顺序见 [visibleNavTabs]。
+   */
+  val nanoBarDefaultTab = preferenceStore.getEnum("nav_default_tab_v1", NavTab.Home)
+
   val hidePlayerButtonsBackground = preferenceStore.getBoolean("hide_player_buttons_background", false)
   val showUnplayedOldVideoLabel = preferenceStore.getBoolean("show_unplayed_old_video_label", true)
   val unplayedOldVideoDays = preferenceStore.getInt("unplayed_old_video_days", 7)
@@ -179,6 +204,80 @@ class AppearancePreferences(
       }.filter { it != PlayerButton.NONE }
       .filter { usedButtons.add(it) }
       .toList()
+}
+
+/**
+ * 底部导航的五个页签。
+ *
+ * ⚠️ 这是**偏好层**的枚举，刻意不复用 `ui/cine` 的 `CineTab`：
+ * `preferences` 包不依赖 UI 包（否则 Koin 装配、设置导出都会牵连 Compose），
+ * 而 `CineTab` 持有 `ImageVector`，属于纯 UI 概念。两者按 `name` 一一对应，
+ * 桥接代码在 `CineRoot` / `MainScreen` 里做（见 `CineTab.navTab()`）。
+ *
+ * ⚠️ 顺序就是导航栏的从左到右顺序，**发布后不可调换、不可改名**
+ * （[AppearancePreferences.nanoBarVisibleTabs] 存的是 name）。
+ */
+enum class NavTab {
+  Home,
+  Favorites,
+  History,
+  Local,
+  Network,
+  ;
+
+  companion object {
+    /** 「全部可见」时写入默认值的形态。 */
+    val allNames: Set<String> = entries.map { it.name }.toSet()
+  }
+}
+
+/** 把存储里的名字集合还原成「按枚举顺序排好、且只保留已知项」的页签列表。 */
+fun Set<String>.toNavTabs(): List<NavTab> {
+  if (isEmpty()) return emptyList()
+  return NavTab.entries.filter { it.name in this }
+}
+
+/**
+ * 设置页写回时用：[tabs] 原样转成名字集合（保持全集语义，不依赖顺序）。
+ *
+ * 用户可能一个都不勾 —— 这时集合是空的，由 [AppearancePreferences.nanoBarVisibleTabs]
+ * 的消费方（[visibleNavTabs]）兜底成「只显示首页」，而不是清空导航栏。
+ */
+fun List<NavTab>.toNavTabNames(): Set<String> = mapTo(LinkedHashSet()) { it.name }
+
+/**
+ * 导航栏配置的**唯一派生口径**：两套界面（Classic 的 `MainScreen`、Cine 的 `CineRoot`）
+ * 都只读这个函数，不要各自再写一遍过滤/回退逻辑。
+ *
+ * 回退规则（按顺序）：
+ * 1. 勾选的页签按 [NavTab] 枚举顺序排列（用户勾选次序不影响导航栏顺序）；
+ * 2. 一个都没勾 ⇒ 只剩「首页」。**不能真的一个都不显示** —— 那样用户彻底没有切页入口；
+ * 3. 默认页签若不在可见集合里 ⇒ 回落到「可见列表的第一个」，
+ *    而不是强行把默认页签塞进导航栏（用户明确关掉了它）。
+ *
+ * 「可见数 = 1 时还画不画导航栏」不在这里决定：那是**外观**决策（见调用方），
+ * 数据层只保证 `visible` 永不为空。
+ */
+data class NavTabConfig(
+  val visible: List<NavTab>,
+  val default: NavTab,
+) {
+  /** 只剩一个入口时，导航栏没有存在意义（点了也不换页），由调用方隐藏。 */
+  val showBar: Boolean get() = visible.size >= 2
+}
+
+/** 读取并规整导航栏配置（存储值 → 可直接渲染的 [NavTabConfig]）。 */
+fun AppearancePreferences.navTabConfig(): NavTabConfig =
+  resolveNavTabConfig(nanoBarVisibleTabs.get(), nanoBarDefaultTab.get())
+
+/** 把（存储中的原始值）规整成可直接渲染的配置。 */
+fun resolveNavTabConfig(
+  visibleNames: Set<String>,
+  defaultTab: NavTab,
+): NavTabConfig {
+  val visible = visibleNames.toNavTabs().ifEmpty { listOf(NavTab.Home) }
+  val effectiveDefault = if (defaultTab in visible) defaultTab else visible.first()
+  return NavTabConfig(visible = visible, default = effectiveDefault)
 }
 
 @Composable

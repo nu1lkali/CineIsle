@@ -84,6 +84,8 @@ import app.marlboroadvance.mpvex.ui.cine.CineTheme
 import app.marlboroadvance.mpvex.ui.cine.actions.CineActionExtras
 import app.marlboroadvance.mpvex.ui.cine.actions.CineActionSheetHost
 import app.marlboroadvance.mpvex.ui.cine.actions.rememberCineActionSheetState
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotStrip
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerHost
 import app.marlboroadvance.mpvex.ui.cine.components.CineFloatingBackButton
 import app.marlboroadvance.mpvex.ui.cine.components.CineIconButton
 import app.marlboroadvance.mpvex.ui.cine.components.CinePosterRow
@@ -168,6 +170,20 @@ fun CineDetailScreen(
   var overviewExpanded by remember(itemId) { mutableStateOf(false) }
 
   val similar by similarViewModel.similar.collectAsState()
+  // 剧照地址：纯由条目字段推导，不发网络请求，所以可以在组合期同步算出来。
+  // 放在派生状态之外（用 remember 按 item/宽度缓存）—— 每帧重算会生成一串新 URL 字符串，
+  // EmbyImage 的 produceState key 比较随之失效，图会反复重载。
+  val shots = remember(item?.Id, server?.id, wide) {
+    val current = server
+    val loaded = item
+    if (current == null || loaded == null) {
+      emptyList()
+    } else {
+      viewModel.backdropUrls(current, loaded, maxWidth = if (wide) 1280 else 960)
+    }
+  }
+  // 全屏查看器当前下标；null = 关闭
+  var shotViewerIndex by remember(itemId) { mutableStateOf<Int?>(null) }
   val play = rememberCinePlayController(libraryId = libraryId)
   val failedText = stringResource(R.string.cine_favorite_failed)
 
@@ -640,6 +656,27 @@ fun CineDetailScreen(
               }
             }
           }
+
+          // ── 画面 / 剧照 ──
+          // 放在推荐之前：剧照属于「这部片本身」的信息，推荐是「顺带看看」。
+          // 条目一张背景图都没有时整块不出现（不是画空盒子）。
+          if (shots.isNotEmpty()) {
+            item(key = "shots") {
+              Column {
+                Spacer(Modifier.height(space.sectionGap))
+                CineSectionHeader(
+                  title = stringResource(R.string.emby_detail_shots_title),
+                  count = shots.size,
+                )
+                ShotStrip(
+                  urls = shots,
+                  onOpen = { shotViewerIndex = it },
+                  screenPadding = space.screenH,
+                  itemGap = space.itemGap,
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -654,6 +691,15 @@ fun CineDetailScreen(
     )
     }
   }
+
+  // ── 剧照全屏查看器（null 时不组合，不做常驻遮罩）──
+  ShotViewerHost(
+    urls = shots,
+    visibleIndex = shotViewerIndex,
+    onDismiss = { shotViewerIndex = null },
+    // 保存到相册时的文件名前缀（片名），落地为 `<片名>_剧照_01_xxxx.jpg`
+    downloadNamePrefix = item?.Name.orEmpty(),
+  )
 
   // ── 完整功能菜单（刮削 / 刷新 / 编辑元数据 / 编辑图片 / 删除 / 下载 / 不喜欢 / 外部播放器）──
   CineActionSheetHost(

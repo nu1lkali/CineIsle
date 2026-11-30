@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
@@ -202,7 +203,8 @@ object EmbyDiscoverScreen : Screen {
               modifier = Modifier.fillMaxWidth().padding(24.dp),
               contentAlignment = Alignment.Center,
             ) {
-              app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator()
+              // Yamby 那批动画内容只占画布五六成，裸调默认 40dp 会显成小点
+              app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 64.dp, tint = Color.White)
             }
           }
         }

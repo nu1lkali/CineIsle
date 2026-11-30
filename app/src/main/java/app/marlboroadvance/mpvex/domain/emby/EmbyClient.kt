@@ -1626,8 +1626,13 @@ object EmbyClient {
   /**
    * 构造图片 URL。Emby 图片 API：
    *   GET /Items/{itemId}/Images/{imageType}?tag={tag}&maxWidth={w}&maxHeight={h}&quality=90
+   *   GET /Items/{itemId}/Images/{imageType}/{index}?...（多图时，见 [index]）
    *
    * imageType: Primary / Backdrop / Thumb / Banner / Logo / Art / Disc
+   *
+   * @param index 同一类型有多张图时的序号（**只对 `Backdrop` 等支持多图的类型有意义**）。
+   *   为 null 时走无序号端点（服务端返回第一张），保持既有调用点行为不变。
+   *   详情页的剧照需要按序号取第 2、3… 张背景图 —— 无序号端点永远只给第一张。
    */
   fun imageUrl(
     server: EmbyServer,
@@ -1636,8 +1641,12 @@ object EmbyClient {
     tag: String? = null,
     maxWidth: Int = 480,
     maxHeight: Int? = null,
+    index: Int? = null,
   ): String {
     val q = LinkedHashMap<String, String>()
+    // ⚠️ 带序号时**不能**再传 tag：`/Images/Backdrop/2` 的 tag 是该序号那张图自己的
+    // 指纹（在 ImageTags/BackdropImageTags 数组里按下标取），服务端拿错 tag 会 404。
+    // 调用方要么给对应序号的 tag，要么（推荐）只传 index 让服务端自己挑。
     if (tag != null) q["tag"] = tag
     q["maxWidth"] = maxWidth.toString()
     maxHeight?.let { q["maxHeight"] = it.toString() }
@@ -1646,7 +1655,12 @@ object EmbyClient {
     val qs = q.entries.joinToString("&") { (k, v) ->
       "$k=${java.net.URLEncoder.encode(v, "UTF-8")}"
     }
-    return "${EmbyHttpCore.absolute(server, EmbyPaths.itemImage(itemId, imageType))}?$qs"
+    val path = if (index != null) {
+      EmbyPaths.itemImageAt(itemId, imageType, index)
+    } else {
+      EmbyPaths.itemImage(itemId, imageType)
+    }
+    return "${EmbyHttpCore.absolute(server, path)}?$qs"
   }
 
   /**

@@ -427,7 +427,7 @@ private fun LoadingAnimationSizeRow(
           .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
       ) {
-        AppLoadingIndicator(size = 48.dp)
+        AppLoadingIndicator(size = 48.dp, tint = Color.White)
       }
       Spacer(modifier = Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {
