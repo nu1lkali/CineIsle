@@ -82,7 +82,7 @@ import app.marlboroadvance.mpvex.repository.NetworkRepository
 import app.marlboroadvance.mpvex.utils.update.UpdateDialog
 import app.marlboroadvance.mpvex.utils.update.UpdateViewModel
 import app.marlboroadvance.mpvex.ui.browser.MainScreen
-import app.marlboroadvance.mpvex.ui.browser.emby.components.LocalShotViewer
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerController
 import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerHost
 import app.marlboroadvance.mpvex.ui.cine.CineRoute
 import app.marlboroadvance.mpvex.ui.cine.LocalUiStyle
@@ -304,8 +304,12 @@ class MainActivity : ComponentActivity() {
                   // 状态栏 / 导航条底下。挪到这里才和主界面同在一个 Window，
                   // 配合 `enableEdgeToEdge` 才能铺到屏幕物理边缘。
                   //
+                  // ⚠️ 状态走的是进程级单例 `ShotViewerController`，**不是** CompositionLocal。
+                  //    CompositionLocal 只自上而下传播，Provider 写在详情页里（Navigator 内部），
+                  //    这行读取在它外面，永远拿到 null —— v379 第一版就是这样，点剧照没反应。
+                  //
                   // 渲染顺序：放在 Navigator **之后**，兄弟节点里后画的在上。
-                  val shotScene = LocalShotViewer.current
+                  val shotScene = ShotViewerController.current
                   if (shotScene != null) {
                     ShotViewerHost(
                       urls = shotScene.urls,

@@ -26,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,12 +144,25 @@ fun ShotStrip(
  * ⇒ 查看器必须与主界面**同在一个 Window**，且位于整棵 UI 的最外层
  * （`enableEdgeToEdge` 已经开了，最外层 Box 天然就是整屏、含系统栏）。
  * 但详情页在 `Navigator` 里面，把它挪到最外层会让 Compose 作用域断裂 ——
- * 所以用这个 CompositionLocal 传递「要画什么」，真正的渲染留在 `MainActivity`。
+ * 所以「要画什么」要通过一个跨层通道交给 `MainActivity`，真正的渲染留在最外层。
+ *
+ * ## ⚠️ 为什么**不能**用 CompositionLocal（v379 第一版踩的坑）
+ *
+ * 第一版用的是 `compositionLocalOf { null }` + `CompositionLocalProvider`。
+ * 看着很对，实际**点开剧照什么都不会发生** —— 因为 CompositionLocal 的传播方向是
+ * **自上而下**：`Provider` 写在详情页里，只有**它下面**的子树能读到新值，
+ * 而 `MainActivity` 里读取 `LocalShotViewer.current` 的那行在 Provider **外面**
+ * （详情页位于 `Navigator` 内部，`Navigator` 又是最外层 Box 的兄弟）。
+ * ⇒ 最外层永远读到默认值 null，查看器层不渲染，点击等于石沉大海。
+ *
+ * ⇒ 改用进程级的可观察状态 [ShotViewerController]：谁都能写、谁都能读，
+ * 与 Compose 的树形结构无关。内容层只负责 `open(...)` / `dismiss()`，
+ * 最外层只负责 `current`。
  *
  * 约定：
  * - 内容层（详情页）只 **写**，`MainActivity` 只 **读**；
- * - 默认值 null = 没有查看器，最外层什么都不画（不做常驻透明覆盖层）；
- * - [dismiss] 由内容层提供，保证关闭写的还是它自己那份 UI 状态。
+ * - null = 没有查看器，最外层什么都不画（不做常驻透明覆盖层）；
+ * - [ShotViewerScene.dismiss] 由内容层提供，保证关闭写的还是它自己那份 UI 状态。
  */
 @Immutable
 data class ShotViewerScene(
@@ -164,7 +176,34 @@ data class ShotViewerScene(
   val dismiss: () -> Unit,
 )
 
-val LocalShotViewer = compositionLocalOf<ShotViewerScene?> { null }
+/**
+ * 剧照查看器的跨层开关（**进程级**，不走 CompositionLocal）。
+ *
+ * 为什么是单例而不是 CompositionLocal：见 [ShotViewerScene] 的 KDoc ——
+ * CompositionLocal 只能自上而下传播，而这里需要「内层写、最外层读」。
+ *
+ * 全局只有一个查看器，所以单例是安全的：同一时刻不可能有两个详情页在开剧照。
+ */
+object ShotViewerController {
+  /**
+   * 当前要画的场景；null = 没开。
+   *
+   * ⚠️ 必须是 `mutableStateOf`：`MainActivity` 在最外层组合里读它，
+   *    写入后要能触发那一层重组，否则状态变了画面不变。
+   */
+  var current: ShotViewerScene? by mutableStateOf(null)
+    private set
+
+  /** 打开查看器（内容层调用，[scene] 里带上自己的 dismiss）。 */
+  fun open(scene: ShotViewerScene) {
+    current = scene
+  }
+
+  /** 关闭查看器。幂等：已经关了再调也不出错。 */
+  fun dismiss() {
+    current = null
+  }
+}
 
 /**
  * 剧照全屏查看器。
@@ -229,6 +268,8 @@ fun ShotViewerHost(
       )
     }
   }
+  // ⚠️ pagerState 要按**这一批地址**重建：关闭后再打开另一部片的剧照时，
+  //    最外层那一层是同一个组合位置，不加 key 会连着上一部片的页码/状态一起复用。
   val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, urls.lastIndex)) { urls.size }
   val rotation = rememberPhotoRotationState()
 
