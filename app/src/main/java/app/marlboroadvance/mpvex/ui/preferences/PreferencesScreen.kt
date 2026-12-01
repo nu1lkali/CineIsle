@@ -591,6 +591,12 @@ object PreferencesScreen : Screen {
                   )
                 },
               )
+
+              PreferenceDivider()
+
+              // 首页「媒体库」区块标题右侧那个「随机」的参与名单。
+              // 与上面几项同属「首页怎么摆」这一组，所以放在这里而不是卡片外观。
+              RandomLibraryPreference(browserPreferences)
             }
           }
 
@@ -1097,6 +1103,12 @@ object PreferencesScreen : Screen {
                   )
                 },
               )
+
+              PreferenceDivider()
+
+              // 「中文字幕」丝带是**分类标识**，与上面的状态角标不是一回事（关掉进度条也还要认得出
+              // 这条有没有中字），所以给它单开一处范围设置：默认全库显示，可收窄到指定媒体库。
+              ChineseSubtitleBadgeScopePreference(browserPreferences)
 
               PreferenceDivider()
 

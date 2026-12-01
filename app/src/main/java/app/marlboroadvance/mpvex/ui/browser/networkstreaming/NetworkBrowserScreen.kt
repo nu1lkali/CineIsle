@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -119,6 +120,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.network.NetworkConnection
 import app.marlboroadvance.mpvex.domain.network.NetworkFile
 import app.marlboroadvance.mpvex.domain.network.NetworkFileType
+import app.marlboroadvance.mpvex.domain.network.isArchive
 import app.marlboroadvance.mpvex.domain.network.isPhoto
 import app.marlboroadvance.mpvex.domain.network.isVideoFile
 import app.marlboroadvance.mpvex.domain.network.type
@@ -147,6 +149,8 @@ import app.marlboroadvance.mpvex.ui.browser.components.BrowserTopBar
 import app.marlboroadvance.mpvex.ui.browser.selection.SelectionState
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.SearchCapability
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.SearchHit
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.ops.ArchiveDecompressDialog
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.ops.FolderPasswordDialog
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.ops.NetworkFolderPickerSheet
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.ops.NetworkOpProgressDialog
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.ops.NetworkTransferMode
@@ -265,6 +269,16 @@ data class NetworkBrowserScreen(
     val toolProgress by viewModel.toolProgress.collectAsState()
     // 批量重命名的规则链：挂在 ViewModel 上，抽屉关掉再开 / 换目录 / 重启都还在
     val renameBook by viewModel.renameBook.collectAsState()
+
+    // 目录访问密码提示（AList 加密目录）。非 null 就弹输入框，见 [FolderPasswordDialog]
+    val folderPasswordPrompt by viewModel.folderPasswordPrompt.collectAsState()
+
+    // 压缩包在线解压：对话框状态 + 服务端支持的格式（拿不到时用本地表兜底）
+    val archiveState by viewModel.archiveState.collectAsState()
+    val archiveExtensions by viewModel.archiveExtensions.collectAsState()
+
+    // 两步验证码提示（进入浏览页时才登录撞上 2FA 的那条路径），见 [OtpCodeDialog]
+    val otpPrompt by viewModel.otpPrompt.collectAsState()
 
     // ── 服务端全库搜索（AList 索引）──
     // 与本地搜索是两条独立链路：本地只过滤当前目录、零请求；这条发 /api/fs/search。
@@ -1608,6 +1622,8 @@ data class NetworkBrowserScreen(
             file = target,
             // 重命名 / 删除只有 AList 有写接口；属性与下载对谁都可用
             canWrite = supportsWrite,
+            // 服务端支持的压缩格式（决定「在线解压」给不给）
+            archiveExtensions = archiveExtensions,
             // 星形状态：这条路径在本连接的收藏集合里出现过就算已收藏
             isFavorite = target.path in favoritePaths,
             onDismissRequest = { actionTarget = null },
@@ -1670,6 +1686,12 @@ data class NetworkBrowserScreen(
             onDelete = {
               actionTarget = null
               deleteTarget = target
+            },
+            // 在线解压：只打开对话框，真正的提交 / 轮询都在 ViewModel 上
+            // （服务端任务是异步的，状态不能挂在组合里）
+            onExtract = {
+              actionTarget = null
+              viewModel.openArchiveDialog(target)
             },
             // 单条复制 / 移动：与批量走**同一条路**（transferTargets 里就一个）
             onCopyTo = {
@@ -1829,6 +1851,43 @@ data class NetworkBrowserScreen(
               Text(stringResource(R.string.i18n_cancel))
             }
           },
+        )
+      }
+
+      // ── 目录访问密码（AList 加密目录）──
+      // 由 ViewModel 的 loadFiles 失败分支触发；这里只负责收密码。
+      // ⚠️ 必须挂在菜单 / 抽屉**外面**：菜单收起会连带移出组合，框会一闪就没。
+      val passwordPrompt = folderPasswordPrompt
+      if (passwordPrompt != null) {
+        FolderPasswordDialog(
+          prompt = passwordPrompt,
+          onDismiss = { viewModel.dismissFolderPasswordPrompt() },
+          onSubmit = { viewModel.submitFolderPassword(it) },
+        )
+      }
+
+      // ── 两步验证（AList 2FA）──
+      // 只在「进浏览页时才现连」这条路径上出现：连接页那个框管不到这里。
+      val otp = otpPrompt
+      if (otp != null) {
+        OtpCodeDialog(
+          connectionName = otp.connection.name,
+          rejected = otp.rejected,
+          onDismiss = { viewModel.dismissOtpPrompt() },
+          onSubmit = { code -> viewModel.submitOtp(code) },
+        )
+      }
+
+      // ── 压缩包在线解压 ──
+      // 状态整块在 ViewModel 上：解压是服务端异步任务，重组不能把轮询 job 带走。
+      val archive = archiveState
+      if (archive != null) {
+        ArchiveDecompressDialog(
+          state = archive,
+          onStart = { password, intoNewDir ->
+            viewModel.startDecompressArchive(password, intoNewDir)
+          },
+          onDismiss = { viewModel.dismissArchiveDialog() },
         )
       }
 
@@ -2026,6 +2085,8 @@ private fun NetworkFileActionMenu(
   file: NetworkFile,
   /** 当前协议是否支持写操作（AList）。false 时不显示重命名 / 删除 / 复制 / 移动 */
   canWrite: Boolean,
+  /** 服务端支持的压缩格式（长按压缩包时决定给不给「在线解压」） */
+  archiveExtensions: Set<String>,
   /** 这个条目（只可能是目录）是否已收藏 */
   isFavorite: Boolean,
   onDismissRequest: () -> Unit,
@@ -2039,6 +2100,8 @@ private fun NetworkFileActionMenu(
   onUploadHere: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
+  /** 在线解压（`fs/archive/decompress`）。只对**服务端支持的压缩包**出现 */
+  onExtract: () -> Unit,
   /** 复制 / 移动到另一个远程目录（走目标目录选择器） */
   onCopyTo: () -> Unit,
   onMoveTo: () -> Unit,
@@ -2103,6 +2166,17 @@ private fun NetworkFileActionMenu(
     }
     if (canWrite) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+      // ── 在线解压（v1.6.95）──
+      // 只对压缩包出现，且格式必须是**服务端支持**的（`public/archive_extensions`）；
+      // 不在支持列表里的格式点了也只会拿到一句服务端错误，不如不给入口。
+      // 位置放写操作组最前：它产出的是新目录 / 新文件，语义上比「改名 / 删除」更靠前。
+      if (file.isArchive(archiveExtensions)) {
+        DropdownMenuItem(
+          text = { Text("在线解压") },
+          leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+          onClick = onExtract,
+        )
+      }
       // ── 条目搬运三项（v180）──
       // 「选择」放在最前：它是**从单条进批量**的入口，语义上比搬运更轻
       // （只是换个工作模式，不动服务器上的东西）。

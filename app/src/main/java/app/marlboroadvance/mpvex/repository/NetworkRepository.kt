@@ -254,14 +254,19 @@ class NetworkRepository(
 
   /**
    * List files in a directory on a network share
+   *
+   * @param forceRefresh 要求**服务端**重扫目录（AList 的 `fs/list.refresh`）。
+   *   只在用户显式下拉刷新时传 true —— 它会让服务端跳过目录缓存重新读存储，
+   *   代价明显高于普通列目录。
    */
   suspend fun listFiles(
     connection: NetworkConnection,
     path: String,
+    forceRefresh: Boolean = false,
   ): Result<List<NetworkFile>> =
     try {
       // List files
-      clientFor(connection).listFiles(path)
+      clientFor(connection).listFiles(path, forceRefresh)
     } catch (e: Exception) {
       Result.failure(e)
     }

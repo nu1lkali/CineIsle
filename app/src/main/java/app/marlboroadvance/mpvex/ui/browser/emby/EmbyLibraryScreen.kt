@@ -132,6 +132,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import app.marlboroadvance.mpvex.database.repository.SearchHistoryRepository
+import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleBadgeScope
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleHit
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleMarks
@@ -506,6 +507,27 @@ data class EmbyLibraryScreen(
     var actorRandomSeed by remember { mutableIntStateOf(Random.nextInt()) }
     val cardStyleName by browserPreferences.embyLibraryCardStyle.collectAsState()
     val cardStyle = remember(cardStyleName) { embyCardStyleFromName(cardStyleName) }
+
+    // ── 「中文字幕」丝带的显示范围 ──
+    // 设置里可以把它收窄到指定媒体库（默认全库显示）。库归属取**这条导航链的根 Id**：
+    // 进库那一刻的 Id 就是库 Id，下钻时原样继承下来，所以整条链算同一个库。
+    // ⚠️ 只有库名索引确认它确实是媒体库时才参与判定：深层目录 / 搜索 / 历史这些入口
+    //    手里可能只是个普通目录 Id，拿它去比只会比出「不在勾选里」而误伤 —— 认不出就放行。
+    val badgeScoped by browserPreferences.embyChineseSubtitleBadgeScoped.collectAsState()
+    val badgeLibraries by browserPreferences.embyChineseSubtitleBadgeLibraries.collectAsState()
+    val chineseRibbonVisible =
+      remember(badgeScoped, badgeLibraries, server?.id, chainRootId) {
+        val currentServer = server
+        currentServer == null ||
+          ChineseSubtitleBadgeScope.isVisible(
+            scoped = badgeScoped,
+            enabledKeys = badgeLibraries,
+            serverId = currentServer.id,
+            userId = currentServer.userId,
+            libraryId = chainRootId,
+            isKnownLibrary = EmbyClient.libraryDisplayName(currentServer, chainRootId) != null,
+          )
+      }
 
     // ── 视图模式 / 网格列数 ──
     // 和排序一样按用户选择持久化：从文件夹返回、重启 App 都保留上次选的排法。
@@ -4152,6 +4174,7 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
       cardStyle = cardStyle,
           // 丝带判据：这一条在拉页时被标成了「中文字幕」
           chineseHit = item.Id?.let { chineseHits[it] },
+          chineseRibbonEnabled = chineseRibbonVisible,
           folderCovers = folderCovers,
           folderRandomCover = folderRandomCover,
           folderCoverBatchReady = folderCoverBatchReady,
@@ -4199,6 +4222,7 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
                       cardStyle = cardStyle,
                       // 丝带判据：这一条在拉页时被标成了「中文字幕」
                       chineseHit = item.Id?.let { chineseHits[it] },
+                      chineseRibbonEnabled = chineseRibbonVisible,
                       folderCovers = folderCovers,
                       folderRandomCover = folderRandomCover,
                       folderCoverBatchReady = folderCoverBatchReady,
@@ -5020,6 +5044,13 @@ private fun EmbyLibraryMediaCell(
    * 与「只显示中文字幕」筛选共用同一份 —— 两处判定不会出现不一致。
    */
   chineseHit: ChineseSubtitleHit?,
+  /**
+   * 这一页允不允许画「中文字幕」丝带（设置里的媒体库范围）。
+   *
+   * 与 [chineseHit] 分工：命中判"这条有没有中字"，本参数判"这个库要不要标"。
+   * 分开传是为了不让设置影响「只看中文字幕」筛选 —— 筛选是功能，丝带只是展示。
+   */
+  chineseRibbonEnabled: Boolean,
   folderCovers: MutableMap<String, List<String>>,
   /** 文件夹宫格封面是否随机合成：影响取图顺序，也参与缓存键 */
   folderRandomCover: Boolean,
@@ -5112,7 +5143,9 @@ private fun EmbyLibraryMediaCell(
     // 左上角「中文字幕」丝带：判定结果由数据层传进来，卡片只负责画。
     // ⚠️ 容器（文件夹 / 合集）不打：一个目录里可能中字与非中字混装，
     //    在目录卡上标「中文字幕」是误导 —— 这一层的结论要等点进去才成立。
-    chineseSubtitle = chineseHit != null && !folderLike,
+    // ⚠️ 还要过一道「这个库要不要标」的闸（[chineseRibbonEnabled]）：设置里可以把
+    //    丝带收窄到指定媒体库，但那只影响展示，不影响「只看中文字幕」筛选。
+    chineseSubtitle = chineseHit != null && !folderLike && chineseRibbonEnabled,
     modifier = modifier,
   )
 }

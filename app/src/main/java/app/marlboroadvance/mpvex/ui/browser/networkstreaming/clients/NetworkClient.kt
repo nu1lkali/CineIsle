@@ -21,6 +21,17 @@ interface NetworkClient {
     get() = false
 
   /**
+   * **这一层路径**能不能写。
+   *
+   * [supportsWrite] 只答「协议有没有写接口」；AList 还会按角色权限 / 元信息 / 只读存储
+   * 决定单层目录能不能写（`fs/list` 返回的 `write`）。UI 的门禁应该用这个而不是
+   * 只用 [supportsWrite]，否则只读挂载上照样弹「重命名 / 删除」，点了必然 403。
+   *
+   * 默认实现直接复用 [supportsWrite]：其余三个协议没有更细的信息。
+   */
+  fun isWritableAt(path: String): Boolean = supportsWrite
+
+  /**
    * Connect to the server
    */
   suspend fun connect(): Result<Unit>
@@ -37,8 +48,13 @@ interface NetworkClient {
 
   /**
    * List files and directories at the given path
+   *
+   * @param forceRefresh 让**服务端**重扫目录、不要回缓存。目前只有 AList 有这个概念
+   *   （`fs/list` 的 `refresh` 字段，v3 起支持；部分驱动会缓存目录树，不带它刷新
+   *   可能拿到同一批结果 —— 用户看到的就是「下拉刷新了但没变化」）。
+   *   SMB / FTP / WebDAV 忽略这个参数。
    */
-  suspend fun listFiles(path: String): Result<List<NetworkFile>>
+  suspend fun listFiles(path: String, forceRefresh: Boolean = false): Result<List<NetworkFile>>
 
   /**
    * Get input stream for a file

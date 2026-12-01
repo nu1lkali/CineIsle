@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.marlboroadvance.mpvex.domain.network.FolderCoverKind
 import app.marlboroadvance.mpvex.domain.network.FolderCoverPick
+import app.marlboroadvance.mpvex.domain.network.NETWORK_ARCHIVE_EXTENSIONS
 import app.marlboroadvance.mpvex.domain.network.NetworkConnection
 import app.marlboroadvance.mpvex.domain.network.NetworkFile
 import app.marlboroadvance.mpvex.domain.network.NetworkFileType
@@ -22,7 +23,11 @@ import app.marlboroadvance.mpvex.domain.network.isVideoFile
 import app.marlboroadvance.mpvex.domain.network.pickFolderCover
 import app.marlboroadvance.mpvex.domain.network.type
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.AlistArchivePasswordException
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.AlistClient
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.AlistOtpRequiredException
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.AlistPasswordRequiredException
+import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.AlistSessionState
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.SearchCapability
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.clients.SearchableNetworkClient
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.download.NetworkDownloadCenter
@@ -48,6 +53,8 @@ import app.marlboroadvance.mpvex.preferences.preference.Preference
 import app.marlboroadvance.mpvex.repository.NetworkRepository
 import app.marlboroadvance.mpvex.utils.sort.SortUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,6 +63,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -1352,7 +1360,10 @@ class NetworkBrowserViewModel(
         // 属性面板「存储」那一行要用（`我的 NAS · AList`）
         _protocolLabel.value = connection.protocol.displayName
 
-        repository.listFiles(connection, currentPath)
+        // 下拉刷新 = 用户明确要「最新」：AList 要额外让服务端跳过目录缓存（`fs/list.refresh`），
+        // 否则部分驱动回的还是上一次扫出来的目录树，看起来像「刷新没反应」。
+        // ⚠️ 只在真正下拉时传 true：强制重扫要读存储，比普通列目录贵得多。
+        repository.listFiles(connection, currentPath, forceRefresh = invalidateCovers)
           .onSuccess { fileList ->
             _rawFiles.value = fileList.sortedWith(
               // 基准序也走自然序：虽然最终顺序由 networkFileComparator 决定，
@@ -1389,9 +1400,33 @@ class NetworkBrowserViewModel(
             //    又按 `lastKnownFirstItemKey` 把「刷新前那一条」定位回中段 ——
             //    正是用户报的那个症状（网络位置随机排序 + 下拉）。
             if (reshuffled) _sortChangeTick.value += 1
+            // 这一层到底能不能写：协议支持 ≠ 目录可写（只读挂载 / 角色权限 / 受元信息保护的目录）。
+            // 服务端在 `fs/list` 的 `write` 字段里已经答了，用它收窄入口，
+            // 免得弹出一堆点了必然 403 的菜单项。
+            runCatching {
+              (repository.getActiveClient(connectionId) as? AlistClient)
+                ?.isWritableAt(currentPath)
+                ?.let { _supportsWrite.value = it }
+            }
+            // 顺手问一次服务端支持的压缩格式（公开接口、会话内只问一次），
+            // 让「在线解压」入口只在真正支持的格式上出现
+            maybeLoadArchiveExtensions()
           }
           .onFailure { e ->
-            _error.value = e.message ?: "未知错误"
+            // 目录被访问密码保护：这不是「加载失败」，而是一次需要用户输入的中断。
+            // 单独暴露成提示态（页面同时给一句错误说明），别让它跟网络错误混在一起
+            // —— 后者用户只会反复下拉刷新，而真正要做的是输密码。
+            if (e is AlistPasswordRequiredException) {
+              _folderPasswordPrompt.value =
+                FolderPasswordPrompt(path = e.path.ifBlank { currentPath.trim('/') }, wrong = e.hadPassword)
+              _error.value = if (e.hadPassword) "访问密码不正确" else "该目录需要访问密码"
+            } else if (e is AlistOtpRequiredException) {
+              // 懒连接时登录才撞上 2FA：弹验证码框，别把它当成普通网络错误
+              _otpPrompt.value = BrowserOtpPrompt(connection = connection, rejected = e.codeRejected)
+              _error.value = if (e.codeRejected) "两步验证码不正确" else "该账号已启用两步验证"
+            } else {
+              _error.value = e.message ?: "未知错误"
+            }
           }
         // 收藏状态与列表同源刷新：取消收藏后返回 / 重新进入都能看到正确星形
         _isCurrentFavorite.value = repository.isFavorite(connectionId, currentPath)
@@ -1405,6 +1440,256 @@ class NetworkBrowserViewModel(
     }
   }
 
+  // ── 目录访问密码（AList 的元信息密码）──
+
+  /**
+   * 需要用户输入目录密码时的提示（null = 不需要）。
+   *
+   * 触发点只有一处：`loadFiles` 收到 `AlistPasswordRequiredException`。
+   * 它是 AList 服务端对「加密目录」的统一回应，客户端无法预先知道哪一层加密 ——
+   * 只能先撞一次，再让用户输。
+   *
+   * ⚠️ 密码**不落盘**（存在进程级的 [AlistSessionState] 里）：宁可重输一次，
+   *    也不把网盘目录密码明文写进偏好设置。
+   */
+  private val _folderPasswordPrompt = MutableStateFlow<FolderPasswordPrompt?>(null)
+  val folderPasswordPrompt: StateFlow<FolderPasswordPrompt?> = _folderPasswordPrompt.asStateFlow()
+
+  /**
+   * 提交用户输入的目录密码并重新列目录。
+   *
+   * 走 [AlistSessionState] 而不是客户端实例：同一条连接在进程里可能有多个
+   * [AlistClient]（播放代理 / 封面加载各一个），存到进程级才会对它们全部生效。
+   */
+  fun submitFolderPassword(password: String) {
+    val prompt = _folderPasswordPrompt.value ?: return
+    val trimmed = password.trim()
+    if (trimmed.isEmpty()) return
+    _folderPasswordPrompt.value = null
+    AlistSessionState.putFolderPassword(connectionId, prompt.path, trimmed)
+    loadFiles()
+  }
+
+  /** 关掉密码框（用户放弃）：页面保留「该目录需要访问密码」的错误态，下拉刷新可重试 */
+  fun dismissFolderPasswordPrompt() {
+    _folderPasswordPrompt.value = null
+  }
+
+  // ── 两步验证（AList 2FA）──
+
+  /**
+   * 需要用户输入 6 位动态验证码时的提示（null = 不需要）。
+   *
+   * 为什么浏览页也要一份：进浏览页走的是**懒连接**（[NetworkRepository.clientFor] 现建现连），
+   * 触发点是这里的 `listFiles`，而不是网络位置列表里的「连接」按钮 —— 用户这时人已经在
+   * 浏览页里，连接页那个弹窗根本没机会出现。账号开了 2FA 时这条路径同样会被服务端回 402，
+   * 必须就地兜住，否则表现就是「点进网盘一直转圈然后报一个看不懂的错」。
+   */
+  private val _otpPrompt = MutableStateFlow<BrowserOtpPrompt?>(null)
+  val otpPrompt: StateFlow<BrowserOtpPrompt?> = _otpPrompt.asStateFlow()
+
+  /**
+   * 提交验证码并重试当前目录。
+   *
+   * ⚠️ 验证码写进进程级的 [AlistSessionState]，不留在本类字段：这次失败的 `connect()`
+   *    没有把客户端塞进 `activeClients`，下一次列目录会**重新**走一遍登录，
+   *    也就必须能自己从会话态里把码取出来。
+   */
+  fun submitOtp(code: String) {
+    val prompt = _otpPrompt.value ?: return
+    val trimmed = code.trim()
+    if (trimmed.isEmpty()) return
+    _otpPrompt.value = null
+    AlistSessionState.putOtp(prompt.connection.id, trimmed)
+    loadFiles()
+  }
+
+  /** 关掉验证码框（用户放弃）：页面保留错误态，下拉刷新会重新触发 */
+  fun dismissOtpPrompt() {
+    _otpPrompt.value = null
+  }
+
+  // ── 压缩包在线解压（AList 的 fs/archive/decompress + 任务轮询）──
+
+  /**
+   * 解压对话框的状态（null = 没打开）。
+   *
+   * 为什么整块放在 ViewModel 而不是 Composable 的 `remember`：
+   * 解压是**服务端异步任务**，客户端要持续轮询到终态。状态放在组合里的话，
+   * 旋转屏幕 / 弹出键盘引起的重组都会把 job 与进度一起丢掉，用户看到进度条
+   * 从头开始、甚至不再更新 —— 而服务器上的任务其实一直在跑。
+   */
+  private val _archiveState = MutableStateFlow<ArchiveUiState?>(null)
+  val archiveState: StateFlow<ArchiveUiState?> = _archiveState.asStateFlow()
+
+  /** 当前在跑的轮询 job（关窗 / 重新发起时取消，避免两条轮询同时改状态） */
+  private var decompressJob: Job? = null
+
+  /** 服务端支持的压缩格式（拿不到就用本地表兜底，见 [NETWORK_ARCHIVE_EXTENSIONS]） */
+  private val _archiveExtensions = MutableStateFlow(NETWORK_ARCHIVE_EXTENSIONS)
+  val archiveExtensions: StateFlow<Set<String>> = _archiveExtensions.asStateFlow()
+
+  /** 问服务端「支持哪些压缩格式」的一次性标记：进目录时就问，别等用户点开菜单再等 */
+  private var archiveExtensionsRequested = false
+
+  /**
+   * 问一次服务端支持的压缩格式（`GET /api/public/archive_extensions`）。
+   *
+   * 失败静默：本地那张表是超集，最坏情况只是给不可解的格式也亮了入口，
+   * 点了由服务端回错 —— 比「因为探测失败而彻底没有解压入口」好。
+   */
+  private fun maybeLoadArchiveExtensions() {
+    if (archiveExtensionsRequested || pageProtocol != NetworkProtocol.ALIST) return
+    archiveExtensionsRequested = true
+    viewModelScope.launch {
+      val client = repository.getActiveClient(connectionId) as? AlistClient ?: return@launch
+      val extensions = runCatching { client.archiveExtensions() }.getOrNull().orEmpty()
+      if (extensions.isNotEmpty()) _archiveExtensions.value = extensions
+    }
+  }
+
+  /** 正在解压的那个压缩包（对话框只显示名字，提交时要完整路径 / 名字，所以记一份） */
+  private var archiveFile: NetworkFile? = null
+
+  /** 打开某个压缩包的解压对话框（只准备参数，还没发任何请求） */
+  fun openArchiveDialog(file: NetworkFile) {
+    decompressJob?.cancel()
+    decompressJob = null
+    archiveFile = file
+    _archiveState.value =
+      ArchiveUiState(fileName = file.name, targetDirLabel = currentDirLabel())
+  }
+
+  /** 关掉解压对话框。⚠️ 只停止轮询，**不会**中断服务端已排队的解压任务 */
+  fun dismissArchiveDialog() {
+    decompressJob?.cancel()
+    decompressJob = null
+    archiveFile = null
+    _archiveState.value = null
+  }
+
+  /**
+   * 发起解压。
+   *
+   * @param password 压缩包自身的密码（不是目录访问密码），没加密传空串
+   * @param intoNewDir true = 让服务端解到「与压缩包同名的目录」里
+   */
+  fun startDecompressArchive(password: String, intoNewDir: Boolean) {
+    val state = _archiveState.value ?: return
+    val file = archiveFile ?: return
+    if (state.running) return
+    decompressJob?.cancel()
+    _archiveState.value =
+      state.copy(
+        running = true,
+        percent = null,
+        error = null,
+        needsPassword = false,
+        done = false,
+        doneMessage = null,
+        statusLine = "正在提交…",
+      )
+    decompressJob =
+      viewModelScope.launch {
+        val client = writeClient()
+        if (client == null) {
+          failArchive("当前协议不支持在线解压")
+          return@launch
+        }
+        val submitted = client.decompress(file.path, password, intoNewDir)
+        submitted.onFailure { e ->
+          _archiveState.update {
+            it?.copy(
+              running = false,
+              statusLine = null,
+              // 202 = 压缩包密码问题：把输入框标红，别让用户以为是网络问题
+              error = e.message ?: "解压失败",
+              needsPassword = e is AlistArchivePasswordException,
+            )
+          }
+          return@launch
+        }
+        val taskId = submitted.getOrThrow()
+        if (taskId.isBlank()) {
+          finishArchive("已提交解压任务")
+          return@launch
+        }
+        pollDecompress(client, taskId)
+      }
+  }
+
+  /** 轮询解压任务直到终态（成功 / 失败 / 取消）或超时 */
+  private suspend fun pollDecompress(client: AlistClient, taskId: String) {
+    val startedAt = System.currentTimeMillis()
+    var consecutiveFailures = 0
+    while (currentCoroutineContext().isActive) {
+      delay(client.taskPollIntervalMs)
+      val snapshot = client.decompressTask(taskId)
+      val task = snapshot.getOrNull()
+      if (task == null) {
+        // 老服务端没有 task 接口、或只是抖了一下：连错 3 次就收手。
+        // ⚠️ 收手 ≠ 失败：任务还在服务端队列里跑，只是客户端看不到进度了。
+        if (++consecutiveFailures >= 3) {
+          finishArchive("已提交，但无法查询进度（服务端未提供任务接口）")
+          return
+        }
+        continue
+      }
+      consecutiveFailures = 0
+      _archiveState.update {
+        it?.copy(
+          percent = (task.progress / 100f).coerceIn(0f, 1f),
+          statusLine = task.status.ifBlank { null },
+        )
+      }
+      when {
+        task.succeeded -> {
+          finishArchive("解压完成")
+          return
+        }
+        task.failed -> {
+          failArchive(task.error.ifBlank { "服务端解压失败" })
+          return
+        }
+        task.canceled -> {
+          failArchive("解压任务已被取消")
+          return
+        }
+      }
+      if (System.currentTimeMillis() - startedAt > client.taskPollTimeoutMs) {
+        finishArchive("已提交，服务端仍在后台解压")
+        return
+      }
+    }
+  }
+
+  private fun finishArchive(message: String) {
+    _archiveState.update {
+      it?.copy(
+        running = false,
+        percent = 1f,
+        statusLine = null,
+        error = null,
+        done = true,
+        doneMessage = message,
+      )
+    }
+    // 解压出来的是新目录 / 新文件，刷新一次当前目录才看得见。
+    // ⚠️ 不用 invalidateCovers：那是「下拉刷新」的语义（会重洗随机序、清封面缓存），
+    //    这里只是想让新条目出现。
+    loadFiles()
+  }
+
+  private fun failArchive(message: String) {
+    _archiveState.update {
+      it?.copy(running = false, statusLine = null, error = message, done = false)
+    }
+  }
+
+  /** 当前目录的显示名（根目录给连接名，与顶栏标题同一口径） */
+  private fun currentDirLabel(): String =
+    currentPath.trim('/').substringAfterLast('/', "").ifEmpty { cachedConnection?.name ?: "/" }
+
   /**
    * 收藏 / 取消收藏**当前目录**（顶栏星形）。已收藏时再调 = 取消。
    *
@@ -1413,8 +1698,7 @@ class NetworkBrowserViewModel(
    *
    * @param onResult 切完回调（true = 加上去，false = 取下来），给调用方弹 toast 用。
    *   在主线程回调（viewModelScope 默认调度器）。
-   */
-  fun toggleFavoriteCurrent(onResult: (added: Boolean) -> Unit = {}) {
+   */  fun toggleFavoriteCurrent(onResult: (added: Boolean) -> Unit = {}) {
     viewModelScope.launch {
       val connection = repository.getConnectionById(connectionId) ?: return@launch
       // ⚠️ 必须走 [networkPathDisplayName]：旧写法 `substringAfterLast('/', "")` 会把
@@ -1836,6 +2120,53 @@ class NetworkBrowserViewModel(
  * （EmbyLibraryScreen 里那份是同名私有扩展，值必须一致：改这里记得改那边）。
  */
 private fun Preference<Int>.randomPlayLimit(): Int = get().coerceIn(1, 500)
+
+/**
+ * 「这个目录要密码」的提示状态。
+ *
+ * @param path 需要密码的目录（项目内部相对口径）。用户输入的密码会**记在这一层**，
+ *   它的子目录靠 [AlistSessionState] 的「向上查找」自动继承。
+ * @param wrong true = 这次带上去的密码被服务端拒了（提示语要从「需要密码」换成「密码不对」）
+ */
+data class FolderPasswordPrompt(
+  val path: String,
+  val wrong: Boolean,
+)
+
+/**
+ * 「这个账号要两步验证码」的提示状态（浏览页懒连接路径专用）。
+ *
+ * @param connection 要补验证码的连接（提交时既要用它的 id 存 OTP，也要弹窗显示名字）
+ * @param rejected true = 上次提交的验证码被服务端拒了（提示语换成「验证码不正确」）
+ */
+data class BrowserOtpPrompt(
+  val connection: NetworkConnection,
+  val rejected: Boolean,
+)
+
+/**
+ * 在线解压对话框的状态（见 `NetworkBrowserViewModel._archiveState`）。
+ *
+ * @param fileName 压缩包名（对话框标题用）
+ * @param targetDirLabel 解压落点目录的显示名
+ * @param running 任务在**客户端看来**是否还在进行（提交中 + 轮询中）
+ * @param percent 0f..1f；null = 还不知道（刚提交，服务端没回进度）
+ * @param statusLine 服务端给的一句话状态（`decompressing…` 之类），没有就不显示
+ * @param error 失败原因。⚠️ [needsPassword] 为 true 时它是「密码问题」，
+ *   对话框要把密码框标红而不是弹一个通用错误
+ * @param done true = 终态（成功），此时 [doneMessage] 是给人看的一句话
+ */
+data class ArchiveUiState(
+  val fileName: String,
+  val targetDirLabel: String,
+  val running: Boolean = false,
+  val percent: Float? = null,
+  val statusLine: String? = null,
+  val error: String? = null,
+  val needsPassword: Boolean = false,
+  val done: Boolean = false,
+  val doneMessage: String? = null,
+)
 
 /**
  * 网络目录的排序比较器：**文件夹恒在媒体前面**（它们是导航，与本地文件夹浏览同一惯例），

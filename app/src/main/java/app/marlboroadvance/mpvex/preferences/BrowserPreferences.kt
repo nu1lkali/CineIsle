@@ -429,6 +429,19 @@ class BrowserPreferences(
     preferenceStore.getString("emby_hidden_libraries_$serverId", "")
 
   /**
+   * 首页「媒体库」**随机抽取**时不参与的媒体库，元素格式同
+   * [app.marlboroadvance.mpvex.domain.subtitle.online.OnlineSubtitleLibraryScope.key]
+   * （`serverId:userId|libraryId`）。
+   *
+   * 存的是**排除项**而不是参与项，理由是三种默认态都只有这一种存法说得通：
+   * 空集合 = 全部参与（升级后零配置就能用）、服务端新加的库自动参与、
+   * 用户把所有勾都去掉时语义明确是「一个都不参与」而不是掉回全部。
+   * 判定与回退规则见 [app.marlboroadvance.mpvex.domain.emby.RandomLibraryPicker.candidates]。
+   */
+  val embyRandomLibraryExcluded =
+    preferenceStore.getStringSet("emby_random_library_excluded", emptySet())
+
+  /**
    * 「最近播放」账本（`id:时间戳` 逗号分隔，见 [app.marlboroadvance.mpvex.domain.emby.EmbyRecentPlays]）。
    *
    * 存在的理由：这个服务端的 `Items/Resume` **不按播放时间排序**，只按库里的固定顺序
@@ -448,6 +461,29 @@ class BrowserPreferences(
    * 不必重新发版。
    */
   val embyChineseSubtitleMarks = preferenceStore.getString("emby_chinese_subtitle_marks", "")
+
+  /**
+   * 「中文字幕」丝带角标是否**按媒体库收窄**。
+   *
+   * 默认 false ＝ 全部媒体库显示，与加这个设置之前完全一致 ——
+   * 升级不会让角标凭空消失（那会被当成 bug）。true 时才参考
+   * [embyChineseSubtitleBadgeLibraries] 的勾选结果。
+   */
+  val embyChineseSubtitleBadgeScoped =
+    preferenceStore.getBoolean("emby_chinese_subtitle_badge_scoped", false)
+
+  /**
+   * 「中文字幕」丝带角标**只在这些媒体库显示**，元素格式同
+   * [app.marlboroadvance.mpvex.domain.subtitle.online.OnlineSubtitleLibraryScope.key]
+   *（`serverId:userId|libraryId`，含服务器与账号，两服库 Id 撞车也不会串）。
+   *
+   * 只在 [embyChineseSubtitleBadgeScoped] 打开时生效。判据见
+   * [app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleBadgeScope]：
+   * 认不出库、或这台服务器一条都没配过，一律**照常显示**
+   * （宁可多画一条，也不让配置把标识弄丢）。
+   */
+  val embyChineseSubtitleBadgeLibraries =
+    preferenceStore.getStringSet("emby_chinese_subtitle_badge_libraries", emptySet())
 
   /**
    * 「用外部播放器打开」记住的播放器，存 `包名/Activity名`（空串 = 还没用过）。

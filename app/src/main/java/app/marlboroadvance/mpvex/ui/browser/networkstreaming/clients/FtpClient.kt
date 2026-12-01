@@ -104,7 +104,8 @@ class FtpClient(private val connection: NetworkConnection) : NetworkClient {
 
   override fun isConnected(): Boolean = ftpClient?.isConnected == true
 
-  override suspend fun listFiles(path: String): Result<List<NetworkFile>> =
+  /** @param forceRefresh 忽略：FTP 没有「强制重扫」这个概念，目录列表永远是实时的 */
+  override suspend fun listFiles(path: String, forceRefresh: Boolean): Result<List<NetworkFile>> =
     withContext(Dispatchers.IO) {
       try {
         val client = ftpClient ?: return@withContext Result.failure(Exception("Not connected"))

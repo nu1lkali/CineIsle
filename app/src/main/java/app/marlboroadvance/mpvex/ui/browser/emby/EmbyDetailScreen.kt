@@ -124,6 +124,7 @@ import kotlinx.coroutines.withContext
 import app.marlboroadvance.mpvex.domain.dislike.DislikeKey
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.domain.dislike.DislikeRepository
+import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleBadgeScope
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
 import app.marlboroadvance.mpvex.domain.emby.EmbyDownloadStatus
 import app.marlboroadvance.mpvex.domain.emby.EmbyEnqueueResult
@@ -282,6 +283,26 @@ data class EmbyDetailScreen(
     val autoSourcePreference =
       remember(browserPrefsForSource.embyMediaSourcePreference.get()) {
         MediaSourcePreference.fromKey(browserPrefsForSource.embyMediaSourcePreference.get())
+      }
+
+    // 「中文字幕」标识的媒体库范围：与媒体库卡片左上角那条丝带**同一判据**
+    // （`ChineseSubtitleBadgeScope`），保证「列表有丝带 ↔ 详情页有标签」不会互相打架。
+    // 详情页手里这个 [libraryId] 是导航带过来的，可能是库、也可能只是父目录 ——
+    // 库名索引认不出就一律照常显示，宁可多标一条也不让设置把标识弄丢。
+    val badgeScoped by browserPrefsForSource.embyChineseSubtitleBadgeScoped.collectAsState()
+    val badgeLibraries by browserPrefsForSource.embyChineseSubtitleBadgeLibraries.collectAsState()
+    val chineseBadgeEnabled =
+      remember(badgeScoped, badgeLibraries, server?.id, libraryId) {
+        val currentServer = server
+        currentServer == null ||
+          ChineseSubtitleBadgeScope.isVisible(
+            scoped = badgeScoped,
+            enabledKeys = badgeLibraries,
+            serverId = currentServer.id,
+            userId = currentServer.userId,
+            libraryId = libraryId,
+            isKnownLibrary = EmbyClient.libraryDisplayName(currentServer, libraryId) != null,
+          )
       }
 
     // ── 多版本媒体：本机版本名 ──
@@ -840,6 +861,7 @@ data class EmbyDetailScreen(
               listState = listState,
               collapse = collapse,
               showRecommendations = showRecommendations,
+              chineseBadgeEnabled = chineseBadgeEnabled,
               // 剧照：纯由条目字段推导（不发请求），条目没有背景图时是空列表 ⇒ 整块不渲染
               shots = shots,
               onOpenShot = openShotViewer,
@@ -1724,6 +1746,13 @@ private fun DetailBody(
   collapse: HeaderCollapse,
   /** 详情页推荐区开关。由 [EmbyDetailScreen] 读出后传进来。 */
   showRecommendations: Boolean,
+  /**
+   * 详情页头部那枚「中文字幕」标签要不要显示。
+   *
+   * 由 [EmbyDetailScreen] 按「媒体库范围」设置算好后传进来（见 `ChineseSubtitleBadgeScope`），
+   * 与媒体库卡片左上角丝带同一判据 —— 收窄到别的库时，这一页也不再标。
+   */
+  chineseBadgeEnabled: Boolean = true,
   /** 剧照地址（由条目字段推导，渲染层不请求）。空 = 该片没有背景图，整块不渲染。 */
   shots: List<String>,
   /** 点击某张剧照（打开全屏查看器，传下标）。 */
@@ -2369,6 +2398,7 @@ private fun DetailBody(
         item = item,
         backdropUrl = backdropUrl,
         posterUrl = posterUrl,
+        chineseBadgeEnabled = chineseBadgeEnabled,
         // 视差位移按**缓动后**的刻度走，跟容器的收缩节奏一致
         parallaxPx = collapse.collapsedPx * easeInQuad(collapse.progress),
         // 底图按头部宽度反向缩放：容器变矮多少，图就放大多少，
@@ -2580,6 +2610,13 @@ private fun BackdropHeader(
    * 表现成「缓慢推近」而不是「被压扁」。
    */
   widthScale: Float = 1f,
+  /**
+   * 头部那枚「中文字幕」标签要不要画。
+   *
+   * 判据来自媒体库范围设置（见 `ChineseSubtitleBadgeScope`）：默认 true，
+   * 只有用户把角标收窄到了别的库时才 false —— 与卡片丝带同一口径。
+   */
+  chineseBadgeEnabled: Boolean = true,
 ) {
   Box(
     modifier = Modifier
@@ -2692,7 +2729,9 @@ private fun BackdropHeader(
       // 详情条目的 `Fields` 本来就带 `Path` / `MediaSources`
       // （`ITEM_FIELDS_WITH_EXTERNAL_URLS` ⊃ `ITEM_FIELDS_CORE`）⇒ 不额外发请求。
       // `remember(item)`：头部随折叠/视差每帧重排，没必要每帧再跑一遍路径匹配。
-      val chineseSubtitle = remember(item) { ChineseSubtitleFilter.hitOf(item) != null }
+      // ⚠️ `remember` 不能进短路表达式：它必须无条件按同一顺序调用，否则重组时槽位错乱。
+      val chineseSubtitleHit = remember(item) { ChineseSubtitleFilter.hitOf(item) }
+      val chineseSubtitle = chineseBadgeEnabled && chineseSubtitleHit != null
       val chips = metaChips(item)
       if (chips.isNotEmpty() || chineseSubtitle) {
         FlowRow(

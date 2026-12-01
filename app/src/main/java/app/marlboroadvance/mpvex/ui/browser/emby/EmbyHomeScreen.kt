@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.CallMerge
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -79,6 +80,7 @@ import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyTicks
 import app.marlboroadvance.mpvex.domain.emby.LibraryOrdering
+import app.marlboroadvance.mpvex.domain.emby.RandomLibraryPicker
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight
@@ -87,6 +89,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyLibraryOrderDial
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyLibraryVisibilityMenu
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMaintainButton
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyPosterCard
+import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyRandomLibraryDialog
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchFilter
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchFilterRow
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchLanding
@@ -295,6 +298,41 @@ fun EmbyHomeScreen(
   val visibleLibraries = remember(orderedLibraries, hiddenIds) {
     orderedLibraries.filterNot { it.Id != null && it.Id in hiddenIds }
   }
+
+  // ── 媒体库「随机抽一个」 ──
+  // 参与名单存的是**排除项**（见 BrowserPreferences.embyRandomLibraryExcluded）：
+  // 一条都没配 = 全部参与，服务端以后新加的库也自动进来，不必回来补勾。
+  // 候选的基底是 visibleLibraries（已经减掉被隐藏的库）—— 首页看不到的库不该被抽中。
+  val randomExcluded by browserPreferences.embyRandomLibraryExcluded.collectAsState()
+  val randomCandidates = remember(visibleLibraries, randomExcluded, server?.id, server?.userId) {
+    val current = server
+    if (current == null) {
+      emptyList()
+    } else {
+      RandomLibraryPicker.candidates(
+        libraries = visibleLibraries,
+        excludedKeys = randomExcluded,
+        serverId = current.id,
+        userId = current.userId,
+      )
+    }
+  }
+  // 抽中的库。非空 = 揭晓层开着：先让用户看清是哪个库，再自己决定「重抽」还是「进入」。
+  // 抽完不直接跳转 —— 直接跳等于机器替你定了、连看都没看清，不满意还得退回来再点一次。
+  var randomPick by remember { mutableStateOf<EmbyItem?>(null) }
+
+  /** 抽一次（含「重抽」）：结果落在 [randomPick] 上，进入动作留给用户点。 */
+  fun rerollLibrary() {
+    val picked =
+      RandomLibraryPicker.pick(
+        candidates = randomCandidates,
+        lastPickedId = RandomLibraryPicker.lastPicked(serverId),
+      ) ?: return
+    // 记住这一次，下一次（含退出首页再回来）先避开它 —— 连抽两次同一个像坏了
+    RandomLibraryPicker.rememberPick(serverId, picked.Id)
+    randomPick = picked
+  }
+
   var orderDialogShown by remember { mutableStateOf(false) }
   // 长按顶栏 Emby 图标弹出的「媒体库显示 / 隐藏」小菜单
   var visibilityMenuExpanded by remember { mutableStateOf(false) }
@@ -569,6 +607,25 @@ fun EmbyHomeScreen(
         onDismissRequest = { orderDialogShown = false },
       )
     }
+    // 随机抽取的揭晓层：抽中后不直接进库，先摆出封面和库名，用户点「进入」才真的进。
+    // 「重抽」只在候选多于一个时给 —— 只剩一个候选时那个按钮点了等于没点。
+    val pickedLibrary = randomPick
+    if (pickedLibrary != null) {
+      EmbyRandomLibraryDialog(
+        name = pickedLibrary.Name ?: "媒体库",
+        itemCount = pickedLibrary.ChildCount,
+        imageUrl = server?.let { s -> viewModel.imageUrl(s, pickedLibrary, "Primary", 600) },
+        icon = libraryIcon(pickedLibrary.CollectionType),
+        canReroll = randomCandidates.size > 1,
+        onReroll = { rerollLibrary() },
+        onEnter = {
+          randomPick = null
+          onOpenLibrary(pickedLibrary)
+        },
+        onDismissRequest = { randomPick = null },
+      )
+    }
+
     // 搜索态下不画功能顶栏（v257）：搜索页自己的顶栏只有「返回 + 输入框 + 搜索键」，
     // 服务器名 / 下载 / 维护 / ⋮ / 设置在这里既帮不上忙，又会把输入框挤窄 ——
     // 参考设计图的取舍就是「搜索时整屏只服务搜索」。
@@ -1027,6 +1084,23 @@ fun EmbyHomeScreen(
                 EmbySectionHeader(
                   title = stringResource(R.string.emby_section_libraries),
                   modifier = Modifier.padding(top = 10.dp),
+                  // 随机抽一个库（选择困难症用）。候选不足两个时整块不画：
+                  // 只有一个可抽时按钮等于「直接进它」，摆着只是噪音。
+                  // ⚠️ action 恒传非空 lambda、在内部判条件，而不是外面 `if (...) { {...} } else null`：
+                  //   后者要靠预期类型推断出 `@Composable () -> Unit`，写错就是编译期报
+                  //   「Composable invocations can only happen from the context of a @Composable function」。
+                  action = {
+                    if (randomCandidates.size > 1) {
+                      SectionActionPill(onClick = { rerollLibrary() }) {
+                        Icon(
+                          imageVector = Icons.Default.Shuffle,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                        )
+                        Text("随机")
+                      }
+                    }
+                  },
                 )
                 LazyRow(
                   contentPadding = PaddingValues(horizontal = 16.dp),

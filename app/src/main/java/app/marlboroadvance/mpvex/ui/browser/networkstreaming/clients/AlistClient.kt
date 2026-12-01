@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -95,6 +96,39 @@ class AlistClient(
 
     /** AList 的 `code` 字段：200 = 成功；401 = token 失效需要重登 */
     private const val CODE_OK = 200
+
+    /**
+     * 压缩包密码缺失 / 错误。⚠️ AList 用的是 **202**（`errs.WrongArchivePassword`），
+     * 不是 401/403 —— 见 [AlistArchivePasswordException]。
+     */
+    private const val CODE_ARCHIVE_PASSWORD = 202
+
+    /**
+     * 登录需要两步验证码（`Invalid 2FA code`）。
+     *
+     * ⚠️ 服务端对「没带 `otp_code`」与「码不对」**回同一个码**，见 `server/handles/auth.go`
+     * 的 `totp.Validate` 分支 —— 所以这里只能靠「这次带没带码」自己区分提示语。
+     */
+    private const val CODE_OTP_REQUIRED = 402
+
+    /**
+     * 无权限 / 目录密码不对。
+     *
+     * AList 把两件事合成一句 `"password is incorrect or you have no permission"`，
+     * 客户端无法分辨，只能按「先当密码处理」走（见 [AlistPasswordRequiredException]）。
+     */
+    private const val CODE_ACCESS_DENIED = 403
+
+    /** 解压任务轮询间隔：任务本身在服务端跑，1.2s 足够让进度条看起来是连续的 */
+    private const val TASK_POLL_INTERVAL_MS = 1_200L
+
+    /**
+     * 解压任务轮询上限（10 分钟）。
+     *
+     * 超时**不代表失败** —— 大压缩包在服务端可能跑几十分钟，任务本身不会因为客户端
+     * 不再轮询而中断。超时只是让对话框能收起来，别挂一个永远转的圈。
+     */
+    private const val TASK_POLL_TIMEOUT_MS = 10 * 60 * 1000L
 
     /** 服务端全库搜索每页条数（UI 触底续页，10 页封顶 = 500 条） */
     private const val SEARCH_PER_PAGE = 50
@@ -236,6 +270,58 @@ class AlistClient(
   private fun keyOf(path: String): String = path.trim('/')
 
   /**
+   * 目录 → 「当前账号能不能在这里写」（取自 `fs/list` 返回的 `write` 字段）。
+   *
+   * 为什么需要：[NetworkClient.supportsWrite] 只回答「这个**协议**有没有写接口」，
+   * 而 AList 还会按角色权限 / 元信息 / 只读存储决定**这一层目录**能不能写。
+   * 两者混在一起时，只读挂载上照样弹「重命名 / 删除」，点了必然 403。
+   *
+   * ⚠️ 查不到就当「能写」：绝不能在老服务端 / 列目录失败时把入口全部藏掉。
+   */
+  private val dirWritable = ConcurrentHashMap<String, Boolean>()
+
+  /** `public/archive_extensions` 的结果，会话内缓存一次（该接口是公开的，无需登录） */
+  @Volatile
+  private var archiveExtensionCache: Set<String>? = null
+
+  /**
+   * `task/decompress/info` 该用 POST 还是 GET —— null 表示还没试出来。
+   * 见 [fetchTaskInfo]：不同部署注册的方法不同，试对一次后整个会话沿用。
+   */
+  @Volatile
+  private var taskInfoUsesPost: Boolean? = null
+
+  /**
+   * 这个路径该带的**目录访问密码**（最近的祖先优先），见 [AlistSessionState.folderPassword]。
+   *
+   * 密码存在进程级的 [AlistSessionState] 里而不是本类字段：同一个连接在进程内可能被
+   * 建出多个客户端实例（播放代理 / 封面加载各建一个），字段各存一份就要重输。
+   */
+  private fun passwordOf(path: String): String =
+    AlistSessionState.folderPassword(connection.id, path).orEmpty()
+
+  /** 这次请求**有没有**带过密码 —— 决定 403 的提示语是「需要密码」还是「密码不对」 */
+  private fun hadPasswordFor(path: String): Boolean = passwordOf(path).isNotEmpty()
+
+  /**
+   * 把「业务码 403」翻译成具体原因后抛出（`fs/list` / `fs/get` / `fs/search` 共用）。
+   *
+   * 服务端的 403 有两个来源，消息体一模一样：
+   * - 目录访问密码缺失 / 错误（`CanAccessWithRoles` 不过）；
+   * - 角色权限不足（`PermissionDenied`）、路径越界（`JoinPath` 失败）。
+   *
+   * 处理策略：消息里带 `password` 就按密码问题抛 [AlistPasswordRequiredException]，
+   * UI 会弹输入框（这次带过密码时则提示密码不对）；否则按「没权限」抛 [AlistApiException]，
+   * 给一句人话，别把 `password is incorrect or you have no permission` 原样丢给用户。
+   */
+  private fun denied(path: String, message: String): Nothing {
+    if (message.contains("password", ignoreCase = true)) {
+      throw AlistPasswordRequiredException(keyOf(path), hadPasswordFor(path))
+    }
+    throw AlistApiException(CODE_ACCESS_DENIED, "没有权限访问「${keyOf(path).ifEmpty { "/" }}」")
+  }
+
+  /**
    * 记一笔签名（空值不记）。写缓存顺手做容量保护：超限直接清空，见 [SIGN_CACHE_CAP]。
    *
    * **来了一个新签名，就把这个路径的「已证伪」记录作废**（[failedSigns]）——
@@ -316,6 +402,15 @@ class AlistClient(
 
   // ── NetworkClient ──
 
+  /**
+   * 建立会话：登录（有账号时）→ 列一次根目录探活。
+   *
+   * ⚠️ **根目录加密不能当成连接失败**：`fs/list("/")` 在根挂了密码时回 403，
+   *    但「能拿到 403」本身就证明地址、base path、token 全都是对的 —— 判定失败会让
+   *    这条连接永远进不去（用户根本走不到输密码那一步，因为连浏览页都打不开）。
+   *    所以 [AlistPasswordRequiredException] 与纯权限 403 都在这里放行，
+   *    真正的密码交互发生在浏览页（见 `NetworkBrowserViewModel.loadFiles`）。
+   */
   override suspend fun connect(): Result<Unit> =
     withContext(Dispatchers.IO) {
       runCatching {
@@ -325,7 +420,14 @@ class AlistClient(
           login()
         }
         // 探活：凭据 / base path 任一不对，这里就会 401 或 404 掉
-        listInternal("/")
+        try {
+          listInternal("/")
+        } catch (e: AlistPasswordRequiredException) {
+          Log.i(TAG, "根目录加密，认证本身已通过，交由浏览页要密码: ${connection.name}")
+        } catch (e: AlistApiException) {
+          if (e.code != CODE_ACCESS_DENIED) throw e
+          Log.i(TAG, "根目录无读取权限，连接照常建立: ${connection.name}")
+        }
         connected = true
       }.onFailure { e ->
         connected = false
@@ -335,21 +437,39 @@ class AlistClient(
 
   override suspend fun disconnect() {
     withContext(Dispatchers.IO) {
+      // ⭐ 尽力通知服务端注销会话：AList 会给每个 token 占一个「设备」位，
+      //    超出上限时登录直接 403（`TooManyDevices`）。客户端只清本地 token 不注销，
+      //    用户会攒出一堆僵尸会话，最后连自己都登不进来。
+      //    ⚠️ 必须赶在 token 清空之前发，且失败只能吞掉（断开是本地动作，不能被网络拖住）。
+      if (token != null) runCatching { getText("auth/logout", withAuth = true) }
       token = null
       connected = false
       // 断开 = 这一轮的会话 / 签名全部作废，别把旧签名留给下一次连接
       signCache.clear()
       failedSigns.clear()
+      // 目录密码与「能不能写」都是这次会话探出来的，一起清掉
+      AlistSessionState.clearFolderPasswords(connection.id)
+      dirWritable.clear()
       // 搜索能力是运行期配置，换服务器 / 换账号 / 重连都必须重新探测
       searchCapability = SearchCapability.Unknown
+      archiveExtensionCache = null
     }
   }
 
   override fun isConnected(): Boolean = connected
 
-  override suspend fun listFiles(path: String): Result<List<NetworkFile>> =
+  /**
+   * 这一层目录能不能写：协议有写接口 **且** 服务端 `fs/list` 的 `write` 没说不行。
+   *
+   * 查不到（没列过这一层 / 老服务端没这个字段）→ 沿用 [supportsWrite]，
+   * 绝不能因为「还没列过」就把入口藏掉。
+   */
+  override fun isWritableAt(path: String): Boolean =
+    if (!supportsWrite) false else dirWritable[keyOf(path)] ?: true
+
+  override suspend fun listFiles(path: String, forceRefresh: Boolean): Result<List<NetworkFile>> =
     withContext(Dispatchers.IO) {
-      runCatching { listInternal(path) }
+      runCatching { listInternal(path, forceRefresh) }
     }
 
   /**
@@ -655,12 +775,15 @@ class AlistClient(
               put("scope", 0)
               put("page", page)
               put("per_page", perPage)
-              put("password", "")
+              // ⚠️ 搜索也要带根目录的密码：parent 是挂载点根，根被加密时
+              //    `CanAccess` 一样会拦（服务端不区分「列目录」与「搜索」）
+              put("password", passwordOf(""))
             },
           withAuth = true,
         )
       val parsed = json.decodeFromString<AlistResp<AlistSearchData>>(raw)
       if (parsed.code == 401) throw AlistApiException(401, parsed.message)
+      if (parsed.code == CODE_ACCESS_DENIED) denied("", parsed.message)
       parsed
     }
 
@@ -921,7 +1044,9 @@ class AlistClient(
                 Log.w(TAG, "上传 token 失效，重新登录后重试一次: $fullPath")
                 token = null
                 if (connection.username.isNotBlank() || connection.password.isNotBlank()) {
-                  runCatching { login() }
+                  val relogin = runCatching { login() }
+                  // 重登撞上两步验证：把 OTP 异常抛给 UI 收码，别在这儿吞成「上传失败」
+                  (relogin.exceptionOrNull() as? AlistOtpRequiredException)?.let { throw it }
                 }
                 continue
               }
@@ -1107,39 +1232,85 @@ class AlistClient(
    * `POST /api/auth/login`。
    *
    * ⚠️ 这个请求**不能**带 `Authorization`（此时还没有 token，带了也是过期的脏值）。
+   *
+   * ## 两步验证（2FA / TOTP）
+   *
+   * AList 的登录体固定三个字段：`username` / `password` / `otp_code`。账号开了 2FA 时：
+   * - `otp_code` 为空或不对 ⇒ 业务码 **402** + `Invalid 2FA code`（见 `auth.go`）；
+   * - 对 ⇒ 正常返回 token。
+   *
+   * 服务端**不会**先告你「要验证码」再让你重发 —— 所以客户端只能「带已知的码试一次，
+   * 402 就抛 [AlistOtpRequiredException] 让 UI 收码」，收到码后由
+   * [AlistSessionState.putOtp] 存进会话态，下一次登录自动带上。
+   *
+   * ## 其余失败码
+   *
+   * - `400`：用户名或密码错（服务端原话 `username or password is incorrect`）；
+   * - `429`：同一 IP 连续失败 5 次被临时锁（5 分钟），原样话术给用户；
+   * - `403`：设备数超限（`TooManyDevices`，服务端配了单用户设备上限时才会出现）。
+   *
+   * 这几种如果都报「AList 登录失败：…」，用户无法判断该改密码还是等一会儿 —— 所以逐一翻译。
    */
   private fun login(): String {
+    val otp = AlistSessionState.otp(connection.id).orEmpty()
     val raw = postJson(
       endpoint = "auth/login",
       body = buildJsonObject {
         put("username", connection.username)
         put("password", connection.password)
-        put("otp_code", "")
+        put("otp_code", otp)
       },
       withAuth = false,
     )
     val parsed = json.decodeFromString<AlistResp<AlistLoginData>>(raw)
+    if (parsed.code == CODE_OTP_REQUIRED) {
+      // 带过码还 402 = 那串码不对（或已过期 30 秒）；没带过 = 第一次要码
+      val rejected = otp.isNotBlank()
+      AlistSessionState.markOtpRejected(connection.id, rejected)
+      Log.w(TAG, "登录需要两步验证码（rejected=$rejected）: ${connection.name}")
+      throw AlistOtpRequiredException(rejected)
+    }
     if (parsed.code != CODE_OK) {
-      throw AlistApiException(parsed.code, "AList 登录失败：${parsed.message}")
+      throw AlistApiException(parsed.code, loginFailureText(parsed.code, parsed.message))
     }
     val newToken = parsed.data?.token.orEmpty()
     if (newToken.isBlank()) throw IOException("AList 登录成功但没返回 token")
     token = newToken
+    AlistSessionState.markOtpRejected(connection.id, false)
     return newToken
   }
 
-  /** `POST /api/fs/get` */
+  /** 把登录失败的几种业务码翻成人话（见 [login] 的 KDoc） */
+  private fun loginFailureText(code: Int, message: String): String =
+    when {
+      code == 400 -> "用户名或密码不正确"
+      code == 429 -> "登录尝试过于频繁，请稍后再试"
+      code == CODE_ACCESS_DENIED && message.contains("device", ignoreCase = true) ->
+        "登录设备数已达上限，请在服务端清理会话后重试"
+      code == CODE_ACCESS_DENIED -> "该账号不允许密码登录（服务端已关闭密码登录）"
+      message.isNotBlank() -> "登录失败：$message"
+      else -> "登录失败（code=$code）"
+    }
+
+  /**
+   * `POST /api/fs/get`
+   *
+   * ⚠️ 必须带 `password`：加密目录下的文件，服务端要先过 `CanAccess` 才会给
+   * `raw_url` / `sign`。漏带这一项的症状很隐蔽 —— 目录列表能出来（`fs/list` 也带密码），
+   * 但点开播放 / 看大图时 `fs/get` 一律 403，界面表现是「封面和标题都在，就是放不了」。
+   */
   private fun getFileMeta(path: String): AlistFsGet =
     withAuthRetry {
       val raw = postJson(
         endpoint = "fs/get",
         body = buildJsonObject {
           put("path", fsPath(path))
-          put("password", "")
+          put("password", passwordOf(path))
         },
         withAuth = true,
       )
       val parsed = json.decodeFromString<AlistResp<AlistFsGet>>(raw)
+      if (parsed.code == CODE_ACCESS_DENIED) denied(path, parsed.message)
       if (parsed.code != CODE_OK) throw AlistApiException(parsed.code, parsed.message)
       val data = parsed.data ?: throw IOException("AList fs/get 没返回 data: $path")
       // 新签名覆盖旧值（签名有时效，越新越好）
@@ -1148,7 +1319,7 @@ class AlistClient(
     }
 
   /** `POST /api/fs/list` —— 自动翻页，把这个目录**全部**条目拉回来 */
-  private fun listInternal(path: String): List<NetworkFile> =
+  private fun listInternal(path: String, forceRefresh: Boolean = false): List<NetworkFile> =
     withAuthRetry {
       // ⚠️ 为什么要翻页（踩过的坑，别再改回 `per_page = 0` 单次请求）：
       //    AList 后端对 per_page 有归一化 —— `per_page <= 0` 会被替换成**默认 200**，
@@ -1160,7 +1331,7 @@ class AlistClient(
       val parent = path.trim('/')
       var page = 1
       while (true) {
-        val chunk = listPage(path, page)
+        val chunk = listPage(path, page, forceRefresh)
         var added = 0
         chunk.items.forEach { item ->
           val name = item.name
@@ -1195,23 +1366,30 @@ class AlistClient(
     }
 
   /** 拉取 `fs/list` 的**某一页**，并顺带判断「还有没有下一页」 */
-  private fun listPage(path: String, page: Int): AlistPage =
+  private fun listPage(path: String, page: Int, forceRefresh: Boolean): AlistPage =
     postJson(
       endpoint = "fs/list",
       // page / per_page 是**数字**、refresh 是**布尔** —— 写成字符串服务端会拒绝
       // （见 [postJson] 的说明）
       body = buildJsonObject {
         put("path", fsPath(path))
-        put("password", "")
+        // 加密目录必须带密码，否则服务端在 CanAccess 那一步就 403 了（见 [denied]）
+        put("password", passwordOf(path))
         put("page", page)
         put("per_page", ALIST_PAGE_SIZE)
-        put("refresh", false)
+        // 只有**用户下拉刷新**才让服务端重扫：AList 对部分驱动会缓存目录，
+        // 不带 refresh 的「刷新」可能拿到同一批缓存（用户看到的就是「刷了没反应」）。
+        // 翻页请求一律 false —— 每页都强制重扫等于把同一个目录扫 N 遍。
+        put("refresh", forceRefresh && page == 1)
       },
       withAuth = true,
     ).let { raw ->
       val parsed = json.decodeFromString<AlistResp<AlistFsListData>>(raw)
+      if (parsed.code == CODE_ACCESS_DENIED) denied(path, parsed.message)
       if (parsed.code != CODE_OK) throw AlistApiException(parsed.code, parsed.message)
       val data = parsed.data
+      // 「这一层能不能写」记进会话缓存，UI 的门禁用它（见 [isWritableAt]）
+      dirWritable[keyOf(path)] = data?.write ?: true
       val items = data?.content ?: emptyList()
       // 「还有下一页吗」的判据按可靠性排序，三个来源都要兜住：
       //  1. `has_more` —— v3.58.0 起才有，最准；
@@ -1231,6 +1409,170 @@ class AlistClient(
         }
       AlistPage(items = items, hasMore = hasMore)
     }
+
+  // ── 压缩包（AList 归档接口）──
+  // 契约来自 `server/handles/archive.go` 与 `internal/model/archive.go`：
+  //   POST /api/fs/archive/decompress {src_dir, dst_dir, name(字符串或数组), archive_pass,
+  //                                    inner_path, cache_full, put_into_new_dir}
+  //        → data {task: [TaskInfo]}
+  //   POST /api/task/decompress/info?tid=<id> → data TaskInfo
+  // 解压是**服务端任务队列**里的异步作业：接口返回只代表「任务已入队」，
+  // 成败与进度只能靠 task 接口轮询 —— 别拿 HTTP 200 当「解压完了」。
+
+  /**
+   * 在线解压一个压缩包（解压到它所在的目录）。
+   *
+   * @param archivePath 压缩包在**本连接挂载点内**的相对路径（如 `下载/剧集.7z`）
+   * @param archivePassword 解压密码；没加密传空串。⚠️ 它是**压缩包自身的密码**，
+   *   与目录访问密码（`fs/list` 的 `password`）是两件事，不要混。
+   * @param putIntoNewDir true = 服务端建一个与压缩包同名的目录再解压进去
+   *   （`put_into_new_dir`）。这个开关有实际意义：多文件压缩包直接解到当前目录会
+   *   撒一地文件，而单文件压缩包建目录又多余 —— 所以交给用户选，默认由 UI 决定。
+   * @return 任务 id（服务端没回 id 时为空串，调用方按「已提交但查不到进度」处理）
+   */
+  suspend fun decompress(
+    archivePath: String,
+    archivePassword: String,
+    putIntoNewDir: Boolean,
+  ): Result<String> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val rel = archivePath.trim('/')
+        require(rel.isNotEmpty()) { "压缩包路径为空" }
+        val dir = rel.substringBeforeLast('/', "")
+        val name = rel.substringAfterLast('/')
+        val raw =
+          postJson(
+            endpoint = "fs/archive/decompress",
+            body =
+              buildJsonObject {
+                // 源目录与目标目录是同一个：在线解压不跨目录搬东西
+                put("src_dir", fsPath(dir))
+                put("dst_dir", fsPath(dir))
+                // ⚠️ 服务端的 name 是 StringOrArray（自定义 UnmarshalJSON），两种都能收；
+                //    这里固定发数组，将来要支持「多选一起解压」时不用再改协议
+                putJsonArray("name") { add(name) }
+                put("archive_pass", archivePassword)
+                // 只解整个压缩包（不挑里面的子路径）
+                put("inner_path", "/")
+                put("cache_full", false)
+                put("put_into_new_dir", putIntoNewDir)
+              },
+            withAuth = true,
+          )
+        val parsed = json.decodeFromString<AlistResp<AlistDecompressData>>(raw)
+        when (parsed.code) {
+          CODE_OK -> parsed.data?.task?.firstOrNull()?.id.orEmpty()
+          CODE_ARCHIVE_PASSWORD -> throw AlistArchivePasswordException()
+          CODE_ACCESS_DENIED ->
+            throw AlistApiException(
+              parsed.code,
+              "没有解压权限（服务端未给该账号授予「解压」权限）",
+            )
+          else ->
+            throw AlistApiException(
+              parsed.code,
+              parsed.message.ifBlank { "解压失败（code=${parsed.code}）" },
+            )
+        }
+      }
+    }
+
+  /**
+   * 查一次解压任务的进度（`POST /api/task/decompress/info?tid=<id>`）。
+   *
+   * 只读、无副作用，调用方按 [TASK_POLL_INTERVAL_MS] 的节奏轮即可。
+   */
+  suspend fun decompressTask(taskId: String): Result<AlistTaskProgress> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        require(taskId.isNotBlank()) { "解压任务 id 为空" }
+        val raw = fetchTaskInfo(taskId)
+        val parsed = json.decodeFromString<AlistResp<AlistTaskInfo>>(raw)
+        if (parsed.code != CODE_OK) {
+          throw AlistApiException(
+            parsed.code,
+            parsed.message.ifBlank { "无法查询解压进度（code=${parsed.code}）" },
+          )
+        }
+        val data = parsed.data ?: throw IOException("解压任务信息为空")
+        AlistTaskProgress(
+          state = data.stateCode(),
+          progress = data.progress.coerceIn(0.0, 100.0).toFloat(),
+          status = data.status,
+          error = data.error,
+        )
+      }
+    }
+
+  /**
+   * 取一次解压任务信息，自动适配 GET / POST 两种注册方式。
+   *
+   * ⚠️ `task/decompress/info` 在不同 AList 版本/分支上注册成 GET 或 POST 都有
+   * （路由本身带 `?tid=`，方法只决定 gin 是否放行），单写一种会在另一半部署上拿 405。
+   * 所以这里：先按上次验证成功的方法发；没有记录时先试 POST，失败了换 GET，
+   * 谁成功就把方法记下来 —— 轮询几十次只会在第一下试错。
+   *
+   * 只对**传输层异常**（405/404 等非 2xx）做换方法重试。业务码错误（任务不存在等）
+   * 是服务端给的真答案，不能当成方法不对。
+   */
+  private fun fetchTaskInfo(taskId: String): String {
+    val endpoint = "task/decompress/info?tid=${Uri.encode(taskId)}"
+    fun viaPost() = postJson(endpoint, JsonObject(emptyMap()), withAuth = true)
+    fun viaGet() = getText(endpoint, withAuth = true)
+
+    when (taskInfoUsesPost) {
+      true -> return viaPost()
+      false -> return viaGet()
+      null -> Unit
+    }
+
+    val postFailure = runCatching { viaPost() }
+    postFailure.getOrNull()?.let {
+      taskInfoUsesPost = true
+      return it
+    }
+    val getFailure = runCatching { viaGet() }
+    getFailure.getOrNull()?.let {
+      taskInfoUsesPost = false
+      return it
+    }
+    // 两种都不通：抛第一种的真实异常，别把它盖成「GET 也不行」
+    throw postFailure.exceptionOrNull() ?: getFailure.exceptionOrNull()
+      ?: IOException("无法查询解压进度")
+  }
+
+  /** 解压任务轮询间隔（毫秒）。任务在服务端跑，这个节奏只为让进度看起来连续 */
+  val taskPollIntervalMs: Long
+    get() = TASK_POLL_INTERVAL_MS
+
+  /** 轮询总上限（毫秒）。**超时不算失败**：任务本身仍在服务端继续 */
+  val taskPollTimeoutMs: Long
+    get() = TASK_POLL_TIMEOUT_MS
+
+  /**
+   * 服务端支持的压缩格式（`GET /api/public/archive_extensions`，公开接口）。
+   *
+   * 用它而不是本地写死的表：不同版本裁剪过的工具链支持面不一样（比如没装 7z 的镜像），
+   * 本地表会把不支持的格式也点亮，点了必然报错。
+   *
+   * @return 小写、不含点的扩展名；问不到时返回空集合（调用方回落本地表）
+   */
+  suspend fun archiveExtensions(): Set<String> =
+    archiveExtensionCache
+      ?: withContext(Dispatchers.IO) {
+        val fetched =
+          runCatching {
+            val raw = getText("public/archive_extensions", withAuth = false)
+            val parsed = json.decodeFromString<AlistResp<List<String>>>(raw)
+            parsed.data.orEmpty()
+              .map { it.trim().removePrefix(".").lowercase() }
+              .filter { it.isNotEmpty() }
+              .toSet()
+          }.getOrNull()
+        if (!fetched.isNullOrEmpty()) archiveExtensionCache = fetched
+        fetched.orEmpty()
+      }
 
   // ── HTTP 原语 ──
 
@@ -1309,12 +1651,24 @@ class AlistClient(
   private fun postJsonChecked(endpoint: String, body: JsonObject) {
     val raw = postJson(endpoint, body, withAuth = true)
     val parsed = json.decodeFromString<AlistSimpleResp>(raw)
-    if (parsed.code != CODE_OK) {
-      throw AlistApiException(
-        parsed.code,
-        parsed.message.ifBlank { "AList $endpoint 失败（code=${parsed.code}）" },
-      )
+    if (parsed.code == CODE_OK) return
+    if (parsed.code == CODE_ACCESS_DENIED) {
+      // ⚠️ 写接口（remove / rename / mkdir / move / copy）**没有** password 字段，
+      //    而 AList ≥ v3.58 对「受元信息密码保护的路径」上的改名类操作直接 403，
+      //    且明确表示即使客户端知道密码也拒绝（见官方文档 fs/rename 的说明）。
+      //    这不是客户端能绕的，只能把原因说清楚，别让用户以为是文件权限问题。
+      if (parsed.message.contains("password", ignoreCase = true)) {
+        throw AlistApiException(
+          parsed.code,
+          "该目录受访问密码保护，服务端不允许在此修改（需在服务端关闭该目录的密码后才能改名 / 删除）",
+        )
+      }
+      throw AlistApiException(parsed.code, "没有权限执行该操作")
     }
+    throw AlistApiException(
+      parsed.code,
+      parsed.message.ifBlank { "AList $endpoint 失败（code=${parsed.code}）" },
+    )
   }
 
   /** AList 的鉴权头是**裸 token**，不加 `Bearer`（参考项目 `intercept.dart` 实证） */
@@ -1323,6 +1677,11 @@ class AlistClient(
   /**
    * 401 = token 过期（AList 默认 48 小时）：重新登录一次再重试。
    * 只重试一次，避免服务端一直拒绝时陷入死循环。
+   *
+   * ⚠️ 重登本身还可能失败在**两步验证**上（token 过期时验证码早就换了好几轮）：
+   *    那种情况必须把 [AlistOtpRequiredException] 抛出去让 UI 收码，
+   *    而不是吞掉之后重试 block —— 后者只会再撞一次 401，用户看到的是「连接失败」，
+   *    完全不知道自己在哪一步卡住。
    */
   private inline fun <T> withAuthRetry(block: () -> T): T =
     try {
@@ -1332,7 +1691,9 @@ class AlistClient(
       Log.w(TAG, "token 失效，重新登录后重试一次")
       token = null
       if (connection.username.isNotBlank() || connection.password.isNotBlank()) {
-        runCatching { login() }
+        val relogin = runCatching { login() }
+        val otp = relogin.exceptionOrNull() as? AlistOtpRequiredException
+        if (otp != null) throw otp
       }
       block()
     }
@@ -1346,16 +1707,20 @@ class AlistClient(
    */
   private fun parseAlistTime(raw: String): Long {
     if (raw.isBlank()) return 0L
-    runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
-    // 没有时区后缀的按 UTC 处理（LocalDateTime 要先补时区才能转时间戳）
-    runCatching { LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli() }
-      .getOrNull()?.let { return it }
-    return 0L
+    val millis =
+      runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+        // 没有时区后缀的按 UTC 处理（LocalDateTime 要先补时区才能转时间戳）
+        ?: runCatching {
+          LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli()
+        }.getOrNull()
+        ?: return 0L
+    // ⚠️ AList 对「这个驱动不提供该时间」给的是 Go 的零值时间 `0001-01-01T00:00:00Z`。
+    //    直接转毫秒会得到一个公元前的大负数：按「创建时间」排序时这类条目会整齐地
+    //    排到最前面（看起来像「最新」），属性面板还会显示「0001 年」。
+    //    零点 / 负值一律归 0 = 「没有这个时间」，由排序统一垫底。
+    return if (millis <= 0L) 0L else millis
   }
 }
-
-/** 服务端返回了非 200 的 `code`，或 HTTP 状态码不正常 */
-private class AlistApiException(val code: Int, message: String) : IOException(message)
 
 @Serializable
 private data class AlistResp<T>(
@@ -1461,6 +1826,88 @@ private data class AlistSearchItem(
   val size: Long = 0,
   val type: Int = 0,
 )
+
+/** `fs/archive/decompress` 的 data：服务端把解压排进任务队列，回一组任务信息 */
+@Serializable
+private data class AlistDecompressData(
+  val task: List<AlistTaskInfo>? = null,
+)
+
+/**
+ * AList 的任务信息（`TaskInfo`，解压 / 复制 / 离线下载共用一套）。
+ *
+ * ⚠️ `state` 刻意声明成 [JsonElement]：AList 用的是 `tache.State`（底层 `int`，
+ * 没有自定义 `MarshalJSON`）⇒ 现在是**数字**（0 待处理 … 2 成功 … 7 失败）。
+ * 但这是第三方库的内部实现，将来若改成字符串，把字段声明成 `Int` 会让**整个响应
+ * 反序列化失败**（连进度都查不到）。所以这里两种形态都收，见 [stateCode]。
+ */
+@Serializable
+private data class AlistTaskInfo(
+  val id: String = "",
+  val name: String = "",
+  val state: JsonElement? = null,
+  val status: String = "",
+  val progress: Double = 0.0,
+  val error: String = "",
+  @SerialName("total_bytes") val totalBytes: Long = 0,
+) {
+  /** 把数字 / 字符串两种 `state` 归一成 [AlistTaskProgress] 用的码 */
+  fun stateCode(): Int = when (val e = state) {
+    is JsonPrimitive ->
+      if (e.isString) {
+        TACHE_STATE_NAMES[e.content.lowercase()] ?: STATE_UNKNOWN
+      } else {
+        e.content.toIntOrNull() ?: STATE_UNKNOWN
+      }
+    else -> STATE_UNKNOWN
+  }
+
+  private companion object {
+    /** `tache.State` 的 `String()` 输出 → 码。大小写不定，比较前统一小写 */
+    val TACHE_STATE_NAMES: Map<String, Int> =
+      mapOf(
+        "pending" to 0,
+        "running" to 1,
+        "succeeded" to 2,
+        "canceling" to 3,
+        "canceled" to 4,
+        "errored" to 5,
+        "failing" to 6,
+        "failed" to 7,
+        "waiting_retry" to 8,
+        "before_retry" to 9,
+      )
+  }
+}
+
+/** 查不到的 state（老服务端 / 字段缺失）—— 当成「还在跑」，由超时兜底 */
+private const val STATE_UNKNOWN = -1
+
+/**
+ * 解压任务的一次快照（由 [AlistClient.decompressTask] 归一后的结果）。
+ *
+ * 用法：`finished` 为 true 才停轮询；`succeeded` 为 false 且 `finished` 为 true
+ * 时看 `error`（服务端原文）。
+ */
+data class AlistTaskProgress(
+  /** `tache.State` 码：0 待处理 / 1 运行 / 2 成功 / 4 取消 / 7 失败 …，-1 = 未知 */
+  val state: Int,
+  /** 0..100，服务端说 NaN 时会归一成 100 */
+  val progress: Float,
+  /** 服务端给的一句话状态（如 `decompressing…`），可能为空 */
+  val status: String,
+  /** 失败原因，成功时为空 */
+  val error: String,
+) {
+  val succeeded: Boolean get() = state == 2
+
+  val canceled: Boolean get() = state == 4
+
+  val failed: Boolean get() = state == 7
+
+  /** 终态：成功 / 取消 / 失败。`errored`(5) 与 `failing`(6) 会自己重试，不算终态 */
+  val finished: Boolean get() = succeeded || canceled || failed
+}
 
 /**
  * 上传用的请求体：**边读边写**，不把文件读进内存。

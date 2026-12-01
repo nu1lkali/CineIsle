@@ -184,7 +184,8 @@ class SmbClient(private val connection: NetworkConnection) : NetworkClient {
 
   override fun isConnected(): Boolean = session != null && smbConnection != null
 
-  override suspend fun listFiles(path: String): Result<List<NetworkFile>> =
+  /** @param forceRefresh 忽略：SMB 没有「强制重扫」这个概念，目录列表永远是实时的 */
+  override suspend fun listFiles(path: String, forceRefresh: Boolean): Result<List<NetworkFile>> =
     withContext(Dispatchers.IO) {
       try {
         // Check if we're still connected, if not reconnect

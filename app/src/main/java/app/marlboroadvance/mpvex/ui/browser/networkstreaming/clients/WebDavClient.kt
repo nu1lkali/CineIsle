@@ -99,7 +99,8 @@ class WebDavClient(private val connection: NetworkConnection) : NetworkClient {
 
   override fun isConnected(): Boolean = sardine != null
 
-  override suspend fun listFiles(path: String): Result<List<NetworkFile>> =
+  /** @param forceRefresh 忽略：WebDAV 的 PROPFIND 本身就是实时列目录 */
+  override suspend fun listFiles(path: String, forceRefresh: Boolean): Result<List<NetworkFile>> =
     withContext(Dispatchers.IO) {
       try {
         val client = sardine ?: return@withContext Result.failure(Exception("Not connected"))

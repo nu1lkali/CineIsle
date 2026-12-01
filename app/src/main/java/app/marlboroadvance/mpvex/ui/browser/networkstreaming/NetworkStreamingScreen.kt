@@ -99,6 +99,8 @@ object NetworkStreamingScreen : Screen {
 
     val connections by viewModel.connections.collectAsState()
     val connectionStatuses by viewModel.connectionStatuses.collectAsState()
+    // 两步验证码提示（AList 账号开了 2FA 时，连接会被服务端挡住，见 OtpPrompt）
+    val otpPrompt by viewModel.otpPrompt.collectAsState()
     val browserPreferences = koinInject<app.marlboroadvance.mpvex.preferences.BrowserPreferences>()
     // 收藏的目录（快捷入口）：直接 collect 仓库的 Flow，
     // 浏览页加/减收藏后主界面立刻同步（Room Flow 驱动）
@@ -472,6 +474,17 @@ object NetworkStreamingScreen : Screen {
             viewModel.updateConnection(updatedConnection)
             editingConnection = null
           },
+        )
+      }
+
+      // 两步验证码（AList 2FA）：只在 connect 被 402 挡住时出现。
+      // 输完立刻重连 —— 验证码 30 秒一换，等不得。
+      otpPrompt?.let { prompt ->
+        OtpCodeDialog(
+          connectionName = prompt.connection.name,
+          rejected = prompt.rejected,
+          onDismiss = { viewModel.dismissOtpPrompt() },
+          onSubmit = { code -> viewModel.submitOtp(code) },
         )
       }
     }

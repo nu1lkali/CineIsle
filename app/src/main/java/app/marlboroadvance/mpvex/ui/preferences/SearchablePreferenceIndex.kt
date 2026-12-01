@@ -157,6 +157,13 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
+        title = "参与随机的媒体库",
+        summary = "首页「媒体库」右侧「随机」按钮从哪些库里抽；默认全部参与",
+        category = "Emby 推荐与首页",
+        screen = PreferencesScreen,
+        keywords = listOf("随机", "抽", "媒体库", "随便", "选择困难", "shuffle"),
+    ))
+    add(SearchablePreference(
         title = "预解析直链（302）",
         summary = "播放前取出跳转后的真实地址，适用于网盘 / STRM 等带 302 跳转的源",
         category = "Emby 播放与数据同步",
@@ -233,6 +240,20 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         summary = "在封面上显示播放进度条 / 作品数等角标；关闭后卡片更干净",
         category = "Emby 卡片外观",
         screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "中文字幕角标按媒体库显示",
+        summary = "只让「中文字幕」丝带在指定媒体库出现；关闭时全部媒体库都显示",
+        category = "Emby 卡片外观",
+        screen = PreferencesScreen,
+        keywords = listOf("中文字幕", "中字", "丝带", "角标", "媒体库", "CHS"),
+    ))
+    add(SearchablePreference(
+        title = "选择显示角标的媒体库",
+        summary = "勾选哪些媒体库显示「中文字幕」丝带",
+        category = "Emby 卡片外观",
+        screen = PreferencesScreen,
+        keywords = listOf("中文字幕", "丝带", "角标", "媒体库", "范围"),
     ))
     add(SearchablePreference(
         title = "文件夹图标使用蓝色",
