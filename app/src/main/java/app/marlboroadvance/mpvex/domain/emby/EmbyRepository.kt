@@ -658,6 +658,7 @@ class EmbyRepository(
         isFavorite = query.isFavorite,
         mediaTypes = query.mediaTypes,
         isFolder = query.isFolder,
+        fields = query.fields,
       )
       val items = page.Items
       if (page.TotalRecordCount > 0) total = page.TotalRecordCount

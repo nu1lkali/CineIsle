@@ -50,6 +50,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyImageInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyImageType
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyItemLookupInfo
+import app.marlboroadvance.mpvex.domain.emby.ScrapeSupport
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteSearchResult
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
 import app.marlboroadvance.mpvex.domain.emby.EmbyTitleCode
@@ -134,6 +135,8 @@ fun CineIdentifyDialog(
         pending = null
         results = null
         if (id != null) {
+          // 与 Classic 同一套代际闸门：重复提交只认最后一版回读
+          val token = viewModel.beginScrapeRefresh(id)
           scope.launch {
             val ok = viewModel.applyRemoteSearchResult(
               server = server,
@@ -143,11 +146,15 @@ fun CineIdentifyDialog(
             )
             Toast.makeText(
               context,
-              if (ok) "已应用识别结果，服务器正在刷新元数据" else "应用失败，可能需要管理员权限",
+              if (ok) "已应用识别结果，稍后自动更新卡片" else "应用失败，可能需要管理员权限",
               Toast.LENGTH_LONG,
             ).show()
             if (ok) {
-              onApplied()
+              // 服务器后台写库 ⇒ 延迟回读；失败 / 超时 / 被取代时保持原卡片不动。
+              val fresh = viewModel.loadFreshItemAfterScrape(server, id, token, item)
+              if (fresh != null && viewModel.isScrapeRefreshCurrent(id, token)) {
+                onApplied()
+              }
               onDismissRequest()
             }
           }
@@ -648,16 +655,6 @@ private fun imageSourceText(info: EmbyImageInfo): String = buildString {
  * 远程检索的类型名要跟服务器口径一致：单集 / 季都按「Series」去搜，
  * 否则服务器会当成一部电影去找，结果必然是空的。
  */
-private fun remoteSearchTypeOf(item: EmbyItem): String {
-  val raw = item.Type.orEmpty()
-  return when (raw) {
-    "Episode", "Season" -> "Series"
-    "Movie", "Series", "BoxSet", "Person", "Book", "Game",
-    "MusicAlbum", "MusicArtist", "MusicVideo", "Trailer",
-    -> raw
-    else -> "Movie"
-  }
-}
-
-private fun providerIdOf(item: EmbyItem, key: String): String =
-  item.ProviderIds.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value ?: ""
+// 与 Classic 共用 ScrapeSupport 的口径，保证批量 / 手动刮削检索行为完全一致。
+private fun remoteSearchTypeOf(item: EmbyItem): String = ScrapeSupport.remoteSearchTypeOf(item)
+private fun providerIdOf(item: EmbyItem, key: String): String = ScrapeSupport.providerIdOf(item, key)

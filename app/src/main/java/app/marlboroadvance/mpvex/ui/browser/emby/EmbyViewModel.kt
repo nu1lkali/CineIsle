@@ -32,6 +32,8 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyPlaylistEntry
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
 import app.marlboroadvance.mpvex.domain.emby.EmbyTicks
 import app.marlboroadvance.mpvex.domain.emby.EmbyVersionLabels
+import app.marlboroadvance.mpvex.domain.emby.ScrapeRefreshGuard
+import app.marlboroadvance.mpvex.domain.emby.scrapeCardFingerprint
 import app.marlboroadvance.mpvex.domain.emby.VersionQueueOrder
 import app.marlboroadvance.mpvex.domain.emby.buildMediaSourceQueue
 import app.marlboroadvance.mpvex.domain.emby.embyMediaSourceTitle
@@ -89,6 +91,12 @@ import java.time.format.DateTimeFormatter
 
 /** 全库搜索没选任何筛选时的默认类型集：只保留可播放的视频本体 */
 private const val PERSON_TYPE = "Person"
+
+/** 刮削提交后回读的节奏：先给服务器一点时间，随后有限次重试，整体有硬超时。 */
+private const val SCRAPE_REFRESH_INITIAL_DELAY_MS = 800L
+private const val SCRAPE_REFRESH_POLL_INTERVAL_MS = 1_200L
+private const val SCRAPE_REFRESH_MAX_ATTEMPTS = 8
+private const val SCRAPE_REFRESH_TOTAL_TIMEOUT_MS = 15_000L
 
 private val GLOBAL_SEARCH_DEFAULT_TYPES =
   listOf("Movie", "Series", "Episode", "Video", "MusicVideo")
@@ -3105,6 +3113,85 @@ private fun isLocalIsoProxyUrl(url: String): Boolean =
     runCatching {
       EmbyClient.applyRemoteSearch(server, itemId, result, replaceAllImages)
     }.isSuccess
+  }
+
+  // ── 刮削后回读（提交成功 ≠ 服务器已写完） ──
+  private val scrapeRefreshGuard = ScrapeRefreshGuard()
+
+  /** 提交前领令牌：同条目再次提交会让这一版立刻过期。 */
+  fun beginScrapeRefresh(itemId: String): Long = scrapeRefreshGuard.begin(itemId)
+
+  /** 回读落地前的最后一道闸门。 */
+  fun isScrapeRefreshCurrent(itemId: String, token: Long): Boolean =
+    scrapeRefreshGuard.isCurrent(itemId, token)
+
+  /** 整页重载时调用：在途的单条回读不得再覆盖刚拉回来的整页结果。 */
+  fun invalidateScrapeRefresh() = scrapeRefreshGuard.invalidateAll()
+
+  /** 把条目收敛成卡片可见字段的指纹，供刮削回读判断"数据真的变了没有"。 */
+  private fun EmbyItem.scrapeFingerprint(): String = scrapeCardFingerprint(
+    name = Name,
+    sortName = SortName,
+    overview = Overview,
+    taglines = Taglines,
+    genres = Genres,
+    tags = Tags,
+    studios = Studios?.mapNotNull { it.Name }.orEmpty(),
+    productionLocations = ProductionLocations,
+    imageTags = ImageTags,
+  )
+
+  /**
+   * 刮削提交成功后回读最新条目。
+   *
+   * ⚠️ 关键：**"读到非空条目"不等于"刮削已生效"**。`RemoteSearch/Apply` 是后台写库，
+   * 提交后第一次 GET 几乎必然还是刮削前的旧条目；旧条目一旦被当成成功写回卡片，
+   * 表现就是"干等着卡片不变，手动下拉才更新"。所以这里以提交前的 [baseline] 为基线，
+   * 只有卡片可见字段的指纹**真的变了**才提前收口，把新条目交给调用方就地替换卡片。
+   *
+   * 返回 null 只在两种情况下发生：
+   * 1. 被更新提交 / 手动下拉刷新作废（`scrapeRefreshGuard` 令牌失效）——旧结果绝不能盖新数据；
+   * 2. 整个回读窗口内一次都没读到条目（网络 / 服务器错误）——保持原卡片不动，交给手动刷新。
+   *
+   * 若读到了条目但指纹始终没变（刮削改的是指纹外的字段、或服务端最终没写入），
+   * 轮询用尽后仍返回最后读到的那份服务端数据：它是服务端当前状态，刷新它无副作用，
+   * 且能让"慢写入"场景在窗口末端落地，不至于永远要等手动下拉。
+   *
+   * `loadItem` 内部已 `runCatching` 兜空，「请求失败」与「拿不到条目」同形，
+   * 这里靠有限次重试 + 总超时收口，不当成错误弹给用户（提交时已提示过）。
+   */
+  suspend fun loadFreshItemAfterScrape(
+    server: EmbyServer,
+    itemId: String,
+    token: Long,
+    baseline: EmbyItem,
+  ): EmbyItem? {
+    var lastFresh: EmbyItem? = null
+    var superseded = false
+    withTimeoutOrNull(SCRAPE_REFRESH_TOTAL_TIMEOUT_MS) {
+      val baselineFingerprint = baseline.scrapeFingerprint()
+      delay(SCRAPE_REFRESH_INITIAL_DELAY_MS)
+      repeat(SCRAPE_REFRESH_MAX_ATTEMPTS) { attempt ->
+        if (!scrapeRefreshGuard.isCurrent(itemId, token)) {
+          superseded = true
+          return@withTimeoutOrNull
+        }
+        val fresh = loadItem(server, itemId)
+        if (!scrapeRefreshGuard.isCurrent(itemId, token)) {
+          superseded = true
+          return@withTimeoutOrNull
+        }
+        if (fresh != null) {
+          lastFresh = fresh
+          // 指纹变化 = 刮削真正落地，立即收口；否则继续等下一轮。
+          if (fresh.scrapeFingerprint() != baselineFingerprint) return@withTimeoutOrNull
+        }
+        if (attempt < SCRAPE_REFRESH_MAX_ATTEMPTS - 1) {
+          delay(SCRAPE_REFRESH_POLL_INTERVAL_MS)
+        }
+      }
+    }
+    return if (superseded) null else lastFresh
   }
 
   /**

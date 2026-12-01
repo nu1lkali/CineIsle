@@ -170,6 +170,8 @@ fun CineLibraryScreen(
 
   suspend fun loadPage(startIndex: Int, limit: Int): PagedResult<EmbyItem>? {
     val current = server ?: return null
+    // 第一页 = 整页重载（含手动下拉）：比在途的刮削回读新，先作废回读令牌。
+    if (startIndex == 0) viewModel.invalidateScrapeRefresh()
     val result = viewModel.loadItems(
       server = current,
       parentId = libraryId,

@@ -26,6 +26,7 @@ import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.browser.emby.PersonMergeScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.aggregate.EmbyAggregateLibraryManageScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.smartmerge.SmartMergeScreen
+import app.marlboroadvance.mpvex.ui.browser.emby.unscraped.UnscrapedScanScreen
 
 /**
  * 设置页顶部导航项的**元数据**（P0：Settings Registry 的第一刀）。
@@ -250,6 +251,17 @@ internal object SettingsRegistry {
       keywords = listOf("merge", "version", "duplicate", "smart merge", "多版本", "合并"),
     )
 
+  val unscrapedScan =
+    SettingsDestination(
+      id = "unscraped_scan",
+      section = "Emby 媒体库与元数据",
+      titleText = "未刮削媒体扫描",
+      summaryText = "按媒体库找出缺少元数据的条目，勾选后批量刮削（写入服务器，需要管理员）",
+      icon = Icons.Outlined.Science,
+      screen = UnscrapedScanScreen,
+      keywords = listOf("scrape", "identify", "metadata", "未刮削", "刮削", "扫描", "批量"),
+    )
+
   val advanced =
     SettingsDestination(
       id = "advanced",
@@ -308,6 +320,7 @@ internal object SettingsRegistry {
       aggregate,
       personMerge,
       smartMerge,
+      unscrapedScan,
       advanced,
       legalPrivacy,
       about,

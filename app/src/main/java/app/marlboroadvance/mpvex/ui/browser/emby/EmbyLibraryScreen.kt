@@ -1473,6 +1473,9 @@ data class EmbyLibraryScreen(
       // 续页同一时刻只允许一个在飞：触底回调每个滚动帧都会评估，没有这道闸门
       // 会把同一个 StartIndex 并发拉好几遍（照片网格同款做法）
       if (!reset && loadingMore) return
+      // 整页重拉（含手动下拉）比在途的单条回读新：先作废回读令牌，
+      // 免得它晚回来把刚拉回来的整页结果改回去。
+      if (reset) viewModel.invalidateScrapeRefresh()
       val gen = ++loadGeneration
       val hasGenreTagFilter = selectedGenres.isNotEmpty() || selectedTags.isNotEmpty()
       // 需要「逐页拉全 + 客户端过滤」的两种情况：
@@ -4485,6 +4488,9 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
               val id = updated.Id
               if (id != null) {
                 items = items.map { if (it.Id == id) updated else it }
+                // 刮削回读带回的新条目也要写进缓存：从详情页返回 / 换筛选条件
+                // 命中缓存时，卡片才不会又变回刮削前的片名和封面。
+                EmbyLibraryCache.replaceItem(updated)
                 // 演员分类的长按（收藏/取消收藏演员）改的是 actorItems 这份独立数据，
                 // 不同步的话菜单关了红心不刷新
                 if (actorItems.any { it.Id == id }) {

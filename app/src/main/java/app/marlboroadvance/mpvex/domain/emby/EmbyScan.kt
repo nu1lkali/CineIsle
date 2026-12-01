@@ -53,6 +53,13 @@ data class EmbyScanQuery(
    * 口径与纯筛选完全一致：筛得到的，搜就一定搜得到。
    */
   val searchTerm: String? = null,
+  /**
+   * 每页索取的字段集。默认 [EmbyItemFields.CORE]（与 `getItems` 默认一致，既有调用不变）。
+   *
+   * 需要判断"是否已刮削"的扫描（ProviderIds / ProductionYear / OriginalTitle 都不在 CORE 里）
+   * 必须显式传一个含这些字段的清单，否则拿到的条目天然缺外部 ID、会被误判成未刮削。
+   */
+  val fields: String = EmbyItemFields.CORE,
 )
 
 /** 扫描进度分片：每拉完一页回调一次，UI 可以边扫边显示，不用等整库拉完 */

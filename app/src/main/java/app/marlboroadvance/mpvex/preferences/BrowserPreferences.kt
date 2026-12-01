@@ -708,6 +708,15 @@ class BrowserPreferences(
    */
   val embyFolderIconBlue = preferenceStore.getBoolean("emby_folder_icon_blue", false)
 
+  /**
+   * 「一键刮削」写库前是否再弹一次确认框（**默认 true**）。
+   *
+   * 一键刮削会直接覆盖现有元数据、且选中的是哪一部在点下去之前不可见，
+   * 所以默认必须挡一次。但整理番号库的人是连着点几十次的 —— 每次都确认
+   * 等于把「一键」省下的两步又还回去，给开关，不替用户决定。
+   */
+  val embyOneTapScrapeConfirm = preferenceStore.getBoolean("emby_one_tap_scrape_confirm", true)
+
   // ── Emby 浏览交互开关 ──
 
   /**

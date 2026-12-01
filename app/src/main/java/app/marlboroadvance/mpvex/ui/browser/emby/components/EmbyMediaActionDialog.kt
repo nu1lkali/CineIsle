@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
@@ -81,6 +82,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyImageInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyImageType
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyItemLookupInfo
+import app.marlboroadvance.mpvex.domain.emby.ScrapeSupport
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteImageInfo
 import app.marlboroadvance.mpvex.domain.emby.EmbyRemoteSearchResult
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
@@ -89,8 +91,20 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyUserData
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPersonScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.PersonMergeScreen
+import app.marlboroadvance.mpvex.preferences.BrowserPreferences
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+
+/**
+ * 一键刮削是否要过二次确认（设置 → Emby 媒体库与元数据，默认要）。
+ *
+ * 三处入口（Classic 菜单 / 刮削抽屉 / Cine 菜单）共用这一个判断，
+ * 免得改一处漏一处、出现「A 拦 B 不拦」的割裂感。
+ */
+@Composable
+internal fun rememberOneTapScrapeConfirm(): Boolean =
+  koinInject<BrowserPreferences>().embyOneTapScrapeConfirm.get()
 
 /**
  * 媒体条目（电影 / 剧集 / 单集…）长按弹出的操作菜单。
@@ -183,10 +197,39 @@ fun EmbyMediaActionsDialog(
       item = item,
       viewModel = viewModel,
       onDismissRequest = onDismissRequest,
-      onApplied = {
-        onChanged(item)
-        onImagesChanged()
+      // 不再拿提交前的旧 item 去刷卡片：新条目由回读带回，
+      // 且已经带着新的 ImageTags，不必再整页重拉一遍。
+      onApplied = { fresh -> onChanged(fresh) },
+    )
+
+    // 一键刮削：不可预知会命中什么，写入又会覆盖现有元数据 ⇒ 先弹确认框
+    MediaPage.AUTO_SCRAPE -> AlertDialog(
+      onDismissRequest = onDismissRequest,
+      title = { Text("一键刮削") },
+      text = {
+        Text("将对「$name」自动搜索最佳匹配并写入元数据。\n这会覆盖现有元数据，确定继续？")
       },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val id = item.Id
+            onDismissRequest()
+            if (id != null) {
+              runOneTapScrape(
+                scope = scope,
+                context = context,
+                viewModel = viewModel,
+                server = server,
+                item = item,
+                onApplied = onChanged,
+              )
+            }
+          },
+        ) {
+          Text("刮削")
+        }
+      },
+      dismissButton = { TextButton(onClick = onDismissRequest) { Text("取消") } },
     )
 
     MediaPage.REFRESH -> EmbyRefreshMetadataDialog(
@@ -232,7 +275,58 @@ fun EmbyMediaActionsDialog(
   }
 }
 
-private enum class MediaPage { MAIN, EDIT_METADATA, EDIT_IMAGES, IDENTIFY, REFRESH, DELETE }
+private enum class MediaPage { MAIN, EDIT_METADATA, EDIT_IMAGES, IDENTIFY, AUTO_SCRAPE, REFRESH, DELETE }
+
+/**
+ * 一键刮削的执行体：自动取远程检索的第一个候选直接应用，跳过手动选候选。
+ *
+ * 链路与「刮削元数据」完全一致（同一套 [ScrapeSupport] 检索口径 + 同样的
+ * `beginScrapeRefresh` → 回读刷新卡片），只是把"用户从候选里挑一个"换成
+ * "取元数据源按相关度排第一的那个"。失败 / 无匹配只 Toast，不写服务器。
+ *
+ * 不在这里调 onDismissRequest：菜单版在确认后先关菜单，抽屉版由调用方决定何时关。
+ *
+ * ⚠️ `internal` 而非 `private`：Cine 版长按菜单（`CineActionSheet`）复用同一个实现，
+ * 保证两套 UI 的刮削口径、代际令牌与回读刷新完全一致，不各写一份。
+ */
+internal fun runOneTapScrape(
+  scope: kotlinx.coroutines.CoroutineScope,
+  context: android.content.Context,
+  viewModel: EmbyViewModel,
+  server: EmbyServer,
+  item: EmbyItem,
+  onApplied: (EmbyItem) -> Unit,
+) {
+  val id = item.Id ?: return
+  // 与手动刮削同一套代际令牌：重复点只认最后一次，避免旧结果覆盖新结果
+  val token = viewModel.beginScrapeRefresh(id)
+  scope.launch {
+    val results = viewModel.remoteSearchMetadata(
+      server = server,
+      searchType = ScrapeSupport.remoteSearchTypeOf(item),
+      lookup = ScrapeSupport.lookupOf(item),
+      itemId = id,
+    )
+    val best = results.getOrNull()?.firstOrNull()
+    if (best == null) {
+      val err = results.exceptionOrNull()
+      val msg = if (err != null) "搜索失败：${err.message ?: "未知错误"}" else "没有找到匹配的元数据"
+      Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+      return@launch
+    }
+    val ok = viewModel.applyRemoteSearchResult(server, id, best, replaceAllImages = false)
+    Toast.makeText(
+      context,
+      if (ok) "已刮削为「${best.Name ?: "匹配结果"}」，稍后自动更新卡片"
+      else "刮削失败，可能需要管理员权限",
+      Toast.LENGTH_LONG,
+    ).show()
+    if (ok) {
+      val fresh = viewModel.loadFreshItemAfterScrape(server, id, token, item)
+      if (fresh != null && viewModel.isScrapeRefreshCurrent(id, token)) onApplied(fresh)
+    }
+  }
+}
 
 /**
  * 长按媒体弹出的**主菜单**：锚在长按位置旁、宽度只包住「图标 + 文字」的小菜单。
@@ -265,6 +359,8 @@ private fun EmbyMediaActionMenu(
   val name = item.Name ?: ""
   val isFavorite = item.UserData?.IsFavorite == true
   val isPlayed = item.UserData?.Played == true
+  // 一键刮削是否要二次确认（设置里可关；关掉则点完立即开刮）
+  val oneTapConfirm = rememberOneTapScrapeConfirm()
   // 演员条目：裁剪到只剩收藏一项，文案也按「收藏 / 取消收藏」来
   val isPerson = item.Type?.equals("Person", ignoreCase = true) == true
   // 照片库两类：单张照片(Type=Photo) 与 相册(Type=PhotoAlbum)。它们的元数据模型和影视完全不同 ——
@@ -407,6 +503,27 @@ private fun EmbyMediaActionMenu(
           text = { Text("刮削元数据") },
           leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
           onClick = { onOpen(MediaPage.IDENTIFY) },
+        )
+        // 一键刮削：自动取第一个匹配结果直接写入，省去手动选候选。
+        // 是否弹确认框由设置决定（默认弹）；关掉则点完立即开刮。
+        DropdownMenuItem(
+          text = { Text("一键刮削") },
+          leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+          onClick = {
+            if (oneTapConfirm) {
+              onOpen(MediaPage.AUTO_SCRAPE)
+            } else {
+              onDismissRequest()
+              runOneTapScrape(
+                scope = scope,
+                context = context,
+                viewModel = viewModel,
+                server = server,
+                item = item,
+                onApplied = onChanged,
+              )
+            }
+          },
         )
         DropdownMenuItem(
           text = { Text("刷新元数据") },
@@ -1140,7 +1257,8 @@ fun EmbyIdentifyDialog(
   item: EmbyItem,
   viewModel: EmbyViewModel,
   onDismissRequest: () -> Unit,
-  onApplied: () -> Unit,
+  /** 收到服务器回读后的**新条目**才回调；旧条目不往下传，避免卡片永远不更新。 */
+  onApplied: (EmbyItem) -> Unit,
 ) {
   val context = LocalContext.current
   // 用 ViewModel 作用域而非 rememberCoroutineScope()：菜单/抽屉一点完就关闭，
@@ -1167,34 +1285,88 @@ fun EmbyIdentifyDialog(
   var results by remember { mutableStateOf<List<EmbyRemoteSearchResult>?>(null) }
   /** 选中候选项后先弹确认框，这里暂存待应用的那个结果 */
   var pending by remember { mutableStateOf<EmbyRemoteSearchResult?>(null) }
+  /** 一键刮削的二次确认：会覆盖现有元数据，必须阻断一次 */
+  var autoConfirm by remember { mutableStateOf(false) }
+  // 用户可以在设置里关掉这次确认（默认开）
+  val oneTapConfirm = rememberOneTapScrapeConfirm()
+
+  /**
+   * 表单 → 检索参数。手搜与一键刮削共用同一个构造，
+   * 保证「用户在抽屉里看到并改过的内容」就是实际发出去的内容。
+   */
+  fun buildLookup() = EmbyItemLookupInfo(
+    // 发出去的也再收一次番号：用户可能在里面又敲回了完整片名
+    // （输入框允许自由编辑，这里不能假设内容一定干净）。
+    Name = EmbyTitleCode.of(title) ?: title.ifBlank { item.Name },
+    Year = year.toIntOrNull(),
+    ProviderIds = buildMap {
+      if (imdb.isNotBlank()) put("Imdb", imdb.trim())
+      if (tmdb.isNotBlank()) put("Tmdb", tmdb.trim())
+      if (tvdb.isNotBlank()) put("Tvdb", tvdb.trim())
+    }.ifEmpty { null },
+    // 剧集按季号 / 集号帮服务器定位，不然整部剧的同名集会一起返回
+    ParentIndexNumber = item.ParentIndexNumber,
+    IndexNumber = item.IndexNumber,
+  )
 
   fun search() {
     if (itemId == null) return
     scope.launch {
       searching = true
       errorText = null
-      val ids = buildMap {
-        if (imdb.isNotBlank()) put("Imdb", imdb.trim())
-        if (tmdb.isNotBlank()) put("Tmdb", tmdb.trim())
-        if (tvdb.isNotBlank()) put("Tvdb", tvdb.trim())
-      }
       viewModel.remoteSearchMetadata(
         server = server,
         searchType = remoteSearchTypeOf(item),
         itemId = itemId,
-        lookup = EmbyItemLookupInfo(
-          // 发出去的也再收一次番号：用户可能在里面又敲回了完整片名
-          // （输入框允许自由编辑，这里不能假设内容一定干净）。
-          Name = EmbyTitleCode.of(title) ?: title.ifBlank { item.Name },
-          Year = year.toIntOrNull(),
-          ProviderIds = ids.ifEmpty { null },
-          // 剧集按季号 / 集号帮服务器定位，不然整部剧的同名集会一起返回
-          ParentIndexNumber = item.ParentIndexNumber,
-          IndexNumber = item.IndexNumber,
-        ),
+        lookup = buildLookup(),
       ).onSuccess { results = it }
         .onFailure { errorText = it.message ?: "搜索失败" }
       searching = false
+    }
+  }
+
+  /**
+   * 一键刮削：按表单当前内容检索，取第一个候选直接应用，跳过「挑候选」这一步。
+   *
+   * 与主菜单版 `runOneTapScrape` 是同一条链路（同一套代际令牌 + 回读刷新），
+   * 唯一区别是检索词取自**用户可能在抽屉里改过的表单**，而非条目原名 ——
+   * 会打开这个抽屉的人，多半正是因为原名认错了要手动纠正。
+   * 失败只落在 errorText 上（留在抽屉里可继续改），成功才关抽屉。
+   */
+  fun runAutoScrape() {
+    val id = itemId ?: return
+    autoConfirm = false
+    scope.launch {
+      searching = true
+      errorText = null
+      // 令牌在发请求之前领：连点两次时后者作废前者的在途回读
+      val token = viewModel.beginScrapeRefresh(id)
+      val res = viewModel.remoteSearchMetadata(
+        server = server,
+        searchType = remoteSearchTypeOf(item),
+        lookup = buildLookup(),
+        itemId = id,
+      )
+      searching = false
+      val best = res.getOrNull()?.firstOrNull()
+      if (best == null) {
+        errorText = res.exceptionOrNull()
+          ?.let { "搜索失败：${it.message ?: "未知错误"}" }
+          ?: "没有找到匹配的元数据，可改标题 / 年份再试"
+        return@launch
+      }
+      val ok = viewModel.applyRemoteSearchResult(server, id, best, replaceAllImages = false)
+      Toast.makeText(
+        context,
+        if (ok) "已刮削为「${best.Name ?: "匹配结果"}」，稍后自动更新卡片"
+        else "刮削失败，可能需要管理员权限",
+        Toast.LENGTH_LONG,
+      ).show()
+      if (ok) {
+        val fresh = viewModel.loadFreshItemAfterScrape(server, id, token, item)
+        if (fresh != null && viewModel.isScrapeRefreshCurrent(id, token)) onApplied(fresh)
+        onDismissRequest()
+      }
     }
   }
 
@@ -1209,6 +1381,9 @@ fun EmbyIdentifyDialog(
         pending = null
         results = null
         if (id != null) {
+          // ⭐ 领令牌要在发请求**之前**：用户连着刮两次时，第二次一领号，
+          // 第一次的在途回读就作废，不能让旧结果覆盖新结果。
+          val token = viewModel.beginScrapeRefresh(id)
           scope.launch {
             val ok = viewModel.applyRemoteSearchResult(
               server = server,
@@ -1218,11 +1393,17 @@ fun EmbyIdentifyDialog(
             )
             Toast.makeText(
               context,
-              if (ok) "已应用识别结果，服务器正在刷新元数据" else "应用失败，可能需要管理员权限",
+              if (ok) "已应用识别结果，稍后自动更新卡片" else "应用失败，可能需要管理员权限",
               Toast.LENGTH_LONG,
             ).show()
             if (ok) {
-              onApplied()
+              // 服务器是后台写库：立刻 GET 很可能拿到旧条目。
+              // 延迟 + 有限重试；失败 / 超时 / 被取代时返回 null，卡片保持原样，
+              // 用户仍可手动下拉刷新。
+              val fresh = viewModel.loadFreshItemAfterScrape(server, id, token, item)
+              if (fresh != null && viewModel.isScrapeRefreshCurrent(id, token)) {
+                onApplied(fresh)
+              }
               onDismissRequest()
             }
           }
@@ -1275,7 +1456,22 @@ fun EmbyIdentifyDialog(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        // 一键刮削：按下面填的内容自动取相关度第一条，省去「搜 → 从候选里挑」两步。
+        // 放在表单顶部而不是末尾 —— 表单有 420dp 高度上限，放末尾要滚动才看得见。
+        TextButton(
+          onClick = { if (oneTapConfirm) autoConfirm = true else runAutoScrape() },
+          enabled = !searching && itemId != null,
+          contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        ) {
+          Icon(
+            Icons.Default.AutoFixHigh,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("一键刮削")
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("标题 / 番号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit) }, label = { Text("年份") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1312,6 +1508,26 @@ fun EmbyIdentifyDialog(
         }
       }
       }
+  }
+
+  // 一键刮削的二次确认叠在抽屉之上：抽屉不关，用户取消后还能接着改标题再试
+  if (autoConfirm) {
+    AlertDialog(
+      onDismissRequest = { autoConfirm = false },
+      title = { Text("一键刮削") },
+      text = {
+        Text(
+          "将按「${EmbyTitleCode.of(title) ?: title.ifBlank { item.Name }}」" +
+            "自动取最佳匹配并写入元数据。\n这会覆盖现有元数据，确定继续？",
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = { runAutoScrape() }) { Text("刮削") }
+      },
+      dismissButton = {
+        TextButton(onClick = { autoConfirm = false }) { Text("取消") }
+      },
+    )
   }
 }
 
@@ -1450,23 +1666,9 @@ private fun EmbyIdentifyResultDialog(
   }
 }
 
-/**
- * 远程检索的类型名。
- *
- * 单集（Episode）和季（Season）在 Emby 里没有独立的检索入口 ——
- * 它们挂在整个剧集下面，只能按 Series 去搜，所以这里统一映射过去。
- */
-private fun remoteSearchTypeOf(item: EmbyItem): String = when (item.Type) {
-  "Episode", "Season" -> "Series"
-  "Movie", "Series", "BoxSet", "Person", "Book", "Game",
-  "MusicAlbum", "MusicArtist", "MusicVideo", "Trailer",
-  -> item.Type!!
-  else -> "Movie"
-}
-
-/** 取条目已绑定的某个外部 ID；键名大小写不敏感（服务器返回的既有 Imdb 也有 imdb） */
-private fun providerIdOf(item: EmbyItem, key: String): String =
-  item.ProviderIds.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value ?: ""
+// 检索类型 / 外部 ID 读取已收敛到 ScrapeSupport，手动与批量刮削共用同一份口径。
+private fun remoteSearchTypeOf(item: EmbyItem): String = ScrapeSupport.remoteSearchTypeOf(item)
+private fun providerIdOf(item: EmbyItem, key: String): String = ScrapeSupport.providerIdOf(item, key)
 
 /** 供列表项长按判断：这个条目是不是「有元数据的媒体」（文件夹另有自己的菜单） */
 fun isMediaItem(item: EmbyItem): Boolean =

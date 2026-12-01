@@ -1340,6 +1340,9 @@
   <string name="cine_action_metadata_saved">元数据已保存</string>
   <string name="cine_action_metadata_failed">保存失败，可能需要管理员权限</string>
   <string name="cine_action_identify">刮削元数据</string>
+  <string name="cine_action_auto_scrape">一键刮削</string>
+  <string name="cine_action_auto_scrape_confirm">刮削</string>
+  <string name="cine_action_auto_scrape_message">将对「%1$s」自动搜索最佳匹配并写入元数据。\n这会覆盖现有元数据，确定继续？</string>
   <string name="cine_action_refresh_metadata">刷新元数据</string>
   <string name="cine_action_edit_metadata">编辑元数据</string>
   <string name="cine_action_edit_images">编辑图片</string>

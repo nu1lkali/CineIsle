@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Audiotrack
 // 漏了就是「Unresolved reference 'X'」（图标在库里明明存在）。
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Gesture
@@ -331,6 +332,7 @@ object PreferencesScreen : Screen {
               // 快速fling 也来得及；关 = 贴近末尾才拉（老行为，最省请求）。
               val browserPreferences = koinInject<BrowserPreferences>()
               val predictivePreload by browserPreferences.embyPredictivePreload.collectAsState()
+              val oneTapScrapeConfirm by browserPreferences.embyOneTapScrapeConfirm.collectAsState()
               SwitchPreference(
                 icon = {
                   Icon(
@@ -368,6 +370,35 @@ object PreferencesScreen : Screen {
               PreferenceDivider()
 
               SettingsDestinationRow(SettingsRegistry.smartMerge) { backstack.add(it) }
+
+              PreferenceDivider()
+
+              // 未刮削媒体扫描：按库找出缺元数据的条目，勾选后按手动刮削口径批量写入。
+              SettingsDestinationRow(SettingsRegistry.unscrapedScan) { backstack.add(it) }
+
+              PreferenceDivider()
+
+              // 一键刮削的确认框：默认开（会覆盖现有元数据）。整理番号库时是连着点几十次的，
+              // 每次都确认等于把「一键」省下的步骤又还回去 —— 给开关，不替用户决定。
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = oneTapScrapeConfirm,
+                onValueChange = { browserPreferences.embyOneTapScrapeConfirm.set(it) },
+                modifier = Modifier.settingsAnchor("一键刮削前确认"),
+                title = { Text(text = "一键刮削前确认", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = "关闭后点「一键刮削」直接写入，不再弹确认框",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
             }
           }
 

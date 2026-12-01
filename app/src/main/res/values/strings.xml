@@ -1340,6 +1340,9 @@
   <string name="cine_action_metadata_saved">Metadata saved</string>
   <string name="cine_action_metadata_failed">Could not save. Admin permission may be required</string>
   <string name="cine_action_identify">Identify</string>
+  <string name="cine_action_auto_scrape">One-tap scrape</string>
+  <string name="cine_action_auto_scrape_confirm">Scrape</string>
+  <string name="cine_action_auto_scrape_message">Pick the best match for \"%1$s\" and write its metadata.\nThis overwrites existing metadata. Continue?</string>
   <string name="cine_action_refresh_metadata">Refresh metadata</string>
   <string name="cine_action_edit_metadata">Edit metadata</string>
   <string name="cine_action_edit_images">Edit images</string>

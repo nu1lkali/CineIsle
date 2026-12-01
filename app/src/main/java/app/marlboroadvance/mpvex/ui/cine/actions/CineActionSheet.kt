@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -43,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +67,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPersonScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.browser.emby.components.runEmbyLibraryAction
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberOneTapScrapeConfirm
+import app.marlboroadvance.mpvex.ui.browser.emby.components.runOneTapScrape
 import app.marlboroadvance.mpvex.ui.cine.CineMediaUi
 import app.marlboroadvance.mpvex.ui.cine.CinePlayController
 import app.marlboroadvance.mpvex.ui.cine.CineTheme
@@ -139,7 +143,7 @@ data class CineActionExtras(
 )
 
 /** 主菜单之外的「二级页」：与 Classic 的 `MediaPage` 一一对应 */
-private enum class CineActionPage { MENU, IDENTIFY, REFRESH, EDIT_METADATA, EDIT_IMAGES, DELETE }
+private enum class CineActionPage { MENU, IDENTIFY, AUTO_SCRAPE, REFRESH, EDIT_METADATA, EDIT_IMAGES, DELETE }
 
 /**
  * 渲染长按菜单。页面只需要把它摆在组合末尾（与页面同层），然后
@@ -264,6 +268,55 @@ fun CineActionSheetHost(
         onChanged()
       },
     )
+
+    // 一键刮削：不可预知命中什么、写入又覆盖现有元数据 ⇒ 默认先弹确认框；
+    // 设置里关掉确认后，进到这一页就直接开刮。执行体复用 Classic 的实现
+    // （同一套检索口径 + 代际令牌 + 回读刷新）。
+    CineActionPage.AUTO_SCRAPE -> if (rememberOneTapScrapeConfirm()) {
+      AlertDialog(
+        onDismissRequest = ::close,
+        title = { Text(stringResource(R.string.cine_action_auto_scrape)) },
+        text = { Text(stringResource(R.string.cine_action_auto_scrape_message, title)) },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              close()
+              runOneTapScrape(
+                scope = scope,
+                context = context,
+                viewModel = viewModel,
+                server = current,
+                item = media.item,
+                onApplied = { _ ->
+                  close()
+                  onChanged()
+                },
+              )
+            },
+          ) { Text(stringResource(R.string.cine_action_auto_scrape_confirm)) }
+        },
+        dismissButton = {
+          TextButton(onClick = ::close) { Text(stringResource(R.string.cine_action_cancel)) }
+        },
+      )
+    } else {
+      // 不弹确认：进来即执行。先 close 再开刮 —— 刮削挂在 viewModelScope 上，
+      // 本页被销毁不会把请求带走。
+      LaunchedEffect(Unit) {
+        close()
+        runOneTapScrape(
+          scope = scope,
+          context = context,
+          viewModel = viewModel,
+          server = current,
+          item = media.item,
+          onApplied = { _ ->
+            close()
+            onChanged()
+          },
+        )
+      }
+    }
 
     CineActionPage.REFRESH -> CineRefreshMetadataDialog(
       name = title,
@@ -633,6 +686,12 @@ private fun CineActionMenu(
               icon = Icons.Filled.Search,
               label = stringResource(R.string.cine_action_identify),
               onClick = { onOpenPage(CineActionPage.IDENTIFY) },
+            )
+            // 一键刮削：自动取第一个匹配直接写入，省掉"搜 → 挑候选"。写库前仍有确认框。
+            CineSheetActionRow(
+              icon = Icons.Filled.AutoFixHigh,
+              label = stringResource(R.string.cine_action_auto_scrape),
+              onClick = { onOpenPage(CineActionPage.AUTO_SCRAPE) },
             )
             CineSheetActionRow(
               icon = Icons.Filled.Autorenew,
