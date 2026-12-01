@@ -145,7 +145,7 @@ class AppearancePreferences(
   val bottomLeftControls =
     preferenceStore.getString(
       "bottom_left_controls_v2",
-      "BACKGROUND_PLAYBACK,LOCK_CONTROLS,REPEAT_MODE,SHUFFLE,AB_LOOP",
+      "BACKGROUND_PLAYBACK,SLEEP_TIMER,LOCK_CONTROLS,REPEAT_MODE,SHUFFLE,AB_LOOP",
     )
 
   /**
@@ -175,7 +175,7 @@ class AppearancePreferences(
     preferenceStore.getString(
       "portrait_bottom_controls_v3",
       "PREVIOUS,NEXT,EMBY_FAVORITE,DISLIKE,REPEAT_MODE,LOCK_CONTROLS," +
-        "PICTURE_IN_PICTURE,SCREEN_ROTATION,CAST,MORE_OPTIONS,SUBTITLE_TIMELINE",
+        "PICTURE_IN_PICTURE,SCREEN_ROTATION,CAST,MORE_OPTIONS,SUBTITLE_TIMELINE,SLEEP_TIMER",
     )
 
   /**
@@ -187,6 +187,16 @@ class AppearancePreferences(
    */
   val subtitleTimelineButtonSeeded =
     preferenceStore.getBoolean("subtitle_timeline_btn_seeded", false)
+
+  /**
+   * 「定时关闭」按钮是否已经补进老用户的控件布局（一次性播种标记）。
+   *
+   * 与 [portraitBottomControls] / [bottomLeftControls] 的默认值配套：默认值只对
+   * **全新用户**生效，老用户的 CSV 已经落在本地存储里，由
+   * `App.seedSleepTimerButton()` 在启动时补一次。
+   */
+  val sleepTimerButtonSeeded =
+    preferenceStore.getBoolean("sleep_timer_btn_seeded", false)
 
   fun parseButtons(
     csv: String,

@@ -68,6 +68,7 @@ import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Timer
 import app.marlboroadvance.mpvex.dlna.CastPayload
 import app.marlboroadvance.mpvex.dlna.DlnaCastManager
 import androidx.compose.ui.draw.rotate
@@ -125,6 +126,7 @@ import app.marlboroadvance.mpvex.ui.player.Panels
 import app.marlboroadvance.mpvex.ui.player.PlayerActivity
 import app.marlboroadvance.mpvex.ui.player.PlayerViewModel
 import app.marlboroadvance.mpvex.ui.player.Sheets
+import app.marlboroadvance.mpvex.ui.player.SleepTimerController
 import app.marlboroadvance.mpvex.ui.player.VideoAspect
 import app.marlboroadvance.mpvex.ui.player.controls.components.ControlsButton
 import app.marlboroadvance.mpvex.ui.player.controls.components.LocalPlayerButtonLabel
@@ -163,6 +165,26 @@ fun PlaylistIndexBadge(text: String) {
   }
 }
 
+/**
+ * 定时关闭剩余时间的**短**格式（控件条胶囊用）。
+ *
+ * 与面板里那个「剩余 29:59」不是一个口径：胶囊宽度有限，所以
+ * 一小时以内只给 `mm:ss`，超过一小时才升到 `h:mm:ss`（不会出现 `00:29:59` 这种占位）。
+ * 用等宽字体渲染，秒数跳动时宽度不变 ⇒ 旁边的按钮不会跟着抖。
+ */
+private fun formatSleepTimerRemaining(seconds: Int): String {
+  val total = seconds.coerceAtLeast(0)
+  val hours = total / 3600
+  val minutes = (total % 3600) / 60
+  val secs = total % 60
+  return if (hours > 0) {
+    String.format("%d:%02d:%02d", hours, minutes, secs)
+  } else {
+    String.format("%02d:%02d", minutes, secs)
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RenderPlayerButton(
   button: PlayerButton,
@@ -974,6 +996,81 @@ fun RenderPlayerButton(
         color = controlColor,
         modifier = Modifier.size(buttonSize),
       )
+    }
+
+    // 定时关闭：未开始时是一颗普通圆钮；一旦开始就变成「图标 + 剩余时间」的胶囊。
+    //
+    // 为什么快照成胶囊而不是在圆钮上挂角标：剩余时间是**最长 7 个字符**的
+    // `h:mm:ss`，塞进 40dp 圆钮只能缩到看不清；而定时器一旦开着，用户最想知道的
+    // 就是「还剩多久」，这个值比图标本身重要。宽度变化只在「开 ↔ 关」时发生，
+    // 秒级跳动只换字符不换宽度（等宽字体）。
+    PlayerButton.SLEEP_TIMER -> {
+      val sleepTimer = koinInject<SleepTimerController>()
+      val timerState by sleepTimer.state.collectAsState()
+      val sleepTint = if (timerState.isActive) MaterialTheme.colorScheme.primary else controlColor
+      val badge =
+        when {
+          timerState.waitingForEnd -> stringResource(R.string.sleep_timer_badge_end)
+          timerState.isActive -> formatSleepTimerRemaining(timerState.remainingSeconds)
+          else -> null
+        }
+      if (badge == null) {
+        ControlsButton(
+          icon = Icons.Outlined.Timer,
+          onClick = { onOpenSheet(Sheets.SleepTimer) },
+          color = controlColor,
+          modifier = Modifier.size(buttonSize),
+        )
+      } else {
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = if (hideBackground) Color.Transparent else PlayerControlGlassFill,
+          border = if (hideBackground) null else BorderStroke(1.dp, PlayerControlGlassBorder),
+          modifier = Modifier
+            .height(buttonSize)
+            .widthIn(min = buttonSize)
+            .clip(RoundedCornerShape(50))
+            // 定时进行中：点开面板改时长，长按直接取消 —— 睡前不想看面板，
+            // 摸到按钮长按一下就关了，比「点开 → 关开关 → 收起」少两步。
+            .combinedClickable(
+              onClick = {
+                clickEvent()
+                onOpenSheet(Sheets.SleepTimer)
+              },
+              onLongClick = {
+                clickEvent()
+                sleepTimer.cancel()
+                android.widget.Toast
+                  .makeText(
+                    activity,
+                    activity.getString(R.string.toast_sleep_timer_cancelled),
+                    android.widget.Toast.LENGTH_SHORT,
+                  )
+                  .show()
+              },
+            ),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
+            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.small),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Timer,
+              contentDescription = stringResource(R.string.btn_label_sleep_timer),
+              tint = sleepTint,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = badge,
+              maxLines = 1,
+              style = MaterialTheme.typography.bodyMedium,
+              fontFamily = FontFamily.Monospace,
+              color = sleepTint,
+            )
+          }
+        }
+      }
     }
 
     PlayerButton.PREVIOUS -> {

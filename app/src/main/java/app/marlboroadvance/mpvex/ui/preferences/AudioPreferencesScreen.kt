@@ -19,6 +19,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.SurroundSound
@@ -218,6 +219,36 @@ object AudioPreferencesScreen : Screen {
             onValueChange = { preferences.automaticBackgroundPlayback.set(it) },
             modifier = Modifier.settingsAnchor(R.string.background_playback_title),
             title = { Text(stringResource(R.string.background_playback_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          )
+
+          // 耳机断开自动暂停：默认开。关掉的人群是「睡前拔耳机换外放」——
+          // 对他们来说自动暂停反而是打断。
+          PreferenceDivider()
+          val headphoneAutoPause by preferences.headphoneAutoPause.collectAsState()
+          SwitchPreference(
+            icon = {
+              Icon(
+                Icons.Outlined.Headset,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            },
+            value = headphoneAutoPause,
+            onValueChange = { preferences.headphoneAutoPause.set(it) },
+            modifier = Modifier.settingsAnchor(R.string.pref_headphone_auto_pause),
+            title = {
+              Text(
+                stringResource(R.string.pref_headphone_auto_pause),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            summary = {
+              Text(
+                text = stringResource(R.string.pref_headphone_auto_pause_summary),
+                color = MaterialTheme.colorScheme.outline,
+              )
+            },
           )
           
           PreferenceDivider()

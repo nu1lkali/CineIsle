@@ -565,13 +565,74 @@ open class PlayerActivity :
           window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
       },
+      // 与 AudioRouteWatcher 共用同一个开关：设置里关掉后两条路都不再暂停
+      shouldPauseOnNoisy = { audioPreferences.headphoneAutoPause.get() },
     )
+  }
+
+  // ==================== 定时关闭 / 耳机断开 ====================
+
+  /**
+   * 定时关闭控制器（**进程级单例**，不是本页自有的）。
+   *
+   * 之所以不能放在 ViewModel 里：后台播放时 Activity 会销毁、ViewModel 跟着清掉，
+   * 而睡前场景恰恰是「锁屏听声音」—— 那时候定时必须还在走。详见
+   * [SleepTimerController] 的类注释。
+   */
+  private val sleepTimer: SleepTimerController by inject()
+
+  /** 本页对定时器的绑定令牌（见 SleepTimerController.detach 的注释）。 */
+  private var sleepTimerBinding: Long? = null
+
+  /** 耳机 / 蓝牙断开监听（进程级单例，与 [MediaPlaybackService] 共用一份注册）。 */
+  private val audioRouteWatcher: AudioRouteWatcher by inject()
+
+  /** 收集定时器事件的协程（只在本页存活期间收集，用于提示一句）。 */
+  private var sleepTimerEventsJob: Job? = null
+
+  /**
+   * 把这一侧的暂停入口交给定时器 / 耳机监听，并开始收事件。
+   *
+   * 必须在 mpv 初始化之后调：`pause` 走 [PlayerViewModel.pause]，那条路径会顺带
+   * 把暂停时间点写进播放记忆、并通知 Emby 上报状态 —— 直接写 mpv 的 `pause` 属性
+   * 做不到这两件事（所以只在 Activity 已经销毁、只剩内核时才用属性兜底）。
+   */
+  private fun setupSleepTimer() {
+    sleepTimerBinding =
+      sleepTimer.attach(
+        pause = { viewModel.pause() },
+        isPaused = { viewModel.paused ?: false },
+      )
+    // 耳机断开也走同一套暂停入口；「先静音再暂停」只在没有注入动作时才自己做，
+    // 这里注入了 ⇒ 它会直接调 pause，不会去动 mute 属性。
+    audioRouteWatcher.setPauseAction({ viewModel.pause() }, supportsMute = true)
+    audioRouteWatcher.acquire()
+
+    sleepTimerEventsJob?.cancel()
+    sleepTimerEventsJob =
+      lifecycleScope.launch {
+        sleepTimer.events.collect { event ->
+          val message =
+            when (event) {
+              SleepTimerEvent.Paused ->
+                app.marlboroadvance.mpvex.R.string.toast_sleep_timer_ended
+              SleepTimerEvent.WaitingForEnd ->
+                app.marlboroadvance.mpvex.R.string.toast_sleep_timer_waiting_end
+              // 片尾停止是用户预期的结果，不需要再弹一句
+              SleepTimerEvent.StoppedAtEndOfFile -> return@collect
+            }
+          android.widget.Toast
+            .makeText(this@PlayerActivity, getString(message), android.widget.Toast.LENGTH_SHORT)
+            .show()
+        }
+      }
   }
 
   @RequiresApi(Build.VERSION_CODES.P)
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+
 
     // ── 隐私门禁（直达入口）──
     // 本页在 Manifest 里是 exported + VIEW/SEND filter：其他应用「用…打开」
@@ -1369,6 +1430,14 @@ open class PlayerActivity :
 
     // 片头片尾盯梢一起停（不取消的话切到后台它还每隔 0.5 秒读一次 mpv 属性）
     cancelSkipSegmentWatcher()
+
+    // 定时关闭 / 耳机监听：只解绑「暂停入口」和本页的收集协程，**绝不取消定时** ——
+    // 进后台播放时页面销毁、内核还活着，定时必须继续走（解绑后自动退回 mpv 属性）。
+    sleepTimerEventsJob?.cancel()
+    sleepTimerEventsJob = null
+    sleepTimer.detach(sleepTimerBinding)
+    audioRouteWatcher.setPauseAction(null)
+    audioRouteWatcher.release()
 
     // 弹幕：取消在途的匹配请求（绘制线程由 DanmakuOverlay 的 DisposableEffect 负责 release）。
     danmakuState?.dispose()
@@ -3652,6 +3721,13 @@ private fun cancelAutoplayCountdown() {
    */
   private fun handleEndOfFile(isEof: Boolean) {
     if (isEof) {
+      // 定时关闭的「播完当前视频再停止」：到点时先把状态切成「等片尾」，走到这里就收口。
+      // 必须排在最前面 —— 下面「单片循环」与「自动下一集」都会让播放继续下去，
+      // 用户设的是「别放了」，不是「换一集接着放」。
+      if (sleepTimer.onPlaybackEnded()) {
+        Log.d(TAG, "sleep timer: stop at end of file")
+        return
+      }
       // 诊断埋点（v162）：EOF 时「停在哪儿」比「有没有 EOF」有用得多。
       // 若 `pos` 比 `duration` 小了明显一截，这条流是**被提前掐断**的
       // （代理/上游的问题，不是片子真播完了）—— 见 NetworkStreamingProxy.ResumableStream。

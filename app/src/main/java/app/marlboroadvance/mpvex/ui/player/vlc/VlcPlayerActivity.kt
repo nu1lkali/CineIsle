@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -75,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -109,11 +112,15 @@ import androidx.lifecycle.lifecycleScope
 import app.marlboroadvance.mpvex.BuildConfig
 import app.marlboroadvance.mpvex.domain.emby.EmbyTicks
 import app.marlboroadvance.mpvex.preferences.AppearancePreferences
+import app.marlboroadvance.mpvex.preferences.AudioPreferences
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.VlcPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.components.PlayerSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
+import app.marlboroadvance.mpvex.ui.player.AudioRouteWatcher
+import app.marlboroadvance.mpvex.ui.player.SleepTimerController
+import app.marlboroadvance.mpvex.ui.player.SleepTimerState
 import app.marlboroadvance.mpvex.ui.player.TrackNode
 import app.marlboroadvance.mpvex.ui.player.controls.components.ControlsButton
 import app.marlboroadvance.mpvex.ui.player.controls.components.PlayerControlGlassBorder
@@ -121,6 +128,7 @@ import app.marlboroadvance.mpvex.ui.player.controls.components.PlayerControlGlas
 import app.marlboroadvance.mpvex.ui.player.controls.components.SeekbarWithTimers
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.AddTrackRow
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.AudioTrackRow
+import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.SleepTimerSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.SubtitlesSheet
 import app.marlboroadvance.mpvex.ui.player.engine.EngineKind
 import app.marlboroadvance.mpvex.ui.player.engine.PlaybackSpeed
@@ -160,6 +168,11 @@ import kotlin.math.roundToInt
  */
 class VlcPlayerActivity : ComponentActivity(), KoinComponent {
   private val prefs: VlcPreferences by inject()
+  private val sleepTimer: SleepTimerController by inject()
+
+  /** 本页对定时器的绑定令牌（见 SleepTimerController.detach 的注释）。 */
+  private var sleepTimerBinding: Long? = null
+  private val audioRouteWatcher: AudioRouteWatcher by inject()
   private val audioManager by lazy { getSystemService(AudioManager::class.java) }
 
   private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -219,6 +232,9 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
         buffering = false,
       )
     }
+
+    // 定时关闭 / 拔耳机暂停：定时器是进程级的，这里只告诉它「怎么暂停」
+    bindSleepTimer()
 
     setContent {
       MpvexTheme {
@@ -294,6 +310,7 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
   }
 
   override fun onDestroy() {
+    unbindSleepTimer()
     releasePlayer()
     super.onDestroy()
   }
@@ -494,6 +511,29 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
     }
   }
 
+  /**
+   * 把「暂停」交给进程级定时器与拔耳机监听。
+   *
+   * 只在 onCreate 调一次：[mediaPlayer] 是字段，lambda 每次执行都重新取，
+   * 所以「重试」重建内核后依然指向新 player，不会重复 acquire 把引用计数抬高。
+   */
+  private fun bindSleepTimer() {
+    sleepTimerBinding =
+      sleepTimer.attach(
+        pause = { runCatching { mediaPlayer?.pause() } },
+        isPaused = { runCatching { mediaPlayer?.isPlaying != true }.getOrDefault(true) },
+      )
+    audioRouteWatcher.setPauseAction({ runCatching { mediaPlayer?.pause() } })
+    audioRouteWatcher.acquire()
+  }
+
+  /** 只解绑，不取消定时：退出播放页后倒计时仍要继续（后台播放场景）。 */
+  private fun unbindSleepTimer() {
+    sleepTimer.detach(sleepTimerBinding)
+    audioRouteWatcher.setPauseAction(null)
+    audioRouteWatcher.release()
+  }
+
   /** 初始化失败后「重试」：重建内核，而不是对空 player 再调一次 loadCurrent。 */
   private fun retryPlayback() {
     if (mediaPlayer != null) {
@@ -584,6 +624,12 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
       -> uiState.value = uiState.value.copy(playing = false)
 
       MediaPlayer.Event.EndReached -> {
+        // 必须先于自动下一集判断：否则用户选了「播完当前再停止」，
+        // 片尾一到反而直接开播下一条。
+        if (sleepTimer.onPlaybackEnded()) {
+          uiState.value = uiState.value.copy(playing = false, ended = true)
+          return
+        }
         uiState.value = uiState.value.copy(playing = false)
         if (currentIndex + 1 < playlist.size) {
           currentIndex++
@@ -875,7 +921,7 @@ private data class VlcUiState(
   val playlistTitles: List<String> = emptyList(),
 )
 
-private enum class VlcSheet { None, Speed, Audio, Subtitle, Aspect, SubtitleDelay, AudioDelay, Playlist }
+private enum class VlcSheet { None, Speed, Audio, Subtitle, Aspect, SubtitleDelay, AudioDelay, Timer, Playlist }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -913,6 +959,11 @@ private fun VlcPlayerScreen(
   val appearancePrefs = koinInject<AppearancePreferences>()
   val seekbarStyle by appearancePrefs.seekbarStyle.collectAsState()
   val invertDuration by playerPrefs.invertDuration.collectAsState()
+  val sleepTimer = koinInject<SleepTimerController>()
+  val sleepTimerState by sleepTimer.state.collectAsState()
+  val audioPrefs = koinInject<AudioPreferences>()
+  val sleepTimerLastSeconds by audioPrefs.sleepTimerLastSeconds.collectAsState()
+  val sleepTimerStopAfterCurrent by audioPrefs.sleepTimerStopAfterCurrent.collectAsState()
   val seekBackSeconds by playerPrefs.seekBackwardSeconds.collectAsState()
   val seekForwardSeconds by playerPrefs.seekForwardSeconds.collectAsState()
   val backStep = seekBackSeconds.coerceIn(1, 600)
@@ -1259,6 +1310,46 @@ private fun VlcPlayerScreen(
               color = controlColor,
               modifier = Modifier.size(40.dp),
             )
+
+            // 定时关闭：进行中变成胶囊显示剩余时间，点开面板可改档 / 关闭
+            if (sleepTimerState.isActive || sleepTimerState.waitingForEnd) {
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = PlayerControlGlassFill,
+                contentColor = controlColor,
+                border = BorderStroke(1.dp, PlayerControlGlassBorder),
+                modifier = Modifier
+                  .height(40.dp)
+                  .clip(RoundedCornerShape(50))
+                  .clickable { sheet = VlcSheet.Timer },
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Timer,
+                    contentDescription = "定时关闭",
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = vlcSleepTimerLabel(sleepTimerState),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                  )
+                }
+              }
+            } else {
+              ControlsButton(
+                icon = Icons.Filled.Timer,
+                onClick = { sheet = VlcSheet.Timer },
+                title = "定时关闭",
+                color = controlColor,
+                modifier = Modifier.size(40.dp),
+              )
+            }
             if (ui.playlistCount > 1) {
               ControlsButton(
                 icon = Icons.Filled.PlaylistPlay,
@@ -1413,6 +1504,16 @@ private fun VlcPlayerScreen(
       onDismiss = { sheet = VlcSheet.None },
     )
 
+    VlcSheet.Timer -> SleepTimerSheet(
+      timerState = sleepTimerState,
+      lastSeconds = sleepTimerLastSeconds,
+      stopAfterCurrent = sleepTimerStopAfterCurrent,
+      onStartSeconds = { sleepTimer.startBySeconds(it) },
+      onCancel = { sleepTimer.cancel() },
+      onStopAfterCurrentChange = { sleepTimer.setStopAfterCurrent(it) },
+      onDismissRequest = { sheet = VlcSheet.None },
+    )
+
     VlcSheet.Playlist -> VlcPlaylistSheet(
       titles = ui.playlistTitles,
       count = ui.playlistCount,
@@ -1459,6 +1560,20 @@ private data class VlcGestureHint(
   val text: String,
   val secondary: String? = null,
 )
+
+/** 控件条定时胶囊上的短标签：等片尾时写「片尾」，否则 mm:ss（超一小时带小时）。 */
+private fun vlcSleepTimerLabel(state: SleepTimerState): String {
+  if (state.waitingForEnd) return "片尾"
+  val total = state.remainingSeconds.coerceAtLeast(0)
+  val hours = total / 3600
+  val minutes = (total % 3600) / 60
+  val seconds = total % 60
+  return if (hours > 0) {
+    String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+  } else {
+    String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+  }
+}
 
 private fun formatGestureTime(ms: Long): String {
   val total = (ms.coerceAtLeast(0)) / 1000

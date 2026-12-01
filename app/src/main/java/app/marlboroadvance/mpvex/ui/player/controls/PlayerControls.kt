@@ -169,6 +169,11 @@ private const val FIRST_FRAME_BUFFER_GUARD_MS = 1_500L
  *
  * 用户仍然可以在「播放器控件」设置里自由增删 —— 这里只决定「显示在哪个区域」，
  * 不是硬性订阅；把某一项移出竖屏列表，顶栏自然也不会出现它。
+ *
+ * ⚠️ 上面那句「给标题留宽度」已经过时：标题现在单独一行压在进度条上方
+ * （见 `portraitBottomTitle`），顶栏整行都能给快捷开关用。所以又补进了
+ * [PlayerButton.SLEEP_TIMER]（6 × 40dp ≈ 264dp，411dp 屏仍然放得下）。
+ * 它和这一组同属「设一次就不用再碰」的低频项，放底栏会跟高频操作抢位置。
  */
 private val PORTRAIT_TOP_SHORTCUTS =
   setOf(
@@ -176,6 +181,7 @@ private val PORTRAIT_TOP_SHORTCUTS =
     PlayerButton.AUDIO_TRACK,
     PlayerButton.SUBTITLES,
     PlayerButton.EMBY_FAVORITE,
+    PlayerButton.SLEEP_TIMER,
     PlayerButton.MORE_OPTIONS,
   )
 
@@ -1785,7 +1791,6 @@ fun PlayerControls(
     val sheetShown by viewModel.sheetShown.collectAsState()
     val subtitles by viewModel.subtitleTracks.collectAsState(persistentListOf())
     val audioTracks by viewModel.audioTracks.collectAsState(persistentListOf())
-    val sleepTimerTimeRemaining by viewModel.remainingTime.collectAsState()
     val speedPresets by playerPreferences.speedPresets.collectAsState()
 
     PlayerSheets(
@@ -1850,8 +1855,6 @@ fun PlayerControls(
       onResetDefaultSpeed = {
         PlayerLib.setPropertyFloat("speed", playerPreferences.defaultSpeed.deleteAndGet().toFixed(2))
       },
-      sleepTimerTimeRemaining = sleepTimerTimeRemaining,
-      onStartSleepTimer = viewModel::startTimer,
       onOpenPanel = onOpenPanel,
       onShowSheet = onOpenSheet,
       onSwitchToGsy = { (hostActivity as? PlayerActivity)?.switchToGsyPlayer() },

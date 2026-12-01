@@ -40,6 +40,14 @@ class PlayerAudioFocus(
   private val onPause: () -> Unit,
   private val onResume: () -> Unit,
   private val onScreenKeepOnChange: (keepOn: Boolean) -> Unit,
+  /**
+   * 「耳机断开时暂停」开关（设置 → 音频）。
+   *
+   * 这里与 [AudioRouteWatcher] 是**两条并行的实现**，都必须读这个开关：
+   * 前者只在本页可见时有效（注册在 onStart/onStop），后者覆盖后台播放。
+   * 只接一边的话，关掉开关后「前台拔耳机仍然暂停」或「后台拔耳机不暂停」。
+   */
+  private val shouldPauseOnNoisy: () -> Boolean = { true },
 ) {
   private val audioManager: AudioManager =
     context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -155,6 +163,8 @@ class PlayerAudioFocus(
         intent: Intent?,
       ) {
         if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+          // 设置里关掉「耳机断开时暂停」⇒ 这里也不许动（后台由 AudioRouteWatcher 兜）
+          if (!shouldPauseOnNoisy()) return
           onPause()
           onScreenKeepOnChange(false)
         }

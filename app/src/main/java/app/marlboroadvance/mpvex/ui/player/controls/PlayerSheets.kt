@@ -22,6 +22,7 @@ import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.GifRecordS
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.MoreSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.PlaybackSpeedSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.PlaylistSheet
+import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.SleepTimerSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.SubtitleTimelineSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.SubtitlesSheet
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.VideoZoomSheet
@@ -77,8 +78,6 @@ fun PlayerSheets(
   onMakeDefaultSpeed: (Float) -> Unit,
   onResetDefaultSpeed: () -> Unit,
   // More sheet
-  sleepTimerTimeRemaining: Int,
-  onStartSleepTimer: (Int) -> Unit,
   onOpenPanel: (Panels) -> Unit,
   onShowSheet: (Sheets) -> Unit,
   /** mpv 播放页「更多」里的一键切到 GSY 内核（由 PlayerActivity 实现） */
@@ -422,6 +421,25 @@ fun PlayerSheets(
       )
     }
 
+    Sheets.SleepTimer -> {
+      // 定时器是进程级单例，面板直接读它、不再层层传参：
+      // 参数表已经很长，而它只有这一个面板用得上。
+      val sleepTimer = koinInject<app.marlboroadvance.mpvex.ui.player.SleepTimerController>()
+      val sleepTimerState by sleepTimer.state.collectAsState()
+      val audioPreferences = koinInject<app.marlboroadvance.mpvex.preferences.AudioPreferences>()
+      val lastSeconds by audioPreferences.sleepTimerLastSeconds.collectAsState()
+      val stopAfterCurrent by audioPreferences.sleepTimerStopAfterCurrent.collectAsState()
+      SleepTimerSheet(
+        timerState = sleepTimerState,
+        lastSeconds = lastSeconds,
+        stopAfterCurrent = stopAfterCurrent,
+        onStartSeconds = { sleepTimer.startBySeconds(it) },
+        onCancel = { sleepTimer.cancel() },
+        onStopAfterCurrentChange = { sleepTimer.setStopAfterCurrent(it) },
+        onDismissRequest = onDismissRequest,
+      )
+    }
+
     Sheets.More -> {
       // 「更多」面板里的播放开关只剩：自动下一集、播完退出（都直接读写偏好）。
       // 循环 / 随机不在这里 —— 底部控件条上已有对应按钮，重复出现只会让两边状态对不上。
@@ -429,8 +447,6 @@ fun PlayerSheets(
       // （标签上显示「已转 90°」）；不在这里 collect 是因为它只在 More 分支用到。
       val rotation by viewModel.rotation.composeCollectAsState()
       MoreSheet(
-        remainingTime = sleepTimerTimeRemaining,
-        onStartTimer = onStartSleepTimer,
         onDismissRequest = onDismissRequest,
         onEnterFiltersPanel = { onOpenPanel(Panels.VideoFilters) },
         onAnime4KChanged = { },

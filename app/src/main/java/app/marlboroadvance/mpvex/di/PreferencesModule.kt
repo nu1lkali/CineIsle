@@ -19,6 +19,8 @@ import app.marlboroadvance.mpvex.preferences.VlcPreferences
 import app.marlboroadvance.mpvex.preferences.preference.AndroidPreferenceStore
 import app.marlboroadvance.mpvex.preferences.preference.PreferenceStore
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.toolbox.RenameRuleStore
+import app.marlboroadvance.mpvex.ui.player.AudioRouteWatcher
+import app.marlboroadvance.mpvex.ui.player.SleepTimerController
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -46,4 +48,8 @@ val PreferencesModule =
     singleOf(::RenameRuleStore)
     // 多版本媒体的本机版本名（Emby API 不支持写版本名）
     singleOf(::EmbyVersionLabels)
+    // 定时关闭：进程级单例，后台播放时也要能到点（不能随 Activity 销毁）
+    single { SleepTimerController(get()) }
+    // 耳机 / 蓝牙断开自动暂停：同样要活过后台播放期间
+    single { AudioRouteWatcher(androidContext(), get()) }
   }

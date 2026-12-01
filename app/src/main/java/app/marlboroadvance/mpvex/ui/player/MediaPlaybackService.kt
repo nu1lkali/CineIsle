@@ -88,6 +88,15 @@ class MediaPlaybackService :
   private lateinit var mediaSession: MediaSessionCompat
   private val playerPreferences: PlayerPreferences by inject()
 
+  /**
+   * 耳机 / 蓝牙断开自动暂停。
+   *
+   * 服务这一侧持一份引用就是为了**后台**：`PlayerActivity` 把 `ACTION_AUDIO_BECOMING_NOISY`
+   * 的注册挂在 `onStart/onStop` 上，进后台就注销了，于是「后台听声音、拔耳机却不停」。
+   * 这里与 Activity 一起做引用计数，谁退出都不会把还在播的那一侧的监听拆掉。
+   */
+  private val audioRouteWatcher: AudioRouteWatcher by inject()
+
   private var mediaTitle = ""
   private var mediaArtist = ""
   private var paused = false
@@ -108,6 +117,10 @@ class MediaPlaybackService :
     createNotificationChannel(this)
 
     setupMediaSession()
+
+    // 后台播放期间也要能「拔耳机就暂停」（见 audioRouteWatcher 的字段注释）
+    runCatching { audioRouteWatcher.acquire() }
+      .onFailure { Log.w(TAG, "audio route watcher acquire failed", it) }
     
     // Only add MPV observer if MPV is initialized
     try {
@@ -476,6 +489,9 @@ class MediaPlaybackService :
       Log.d(TAG, "Service destroyed")
 
       isServiceRunning = false
+
+      // 与 onCreate 的 acquire 成对；最后一个引用释放时才真正注销广播
+      runCatching { audioRouteWatcher.release() }
       
       // Remove MPV observer safely
       try {

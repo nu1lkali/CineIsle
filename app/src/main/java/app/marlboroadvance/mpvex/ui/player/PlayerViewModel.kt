@@ -580,11 +580,6 @@ class PlayerViewModel(
   private val _currentAspectRatio = MutableStateFlow(playerPreferences.defaultCustomAspectRatio.get())
   val currentAspectRatio: StateFlow<Double> = _currentAspectRatio.asStateFlow()
 
-  // Timer
-  private var timerJob: Job? = null
-  private val _remainingTime = MutableStateFlow(0)
-  val remainingTime: StateFlow<Int> = _remainingTime.asStateFlow()
-
   // Media title for subtitle association
   @Volatile
   var currentMediaTitle: String = ""
@@ -811,24 +806,6 @@ class PlayerViewModel(
 
     /** 网络加载速度的采样周期：1 秒一拍，与常见播放器（VLC / PotPlayer）的刷新节奏一致 */
     const val NET_SPEED_POLL_INTERVAL_MS = 1_000L
-  }
-
-  // ==================== Timer ====================
-
-  fun startTimer(seconds: Int) {
-    timerJob?.cancel()
-    _remainingTime.value = seconds
-    if (seconds < 1) return
-
-    timerJob =
-      viewModelScope.launch {
-        for (time in seconds downTo 0) {
-          _remainingTime.value = time
-          delay(1000)
-        }
-        PlayerLib.setPropertyBoolean("pause", true)
-        showToast(host.context.getString(R.string.toast_sleep_timer_ended))
-      }
   }
 
   // ==================== Decoder ====================

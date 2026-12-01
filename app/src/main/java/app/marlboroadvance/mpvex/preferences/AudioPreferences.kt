@@ -24,6 +24,30 @@ class AudioPreferences(
    */
   val normalizationStrength =
     preferenceStore.getEnum("audio_normalization_strength", VolumeNormalizationStrength.Medium)
+
+  /**
+   * 定时关闭**上次用的时长**（秒）。
+   *
+   * 面板上「上次定时 30:00」那一行读它；默认 30 分钟 —— 常见助眠时长，
+   * 也让第一次打开面板时开关有一个说得通的默认值。
+   */
+  val sleepTimerLastSeconds = preferenceStore.getInt("sleep_timer_last_seconds", 30 * 60)
+
+  /**
+   * 定时关闭的「播完当前视频再停止」模式。
+   *
+   * 打开时：倒计时到点不立刻掐断，而是等这一条播到片尾再停（与网易云
+   * 「播完整首歌再停止播放」同一语义）。关闭时：到点直接暂停。
+   */
+  val sleepTimerStopAfterCurrent = preferenceStore.getBoolean("sleep_timer_stop_after_current", false)
+
+  /**
+   * 耳机 / 蓝牙断开时自动暂停。
+   *
+   * 默认开：这是绝大多数播放器的默认行为，也是用户报障时预期的行为。
+   * 关掉的场景：耳机断开后想让声音继续从扬声器出（少数人睡前拔耳机换外放）。
+   */
+  val headphoneAutoPause = preferenceStore.getBoolean("headphone_auto_pause", true)
 }
 
 enum class AudioChannels(

@@ -450,6 +450,21 @@
   <string name="timer_title">Sleep timer</string>
   <string name="timer_remaining">%s remaining</string>
   <string name="toast_sleep_timer_ended">Sleep timer ended</string>
+  <string name="toast_sleep_timer_cancelled">Sleep timer cancelled</string>
+  <string name="sleep_timer_label_last">Last set</string>
+  <string name="sleep_timer_label_remaining">Remaining</string>
+  <string name="sleep_timer_waiting_end">Stops after this video</string>
+  <string name="sleep_timer_stop_after_current">Stop after this video</string>
+  <string name="sleep_timer_custom">Custom</string>
+  <string name="sleep_timer_custom_title">Custom sleep timer</string>
+  <string name="sleep_timer_hours">hours</string>
+  <string name="sleep_timer_minutes">min</string>
+  <string name="sleep_timer_confirm">OK</string>
+  <!-- 控件条上的角标：等片尾时按钮里没有剩余时间可显示，用两个字表示状态 -->
+  <string name="sleep_timer_badge_end">end</string>
+  <string name="toast_sleep_timer_waiting_end">Sleep timer reached — stopping after this video</string>
+  <string name="pref_headphone_auto_pause">Pause when headphones disconnect</string>
+  <string name="pref_headphone_auto_pause_summary">Pause playback when wired or Bluetooth headphones are unplugged</string>
   <string name="toast_file_no_longer_exists">File no longer exists</string>
   <string name="toast_playback_failed">Playback failed: the media could not be opened</string>
   <string name="volume_slider_absolute_value" translatable="false">%d</string>
@@ -1025,6 +1040,7 @@
   <string name="btn_label_ab_loop">A-B Loop</string>
   <string name="btn_label_custom_skip">Custom Skip</string>
   <string name="btn_label_bg_playback">Background Playback</string>
+  <string name="btn_label_sleep_timer">Sleep Timer</string>
   <string name="btn_label_previous">Previous</string>
   <string name="btn_label_next">Next</string>
   <string name="btn_label_emby_favorite">Emby Favorite</string>

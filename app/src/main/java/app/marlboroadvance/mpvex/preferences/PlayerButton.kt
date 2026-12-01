@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.runtime.Composable
@@ -83,6 +84,16 @@ enum class PlayerButton(
   AB_LOOP(Icons.Outlined.Autorenew),
   CUSTOM_SKIP(Icons.Outlined.FastForward),
   BACKGROUND_PLAYBACK(Icons.Outlined.Headset),
+  /**
+   * 定时关闭（睡眠定时）。
+   *
+   * 放在 [BACKGROUND_PLAYBACK] 之后：这一带都是「放着别管」类行为（后台播放 / 定时停止），
+   * 与前后「切集 / 收藏」这类即时操作分开。
+   *
+   * 图标用闹钟（[Icons.Outlined.Timer]）而不是月亮：月亮在这个项目里已经表示
+   * 「夜间模式音量均衡」，同一个图标指两件事会让人先想到设置。
+   */
+  SLEEP_TIMER(Icons.Outlined.Timer),
   PREVIOUS(Icons.Outlined.SkipPrevious),
   NEXT(Icons.Outlined.SkipNext),
   EMBY_FAVORITE(Icons.Outlined.FavoriteBorder),
@@ -138,6 +149,7 @@ fun getPlayerButtonLabel(button: PlayerButton): String =
     PlayerButton.AB_LOOP -> stringResource(R.string.btn_label_ab_loop)
     PlayerButton.CUSTOM_SKIP -> stringResource(R.string.btn_label_custom_skip)
     PlayerButton.BACKGROUND_PLAYBACK -> stringResource(R.string.btn_label_bg_playback)
+    PlayerButton.SLEEP_TIMER -> stringResource(R.string.btn_label_sleep_timer)
     PlayerButton.PREVIOUS -> stringResource(R.string.btn_label_previous)
     PlayerButton.NEXT -> stringResource(R.string.btn_label_next)
     PlayerButton.EMBY_FAVORITE -> stringResource(R.string.btn_label_emby_favorite)

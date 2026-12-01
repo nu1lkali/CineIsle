@@ -304,6 +304,32 @@ class GsyPlayerActivity : ComponentActivity() {
   private val activePlayer: CineIsleGsyPlayer?
     get() = (GSYVideoManager.instance().listener() as? CineIsleGsyPlayer) ?: player
 
+  /** 定时关闭控制器（进程级单例，与 mpv 播放页共用同一个倒计时）。 */
+  private val sleepTimer: SleepTimerController by inject()
+
+  /** 本页对定时器的绑定令牌（见 SleepTimerController.detach 的注释）。 */
+  private var sleepTimerBinding: Long? = null
+
+  /** 耳机 / 蓝牙断开自动暂停（与 mpv 播放页共用一份注册计数）。 */
+  private val audioRouteWatcher: AudioRouteWatcher by inject()
+
+  /**
+   * 把 GSY 的暂停入口交给定时器 / 耳机监听。
+   *
+   * ⚠️ 暂停必须走 View 层的 `onVideoPause()`（GSY 内部要同步状态、通知 MediaSession），
+   * 直接动 `GSYVideoManager` 的实例会让「暂停键画着播放、实际没停」。
+   * 取 [activePlayer] 而不是 `player`：全屏时真正在播的是克隆实例。
+   */
+  private fun setupSleepTimer() {
+    sleepTimerBinding =
+      sleepTimer.attach(
+        pause = { runCatching { activePlayer?.onVideoPause() } },
+        isPaused = { runCatching { !GSYVideoManager.instance().isPlaying }.getOrDefault(false) },
+      )
+    audioRouteWatcher.setPauseAction({ runCatching { activePlayer?.onVideoPause() } })
+    audioRouteWatcher.acquire()
+  }
+
   /**
    * Emby 进度上报的生命周期观察者。
    *
@@ -1002,6 +1028,8 @@ class GsyPlayerActivity : ComponentActivity() {
         }
 
         override fun onAutoComplete(url: String?, vararg objects: Any?) {
+          // 定时关闭的「播完当前再停」：到点了就停在这一条的片尾，不切下一集
+          if (sleepTimer.onPlaybackEnded()) return
           if (canAdvance()) {
             playIndex(currentIndex + 1)
           } else if (prefs.closeAfterEnd.get()) {
@@ -2515,6 +2543,10 @@ class GsyPlayerActivity : ComponentActivity() {
     EmbyPlayerActions.release()
     // 同理：「不喜欢」的当前条目也必须复位，否则下次进页面会先闪一下上一条的状态
     DislikePlayerActions.clear()
+    // 定时关闭：只解绑暂停入口，不取消定时（换回 mpv 内核时定时还要继续跑）
+    sleepTimer.detach(sleepTimerBinding)
+    audioRouteWatcher.setPauseAction(null)
+    audioRouteWatcher.release()
     player = null
     fullscreenPlayer = null
   }

@@ -1124,6 +1124,12 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = AudioPreferencesScreen,
     ))
     add(SearchablePreference(
+        titleRes = R.string.pref_headphone_auto_pause,
+        summaryRes = R.string.pref_headphone_auto_pause_summary,
+        category = "pref_audio",
+        screen = AudioPreferencesScreen,
+    ))
+    add(SearchablePreference(
         titleRes = R.string.pref_audio_channels,
         category = "pref_audio",
         screen = AudioPreferencesScreen,

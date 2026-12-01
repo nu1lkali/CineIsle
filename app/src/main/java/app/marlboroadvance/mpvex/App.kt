@@ -256,6 +256,9 @@ class App : Application() {
       // 同批播种：「字幕时间线」按钮（v324 新增），只补一次。
       runCatching { seedSubtitleTimelineButton() }
         .onFailure { trace("subtitle timeline seed failed: ${it.stackTraceToString()}") }
+      // 同批播种：「定时关闭」按钮，只补一次（见方法注释）。
+      runCatching { seedSleepTimerButton() }
+        .onFailure { trace("sleep timer seed failed: ${it.stackTraceToString()}") }
     }
 
     // Trigger media scan on app launch to detect new videos
@@ -373,6 +376,31 @@ class App : Application() {
       if (!present) pref.set(if (csv.isBlank()) target else "$csv,$target")
     }
     appearancePreferences.subtitleTimelineButtonSeeded.set(true)
+  }
+
+  /**
+   * 把「定时关闭」按钮补进已有布局（**只补一次**）。
+   *
+   * 同 [seedSubtitleTimelineButton] 的处境：控件簇 CSV 一旦落盘，改默认值就只对全新用户
+   * 生效。补两处出厂位置：
+   *  · 横屏左下簇（后台播放 / 锁屏 / 循环同一带，都是「放着别管」类行为）；
+   *  · 竖屏控件列表 —— 它在渲染时会被 `PORTRAIT_TOP_SHORTCUTS` 分到顶栏快捷开关那一排
+   *    （底栏已经排满 9 个，再塞一个就会把最右的按钮挤出屏幕）。
+   *
+   * 用户把按钮从所有簇里删掉是他的布局决定，所以置标记后永不重复播种。
+   */
+  private fun seedSleepTimerButton() {
+    if (appearancePreferences.sleepTimerButtonSeeded.get()) return
+    val target = app.marlboroadvance.mpvex.preferences.PlayerButton.SLEEP_TIMER.name
+    listOf(
+      appearancePreferences.bottomLeftControls,
+      appearancePreferences.portraitBottomControls,
+    ).forEach { pref ->
+      val csv = pref.get()
+      val present = csv.split(',').any { it.trim().equals(target, ignoreCase = true) }
+      if (!present) pref.set(if (csv.isBlank()) target else "$csv,$target")
+    }
+    appearancePreferences.sleepTimerButtonSeeded.set(true)
   }
 
   /**
