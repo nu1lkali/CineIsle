@@ -278,6 +278,28 @@ fun EmbyMediaActionsDialog(
 private enum class MediaPage { MAIN, EDIT_METADATA, EDIT_IMAGES, IDENTIFY, AUTO_SCRAPE, REFRESH, DELETE }
 
 /**
+ * 把 Toast 里的**可变部分**（匹配到的片名）按显示宽度提前裁掉。
+ *
+ * Toast 只有一行，超出宽度时由系统从**尾部**截断 —— 片名长度不可控，直接拼进
+ * 「已刮削：…」会把结尾的固定说明挤没，只剩半截片名。所以约定：
+ * **固定文案放最前（永远完整）、片名放最后（可截断）**，并且这里先按显示宽度裁一刀
+ * 补「…」，让系统根本裁不到状态说明。
+ *
+ * 宽度按半角 1、全角 2 估算：中文 / 日文片名 18 个单位约等于一行 Toast 的容量。
+ */
+internal fun truncateForToast(text: String, maxUnits: Int = 18): String {
+  var units = 0
+  val builder = StringBuilder()
+  for (ch in text) {
+    val width = if (ch.code <= 0x7F) 1 else 2
+    if (units + width > maxUnits) return builder.append('…').toString()
+    builder.append(ch)
+    units += width
+  }
+  return builder.toString()
+}
+
+/**
  * 一键刮削的执行体：自动取远程检索的第一个候选直接应用，跳过手动选候选。
  *
  * 链路与「刮削元数据」完全一致（同一套 [ScrapeSupport] 检索口径 + 同样的
@@ -315,9 +337,10 @@ internal fun runOneTapScrape(
       return@launch
     }
     val ok = viewModel.applyRemoteSearchResult(server, id, best, replaceAllImages = false)
+    // 状态在前、片名在后：片名过长时被裁的是片名，不会把「已刮削 / 失败」挤掉
     Toast.makeText(
       context,
-      if (ok) "已刮削为「${best.Name ?: "匹配结果"}」，稍后自动更新卡片"
+      if (ok) "已刮削：${truncateForToast(best.Name ?: "匹配结果")}"
       else "刮削失败，可能需要管理员权限",
       Toast.LENGTH_LONG,
     ).show()
@@ -1358,7 +1381,7 @@ fun EmbyIdentifyDialog(
       val ok = viewModel.applyRemoteSearchResult(server, id, best, replaceAllImages = false)
       Toast.makeText(
         context,
-        if (ok) "已刮削为「${best.Name ?: "匹配结果"}」，稍后自动更新卡片"
+        if (ok) "已刮削：${truncateForToast(best.Name ?: "匹配结果")}"
         else "刮削失败，可能需要管理员权限",
         Toast.LENGTH_LONG,
       ).show()

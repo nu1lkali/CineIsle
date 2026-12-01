@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -368,7 +369,15 @@ object UnscrapedScanScreen : Screen {
         style = MaterialTheme.typography.bodySmall,
       )
       Spacer(Modifier.width(8.dp))
-      Text(label, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
+      // 状态在左、片名在右：片名过长时按宽带上限省略，绝不让它把「成功 / 无匹配 / 失败」挤掉
+      Text(
+        text = label,
+        modifier = Modifier.widthIn(max = 200.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }
