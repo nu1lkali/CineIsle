@@ -429,8 +429,17 @@ data class EmbyLibraryScreen(
     var attachSelectedMovie by remember { mutableStateOf<EmbyItem?>(null) }
     var attachLoading by remember { mutableStateOf(false) }
     var attachError by remember { mutableStateOf<String?>(null) }
+    // 搜索添加花絮（同目录之外也能手动加进来）
+    var attachExtraQuery by remember { mutableStateOf("") }
+    var attachExtraResults by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var attachExtraSearching by remember { mutableStateOf(false) }
 
     // 花絮绑定辅助：条目能不能当"被挂上去的花絮"（影视单片、非多版本）
+    //
+    // ⚠️ 只判「它自己能不能当花絮」，**不再有「同目录其它单片」这条路**：
+    //   花絮来源只认长按的那一条（见下面 onAttachToMovie），其余要用搜索现加。
+    //   原先按 `ParentId` 把同目录所有单片视频都拉进候选，结果是「长按一个花絮，
+    //   弹窗里却摆着一整排同目录影片（甚至包含正片本身）」，用户勾选范围完全不可预期。
     fun canAttachAsExtra(item: EmbyItem): Boolean {
       if (item.Id.isNullOrBlank()) return false
       if (isFolderLike(item)) return false
@@ -439,21 +448,6 @@ data class EmbyLibraryScreen(
         item.Type.equals("PhotoAlbum", ignoreCase = true)
       ) return false
       return item.MediaSources.orEmpty().size <= 1
-    }
-
-    // 同目录其它单片视频：花絮通常和正片放一起；默认全选，让用户可取消。
-    // 不强行判断"是不是花絮"（名字乱、无番号判断不可靠），只按"同 ParentId + 非多版本 +
-    // 不限 12 个"给候选，最终由用户在 sheet 里勾选。
-    fun sameDirectoryExtraCandidates(
-      target: EmbyItem,
-      allItems: List<EmbyItem>,
-    ): List<EmbyItem> {
-      val parent = target.ParentId ?: return emptyList()
-      return allItems.filter { candidate ->
-        candidate.Id != target.Id &&
-          candidate.ParentId == parent &&
-          canAttachAsExtra(candidate)
-      }.take(12)
     }
 
     // ── 搜索态跨「详情页压栈」留存（需求：搜索结果返回保持 v1）──
@@ -2558,6 +2552,12 @@ data class EmbyLibraryScreen(
       showToast: Boolean = true,
     ) {
       val removedIds = operation.originalItemIds.toSet()
+      val beforeIds = items.mapNotNull { it.Id }
+      // ⚠️ 谁是"合并后留下的那张卡"，唯一可信来源是服务端目录里真实保留的 Id
+      //    （由 SmartMergeManager 核实后写进 resultItemId）。实测 Emby 4.10.1 保留的
+      //    既不是列表第一个也不是正片，可能是任何一条 —— 用 primaryId 覆盖它会导致
+      //    "留下一条实际已被移除的条目、真正留下的那条被当花絮删掉"，也就是僵尸条目。
+      //    所以 resultItemId 优先；只有它缺失（旧记录/未核实）时才退回正片。
       val keepId = operation.resultItemId ?: primaryId ?: removedIds.firstOrNull() ?: return
       val currentServer = server
       val refreshed = if (operation.status == OP_DONE && currentServer != null) {
@@ -2577,14 +2577,11 @@ data class EmbyLibraryScreen(
           }
         }
       }
+      // ⚠️ 只做「移除」，绝不把结果条目**插入**当前列表。
+      // 合并只在同一父目录内生效，所以正片几乎总在列表里；但如果是跨目录调用
+      // （历史数据 / 旧版本发出的请求），正片不在本目录、`nextItems` 里自然没有它，
+      // 旧实现会把正片硬插进花絮所在的目录 —— 表现就是「花絮没删掉，反而多出一张正片卡」。
       when {
-        refreshed != null && nextItems.none { it.Id == keepId } -> {
-          val insertAt = items
-            .indexOfFirst { it.Id in removedIds }
-            .coerceAtLeast(0)
-            .coerceAtMost(nextItems.size)
-          items = nextItems.toMutableList().apply { add(insertAt, refreshed) }
-        }
         refreshed == null && nextItems.none { it.Id == keepId } -> {
           // 验证失败 / 拉取结果失败：不要整组消失，退回保留所选主项目或第一项。
           val fallbackId = primaryId ?: removedIds.firstOrNull()
@@ -2599,14 +2596,16 @@ data class EmbyLibraryScreen(
         }
       }
 
+      // 缓存同步：结果条目能拉到就替换，被合并掉的从缓存剔除。
+      // 结果条目不在本列表时 `replaceItem` 是无害的空写（它按 Id 覆盖已有条目）。
       refreshed?.let { EmbyLibraryCache.replaceItem(it) }
       (removedIds - keepId).forEach { EmbyLibraryCache.removeItem(it) }
 
-      // 分页游标跟着服务端条目数的净变化调整：N 个合并成 1 个，总数少 N-1。
-      // 不调整的话，下次触底续页会跳过 N-1 个条目。
-      val netRemoved = (removedIds.size - 1).coerceAtLeast(0)
-      consumedCount = (consumedCount - netRemoved).coerceAtLeast(0)
-      totalCount = (totalCount - netRemoved).coerceAtLeast(items.size)
+      // 分页游标跟着**本列表实际减少的条目数**调整，而不是按 removedIds.size-1 硬算：
+      // 正片可能不在本目录（跨目录调用），那种情况下本列表只少了花絮，不能多减。
+      val removedFromList = beforeIds.count { it in removedIds && it != keepId }
+      consumedCount = (consumedCount - removedFromList).coerceAtLeast(0)
+      totalCount = (totalCount - removedFromList).coerceAtLeast(items.size)
       cacheItems()
       quickMergedOnce = true
 
@@ -2619,6 +2618,17 @@ data class EmbyLibraryScreen(
           },
           Toast.LENGTH_LONG,
         ).show()
+      }
+
+      // ⚠️ 就地更新只对「结果条目还能拉回来」的情形成立。如果整页条目都被并掉了
+      //（例如在搜索结果 / 小目录里把几条合成一条，而结果条目恰好落在当前页之外，
+      // 或服务端把 Id 换掉），就地列表会变空或只剩不该在的残留 —— 此时必须重拉，
+      // 否则用户看到的就是「合并成功了，这一页却空了」。
+      if (items.isEmpty()) {
+        load(reset = true)
+      } else if (operation.status == OP_DONE && refreshed == null) {
+        // 结果条目读不回来：就地那套多半不准，交给服务端重排
+        load(reset = true)
       }
     }
 
@@ -4576,15 +4586,21 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
             },
             onAttachToMovie = if (canAttachAsExtra(target)) {
               {
-                // 花絮来源＝当前长按项 + 同目录里其它单片视频（默认全选，sheet 内可取消）
+                // 花絮来源**只有**当前长按项：同目录其它影片一概不预填。
+                // 原因见 canAttachAsExtra 的说明 —— 按 ParentId 同目录搜集会把正片、
+                // 无关影片一起塞进候选，用户勾错就把正常影片并进了多版本。
+                // 需要把别处的内容也挂上来时，用下面的「搜索添加花絮」手动一个个加。
                 // ⚠️ 这里必须用外层已捕获的 `target`，不能重新读 `actionTarget`：
                 // 菜单项 onClick 会先 onDismissRequest()（把 actionTarget 置空）再回调，
                 // 读 actionTarget 到执行时已是 null，等于点了没反应。
-                attachExtras = listOf(target) + sameDirectoryExtraCandidates(target, displayItems)
+                attachExtras = listOf(target)
                 attachQuery = ""
                 attachResults = emptyList()
                 attachSelectedMovie = null
                 attachError = null
+                attachExtraQuery = ""
+                attachExtraResults = emptyList()
+                attachExtraSearching = false
                 attachSheetOpen = true
               }
             } else {
@@ -4687,11 +4703,39 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
       if (currentServer != null) {
         ExtraAttachSheet(
           extras = attachExtras,
+          extraQuery = attachExtraQuery,
+          extraResults = attachExtraResults,
+          extraSearching = attachExtraSearching,
           query = attachQuery,
           results = attachResults,
           selectedMovie = attachSelectedMovie,
           loading = attachLoading,
           imageUrl = { item -> viewModel.imageUrl(currentServer, item, "Primary", 240) },
+          onExtraQueryChange = { attachExtraQuery = it },
+          onExtraSearch = {
+            val term = attachExtraQuery.trim()
+            if (term.isNotBlank()) {
+              attachExtraSearching = true
+              viewModel.viewModelScope.launch {
+                val found = runCatching {
+                  viewModel.search(
+                    server = currentServer,
+                    term = term,
+                    itemTypes = listOf("Movie", "Video"),
+                    limit = 40,
+                  ).filter { canAttachAsExtra(it) && it.Id != null }
+                }.getOrDefault(emptyList())
+                attachExtraResults = found
+                attachExtraSearching = false
+              }
+            }
+          },
+          onAddExtra = { item ->
+            val id = item.Id
+            if (id != null && attachExtras.none { it.Id == id }) {
+              attachExtras = attachExtras + item
+            }
+          },
           onQueryChange = { attachQuery = it },
           onSearch = {
             val term = attachQuery.trim()
@@ -4723,6 +4767,9 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
             attachResults = emptyList()
             attachSelectedMovie = null
             attachError = null
+            attachExtraQuery = ""
+            attachExtraResults = emptyList()
+            attachExtraSearching = false
           },
           onConfirm = { selectedExtras ->
             val movie = attachSelectedMovie
@@ -4770,6 +4817,9 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
                 attachExtras = emptyList()
                 attachResults = emptyList()
                 attachSelectedMovie = null
+                attachExtraQuery = ""
+                attachExtraResults = emptyList()
+                attachExtraSearching = false
               }
             }
           },

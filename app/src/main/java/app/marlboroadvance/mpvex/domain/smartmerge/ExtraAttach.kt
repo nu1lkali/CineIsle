@@ -93,8 +93,15 @@ object ExtraAttach {
    */
   fun withoutVersionBinding(rawJson: String): String {
     val stripped = json.parseToJsonElement(rawJson).jsonObject.toMutableMap()
-    stripped.remove("MediaSources")
-    stripped.remove("MediaStreams")
+    // 凡是与「版本 / 媒体源 / 媒体流」相关的顶层字段一律不写回。标准 Emby 用
+    // MediaSources / MediaStreams，兼容层 / 插件还可能带 MediaSourceCount、
+    // AlternateSources 等，按前缀一起清掉最稳 —— 元数据回写永远不需要它们。
+    val versionKeys = stripped.keys.filter { key ->
+      key.startsWith("MediaSource", ignoreCase = true) ||
+        key.startsWith("MediaStream", ignoreCase = true) ||
+        key.equals("AlternateSources", ignoreCase = true)
+    }
+    versionKeys.forEach { stripped.remove(it) }
     return JsonObject(stripped).toString()
   }
 

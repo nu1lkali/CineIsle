@@ -12,8 +12,10 @@ object EmbyItemFields {
   /** 请求 Emby 时统一附加的扩展字段 */
   const val CORE =
     "BasicSyncInfo,MediaSourceCount,Overview,Genres,People,Studios,Taglines,MediaSources," +
-      // Size 是「按文件大小排序」的数据来源，Emby 默认不返回，必须显式索取
-      "Tags,SortName,ProductionLocations,Path,Size"
+      // ParentId：花絮绑定按 ParentId 找「同目录其它视频」要用。它属于「不索取就不返回」
+      // 的那一类（不带时 EmbyItem.ParentId 恒为 null），而它是标准 BaseItemDto 字段，
+      // 列表里多带一个开销可忽略 —— 不带的话同目录候选会永远是空的。
+      "ParentId,Tags,SortName,ProductionLocations,Path,Size"
 
   /**
    * [CORE] + **本地排序要用的那几个键**：年份 / 评分 / 添加时间 / 首播日期。
