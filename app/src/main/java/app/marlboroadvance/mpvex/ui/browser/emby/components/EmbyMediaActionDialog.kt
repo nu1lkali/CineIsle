@@ -130,6 +130,8 @@ fun EmbyMediaActionsDialog(
   mergeGroupCount: Int = 0,
   /** 打开「合并同番号」确认抽屉；null = 当前条目不适用。 */
   onMergeSameCode: (() -> Unit)? = null,
+  /** 打开「绑定花絮到影片」（把当前条目作为花絮挂到一部正片）；null = 不适用。 */
+  onAttachToMovie: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   // 用 ViewModel 作用域而非 rememberCoroutineScope()：菜单/抽屉一点完就关闭，
@@ -168,6 +170,7 @@ fun EmbyMediaActionsDialog(
       onOpen = { page = it },
       mergeGroupCount = mergeGroupCount,
       onMergeSameCode = onMergeSameCode,
+      onAttachToMovie = onAttachToMovie,
     )
 
     MediaPage.EDIT_METADATA -> if (isPhoto) {
@@ -373,6 +376,7 @@ private fun EmbyMediaActionMenu(
   onOpen: (MediaPage) -> Unit,
   mergeGroupCount: Int,
   onMergeSameCode: (() -> Unit)?,
+  onAttachToMovie: (() -> Unit)?,
 ) {
   val context = LocalContext.current
   // 用 ViewModel 作用域而非 rememberCoroutineScope()：菜单/抽屉一点完就关闭，
@@ -477,6 +481,19 @@ private fun EmbyMediaActionMenu(
             onClick = {
               onDismissRequest()
               onMergeSameCode()
+            },
+          )
+        }
+        // 绑定花絮到影片：这个条目本身没有番号/名字乱、刮不出来时，把它作为额外版本
+        // 挂到一部搜索出来的正片上，元数据沿用正片。与「合并同番号」（平级、自动识别）
+        // 是两条独立路径，所以即便 mergeGroupCount<2 也照样显示。
+        if (onAttachToMovie != null) {
+          DropdownMenuItem(
+            text = { Text("绑定花絮到影片") },
+            leadingIcon = { Icon(Icons.Default.Movie, contentDescription = null) },
+            onClick = {
+              onDismissRequest()
+              onAttachToMovie()
             },
           )
         }

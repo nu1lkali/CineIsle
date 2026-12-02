@@ -4475,8 +4475,27 @@ android {
     //  · 点「随机」后先把封面按揭晓层的解码参数取进内存缓存，再弹层 ⇒ 第一帧就是成品图，
     //    不再「弹窗先出来、封面随后刷上去」。预取有 700ms 上限，超时照常显示。
     //  · 「重抽」改为新封面就绪后再换，旧封面不留空档；连点用序号作废迟到结果。
-    versionCode = 392
-    versionName = "1.6.98"
+    // ── v393（修复轮，versionCode +1，versionName 仍为 1.6.98）：首页媒体库区距顶栏过远 ──
+    //  · 第一块区块标题的额外 top padding 10dp→2dp（标题自身已有 vertical 8dp）。
+    // ── v394（功能轮，versionCode +1，versionName 涨到 1.6.99）：花絮绑定到影片（无番号多版本 + 元数据按正片）──
+    //  · 长按花絮 → 搜正片 → 两阶段绑定：MergeVersions + 正片身份字段整包回写。
+    // ── v395（修复轮，versionCode +1，versionName 仍为 1.6.99）：花絮绑定 + strm 直链播放 ──
+    //  · 菜单项「绑定花絮到影片」去掉末尾省略号（它直接开全屏选择器，不是半截待续动作）。
+    //  · 修「点了没反应」：菜单 onClick 先 onDismissRequest() 把 actionTarget 置空，
+    //    回调里又读 actionTarget ⇒ 永远拿 null。改由外层已捕获的 target 传参，不再回读。
+    //  · 绑定成功后不再连弹两条 Toast：给 applyQuickMergeResult 加 showToast 开关，
+    //    绑定路径关掉它内部的「已合并 N 个条目」，只留「已绑定 N 个花絮」。
+    //  · 修「部分服务器 strm 提示 HTTP 403、vidhub 却能播」：strm 远端直连探不通时，
+    //    原回退到不带 PlaySessionId 的裸 static=true 地址被服务器 403；现改回退到
+    //    PlaybackInfo 的服务器直出地址（带 PlaySessionId，仍不转码），与 vidhub 同源。
+    // ── v396（修复轮，versionCode +1，versionName 仍为 1.6.99）：绑定花絮窗口全屏化 + Toast ──
+    //  · 「绑定花絮到影片」全屏对话框改为 edge-to-edge（decorFitsSystemWindows=false）：
+    //    状态栏 / 底部导航条区域不再露出下层页面，Surface 底色铺满整屏；内容仍用
+    //    systemBars padding 让开系统栏，不会被压住。
+    //  · 绑定结果 Toast 过长被系统截断：固定状态放最前、片名按显示宽度预裁（复用
+    //    truncateForToast），技术原因不再塞进 Toast（已在「智能媒体合并 → 历史」里）。
+    versionCode = 396
+    versionName = "1.6.99"
 
     vectorDrawables {
       useSupportLibrary = true

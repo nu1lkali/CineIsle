@@ -279,6 +279,240 @@ class SmartMergeManager(
     performMerge(server, candidate, selectedPrimaryId)
   }
 
+  /**
+   * 「花絮挂到正片」两阶段绑定（媒体库长按花絮 → 搜正片 → 绑定）。
+   *
+   * 与 [performMerge] 的区别：那是平级合并、谁的元数据留下由服务端猜；
+   * 这里是**主从绑定** —— 花絮没有番号、名字乱、刮不出来，元数据必须取正片的。
+   *
+   * 两阶段：
+   *  1. `mergeVersions([movieId] + extraIds)` 生成多版本条目（Emby 原生能力）；
+   *  2. 把正片的身份字段整包回写到结果条目（Emby 不认主项目，必须自己写），
+   *     全程走 [ExtraAttach] 的 JsonObject 手术，不碰 MediaSources / UserData。
+   *
+   * 安全闸门（管理员 / 存在性 / 非多版本 / 快照 / 账本）与 [performMerge] 完全一致。
+   *
+   * @param movieId 正片 Id（元数据 donor）
+   * @param extraIds 花絮 Id 列表（挂到正片上的物料）
+   * @return 合并结果；status=OP_DONE 表示多版本已建立，`metadataNote` 说明元数据是否落库
+   */
+  suspend fun attachExtrasToMovie(
+    server: EmbyServer,
+    movieId: String,
+    extraIds: List<String>,
+  ): SmartMergeOperation? = withContext(Dispatchers.IO) {
+    performAttach(server, movieId, extraIds)
+  }
+
+  private suspend fun performAttach(
+    server: EmbyServer,
+    movieId: String,
+    extraIds: List<String>,
+  ): SmartMergeOperation? {
+    if (_scanning.value) {
+      _message.value = "正在扫描媒体库，请等扫描结束再绑定"
+      return null
+    }
+    if (!mergeRunning.compareAndSet(false, true)) {
+      _message.value = "另一个合并正在进行，请稍后再试"
+      return null
+    }
+    _message.value = null
+    var pending: SmartMergeOperation? = null
+    val ids = (listOf(movieId) + extraIds).distinct()
+    return try {
+      if (movieId.isBlank() || extraIds.isEmpty() || ids.size < 2) {
+        _message.value = "需要正片和至少一个花絮"
+        return null
+      }
+      if (!EmbyClient.fetchIsAdmin(server)) {
+        _message.value = "需要 Emby 管理员权限才能绑定多版本"
+        return null
+      }
+      // 合并前查询所有条目：存在性 + 已是多版本拦截（花絮多半是单片，正片也不能已是多版本）
+      val existing = runCatching { repository.getItemsByIds(server, ids) }
+        .onFailure { error ->
+          SmartMergeLog.error("绑定前查询条目失败 serverId=${server.id} ids=$ids", error)
+        }
+        .getOrDefault(emptyList())
+      if (existing.mapNotNull { it.Id }.distinct().size != ids.size) {
+        _message.value = "部分条目已不存在，请重新进入媒体库再试"
+        return null
+      }
+      if (existing.any { it.MediaSources.orEmpty().size > 1 }) {
+        _message.value = "其中有条目已是多版本，不能重复绑定；请先在 Emby 拆分"
+        return null
+      }
+      val movie = existing.first { it.Id == movieId }
+      val movieName = movie.Name.orEmpty()
+
+      // ── 阶段 0：快照 ──
+      // 正片的完整原文必须在合并**前**抓：MergeVersions 后原 ItemId 可能失效，
+      // 事后就再也拿不到 donor 元数据了。
+      val operationId = "attach-${System.currentTimeMillis()}"
+      var donorRaw: String? = null
+      val snapshots = try {
+        ids.map { itemId ->
+          val rawJson = EmbyClient.getItemRawJson(server, itemId)
+          if (itemId == movieId) donorRaw = rawJson
+          val item = json.decodeFromString<EmbyItem>(rawJson)
+          journal.saveRawSnapshot(operationId, itemId, rawJson)
+          SmartMergeItemSnapshot(
+            itemId = itemId,
+            name = item.Name.orEmpty(),
+            path = item.Path,
+            providerIds = item.ProviderIds,
+            mediaSourcePaths = item.MediaSources.orEmpty().mapNotNull { it.Path },
+            userDataJson = item.UserData?.let { json.encodeToString(it) },
+            rawFile = "$operationId/${snapshotFileName(itemId)}.json",
+          )
+        }
+      } catch (error: Throwable) {
+        SmartMergeLog.error("绑定前快照不完整，已阻止 serverId=${server.id} ids=$ids", error)
+        journal.deleteSnapshots(operationId)
+        _message.value = "无法完整保存合并前快照，已阻止绑定：${error.message ?: error::class.simpleName}"
+        return null
+      }
+      val donorJson = donorRaw
+      if (donorJson == null) {
+        _message.value = "正片快照读取失败，已阻止绑定"
+        journal.deleteSnapshots(operationId)
+        return null
+      }
+
+      val running = SmartMergeOperation(
+        id = operationId,
+        serverId = server.id,
+        candidateId = "attach:$movieId",
+        candidateCode = "花絮绑定",
+        candidateTitle = movieName,
+        originalItemIds = ids,
+        snapshots = snapshots,
+        status = OP_RUNNING,
+        serverVersion = server.version,
+        createdAt = System.currentTimeMillis(),
+      )
+      saveOperation(running)
+      pending = running
+      SmartMergeLog.info(
+        "花絮绑定开始 serverId=${server.id} operationId=$operationId " +
+          "正片=$movieId 花絮=${extraIds.joinToString(",")}",
+      )
+
+      // ── 阶段 1：Emby 原生多版本合并 ──
+      EmbyClient.mergeVersions(server, ids)
+      SmartMergeLog.info("MergeVersions 已返回 operationId=$operationId")
+
+      // 回读找结果条目：优先"原 Id 还在 且 MediaSources>=2"，再退回番号/片名搜索
+      val after = runCatching { repository.getItemsByIds(server, ids) }
+        .getOrDefault(emptyList())
+      val snapshotPaths = snapshots.flatMap { it.mediaSourcePaths }.toSet()
+      val byId = after.firstOrNull { item ->
+        item.MediaSources.orEmpty().mapNotNull { it.Path }.count { it in snapshotPaths } >= 2
+      }
+      val bySearch = if (byId == null) {
+        runCatching {
+          repository.getItems(
+            server = server,
+            searchTerm = movie.Name ?: movieId,
+            includeItemTypes = listOf("Movie", "Video"),
+            recursive = true,
+            isFolder = false,
+            limit = 20,
+            fields = SMART_MERGE_FIELDS,
+          ).Items.firstOrNull { item ->
+            item.MediaSources.orEmpty().mapNotNull { it.Path }
+              .count { it in snapshotPaths } >= 2 || item.MediaSources.orEmpty().size >= 2
+          }
+        }.getOrNull()
+      } else {
+        null
+      }
+      val result = byId ?: bySearch
+      if (result?.Id == null) {
+        SmartMergeLog.error("绑定后未查到多版本结果 operationId=$operationId")
+        val failed = running.copy(
+          status = OP_VERIFY_FAILED,
+          completedAt = System.currentTimeMillis(),
+          metadataNote = "多版本合并接口已返回，但未查到结果条目；请在 Emby 中人工确认",
+        )
+        saveOperation(failed)
+        pending = null
+        _message.value = failed.metadataNote
+        return failed
+      }
+
+      // ── 阶段 2：把正片元数据整包回写到结果条目 ──
+      var transplanted = false
+      var transplantNote = "元数据已按正片写入"
+      runCatching {
+        val resultRaw = EmbyClient.getItemRawJson(server, result.Id!!)
+        val rewritten = ExtraAttach.transplantMetadata(donorJson, resultRaw)
+        // POST 回 200 ≠ 落库（PersonMerger 踩过）：先 POST，回读校验不过再切 PUT
+        var verb = EmbyClient.updateItemRawJson(server, result.Id!!, rewritten)
+        val verifyRaw = EmbyClient.getItemRawJson(server, result.Id!!)
+        val check = ExtraAttach.verifyMetadata(verifyRaw, donorJson)
+        if (!check.ok) {
+          SmartMergeLog.warn(
+            "元数据 POST 未落库，切 PUT operationId=$operationId 差异=${check.mismatches.joinToString()}",
+          )
+          verb = EmbyClient.updateItemRawJson(server, result.Id!!, rewritten, preferPut = true)
+          val verifyRaw2 = EmbyClient.getItemRawJson(server, result.Id!!)
+          val check2 = ExtraAttach.verifyMetadata(verifyRaw2, donorJson)
+          transplanted = check2.ok
+          transplantNote = if (check2.ok) {
+            "元数据已按正片写入（$verb）"
+          } else {
+            "元数据未完全落库：${check2.mismatches.joinToString()}；多版本本身已成功"
+          }
+        } else {
+          transplanted = true
+          transplantNote = "元数据已按正片写入（$verb）"
+        }
+      }.onFailure { error ->
+        SmartMergeLog.error("元数据回写失败 operationId=$operationId resultId=${result.Id}", error)
+        transplantNote = "元数据回写失败：${error.message ?: error::class.simpleName}；多版本本身已成功"
+      }
+
+      val names = result.MediaSources.orEmpty().mapNotNull { source ->
+        source.Name?.takeIf { it.isNotBlank() }
+          ?: source.Path?.substringAfterLast('/')?.substringAfterLast('\\')
+      }
+      val done = running.copy(
+        resultItemId = result.Id,
+        resultVersionNames = names,
+        status = OP_DONE,
+        completedAt = System.currentTimeMillis(),
+        metadataNote = transplantNote,
+      )
+      saveOperation(done)
+      pending = null
+      _message.value = "已把 ${extraIds.size} 个花絮绑定到「$movieName」；$transplantNote" +
+        if (transplanted) "" else "，请到 Emby 核对元数据"
+      SmartMergeLog.info(
+        "花絮绑定完成 operationId=$operationId status=${done.status} " +
+          "resultItemId=${result.Id} 元数据=$transplanted 版本=${names.joinToString("/")}",
+      )
+      done
+    } catch (e: Throwable) {
+      val reason = e.message ?: e::class.simpleName ?: "未知错误"
+      SmartMergeLog.error("花絮绑定失败 operationId=${pending?.id ?: "-"}", e)
+      pending?.let { running ->
+        saveOperation(
+          running.copy(
+            status = OP_FAILED,
+            completedAt = System.currentTimeMillis(),
+            error = "绑定失败：$reason",
+          ),
+        )
+      }
+      _message.value = "绑定失败：$reason"
+      null
+    } finally {
+      mergeRunning.set(false)
+    }
+  }
+
   @Suppress("UNUSED_PARAMETER")
   private suspend fun performMerge(
     server: EmbyServer,

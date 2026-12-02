@@ -105,15 +105,37 @@ object EmbyStreamApi {
     // 只是换个地方再犯一次。
     val source = info.MediaSources?.firstOrNull { it.Id == mediaSourceId } ?: return null
 
+    return serverDirectStreamUrl(
+      server = server,
+      itemId = itemId,
+      source = source,
+      playSessionId = info.PlaySessionId,
+      fallbackSourceId = mediaSourceId,
+    )
+  }
+
+  /**
+   * 用 PlaybackInfo 里的媒体源拼出服务器「直出」（不转码）的播放地址。
+   *
+   * 与 [directStreamUrlForSource] 同一套口径：优先服务器给的 [PlaybackMediaSource.DirectStreamUrl]，
+   * 没有就自己拼 `/Videos/{id}/stream?Static=true`，并带上 PlaySessionId / DeviceId。
+   * 缺 PlaySessionId 时，部分服务器会对 strm 的 static 直出回 403（本次排查的根因）。
+   */
+  private fun serverDirectStreamUrl(
+    server: EmbyServer,
+    itemId: String,
+    source: PlaybackMediaSource,
+    playSessionId: String?,
+    fallbackSourceId: String?,
+  ): String? {
     source.DirectStreamUrl?.takeIf { it.isNotBlank() }?.let {
       return ensureApiKey(absolutize(server, it), server)
     }
-
-    // 服务器没给直连地址：自己拼，这次带上 PlaySessionId（官方文档的必需参数）
+    val sourceId = source.Id ?: fallbackSourceId ?: return null
     val q = LinkedHashMap<String, String?>()
     q["Static"] = "true"
-    q["MediaSourceId"] = source.Id ?: mediaSourceId
-    info.PlaySessionId?.let { q["PlaySessionId"] = it }
+    q["MediaSourceId"] = sourceId
+    playSessionId?.let { q["PlaySessionId"] = it }
     q["DeviceId"] = androidDeviceId(server.id.toString())
     if (server.apiToken.isNotEmpty()) q["api_key"] = server.apiToken
     val qs = q.entries.joinToString("&") { (k, v) ->
@@ -440,7 +462,18 @@ object EmbyStreamApi {
         }
         val url = StrmDirectLink.directUrl(source.Path) ?: return@use null
         val direct = StrmDirectPlayInfo(url = url, requiredHeaders = source.RequiredHttpHeaders.orEmpty())
-        if (probe) direct.takeIf { probeStrmDirect(it) } else direct
+        if (!probe || probeStrmDirect(direct)) return@use direct
+
+        // strm 里的远端地址手机直连不通：退回服务器「直出」（不转码，服务端代为拉流），
+        // 与 vidhub / 官方客户端同源 —— 带 PlaySessionId，避免裸 static=true 被 403。
+        val serverDirect = serverDirectStreamUrl(
+          server = server,
+          itemId = itemId,
+          source = source,
+          playSessionId = info.PlaySessionId,
+          fallbackSourceId = source.Id,
+        ) ?: return@use null
+        StrmDirectPlayInfo(url = serverDirect, requiredHeaders = emptyMap())
       }
     }.getOrNull()
   }

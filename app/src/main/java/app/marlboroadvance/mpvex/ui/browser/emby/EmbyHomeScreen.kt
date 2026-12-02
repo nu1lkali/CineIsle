@@ -1110,7 +1110,9 @@ fun EmbyHomeScreen(
                 }
                 EmbySectionHeader(
                   title = stringResource(R.string.emby_section_libraries),
-                  modifier = Modifier.padding(top = 10.dp),
+                  // 首页第一块紧跟顶栏：标题组件自身已有 vertical 8dp，
+                  // 这里再给 10dp 就会显得「媒体库离 appbar 一大截」。只留 2dp。
+                  modifier = Modifier.padding(top = 2.dp),
                   // 随机抽一个库（选择困难症用）。候选不足两个时整块不画：
                   // 只有一个可抽时按钮等于「直接进它」，摆着只是噪音。
                   // ⚠️ action 恒传非空 lambda、在内部判条件，而不是外面 `if (...) { {...} } else null`：

@@ -138,6 +138,14 @@ data class SmartMergeOperation(
   val error: String? = null,
   /** UNTESTED / SUPPORTED / UNSUPPORTED：拆分能力必须先真机验证 */
   val splitSupport: String = SPLIT_UNTESTED,
+  /**
+   * 花絮绑定专用：正片元数据回写的结果说明。
+   *
+   * 多版本合并本身成功（status=OP_DONE）但元数据 transplant 未完全落库时，
+   * 用这个字段记录原因 —— 不能改写 status，否则 UI 会以为整个合并失败。
+   * null = 非花絮绑定操作，或元数据回写成功且无需额外说明。
+   */
+  val metadataNote: String? = null,
 )
 
 @Serializable

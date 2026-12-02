@@ -174,6 +174,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.GachaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyProgressBar
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyQuickMergeSheet
+import app.marlboroadvance.mpvex.ui.browser.emby.components.ExtraAttachSheet
+import app.marlboroadvance.mpvex.ui.browser.emby.components.truncateForToast
 import app.marlboroadvance.mpvex.ui.browser.emby.components.MEDIA_BADGE_BG
 import app.marlboroadvance.mpvex.ui.browser.emby.components.FOLDER_ICON_BLUE
 import app.marlboroadvance.mpvex.ui.browser.emby.components.LocalEmbyAppearance
@@ -418,6 +420,41 @@ data class EmbyLibraryScreen(
     var quickMergeConfirmOpen by remember { mutableStateOf(false) }
     // 本页至少完成过一次快速合并：顶栏出现「智能合并历史」入口
     var quickMergedOnce by remember { mutableStateOf(false) }
+
+    // ── 花絮绑定到影片（长按花絮 → 搜正片 → 两阶段绑定）──
+    var attachExtras by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var attachSheetOpen by remember { mutableStateOf(false) }
+    var attachQuery by remember { mutableStateOf("") }
+    var attachResults by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var attachSelectedMovie by remember { mutableStateOf<EmbyItem?>(null) }
+    var attachLoading by remember { mutableStateOf(false) }
+    var attachError by remember { mutableStateOf<String?>(null) }
+
+    // 花絮绑定辅助：条目能不能当"被挂上去的花絮"（影视单片、非多版本）
+    fun canAttachAsExtra(item: EmbyItem): Boolean {
+      if (item.Id.isNullOrBlank()) return false
+      if (isFolderLike(item)) return false
+      if (item.Type.equals("Person", ignoreCase = true) ||
+        item.Type.equals("Photo", ignoreCase = true) ||
+        item.Type.equals("PhotoAlbum", ignoreCase = true)
+      ) return false
+      return item.MediaSources.orEmpty().size <= 1
+    }
+
+    // 同目录其它单片视频：花絮通常和正片放一起；默认全选，让用户可取消。
+    // 不强行判断"是不是花絮"（名字乱、无番号判断不可靠），只按"同 ParentId + 非多版本 +
+    // 不限 12 个"给候选，最终由用户在 sheet 里勾选。
+    fun sameDirectoryExtraCandidates(
+      target: EmbyItem,
+      allItems: List<EmbyItem>,
+    ): List<EmbyItem> {
+      val parent = target.ParentId ?: return emptyList()
+      return allItems.filter { candidate ->
+        candidate.Id != target.Id &&
+          candidate.ParentId == parent &&
+          canAttachAsExtra(candidate)
+      }.take(12)
+    }
 
     // ── 搜索态跨「详情页压栈」留存（需求：搜索结果返回保持 v1）──
     // nav3 只组合栈顶 entry，点进详情页时本页组合被销毁，页面内的 remember 全部归零 ——
@@ -2518,6 +2555,7 @@ data class EmbyLibraryScreen(
     suspend fun applyQuickMergeResult(
       operation: SmartMergeOperation,
       primaryId: String?,
+      showToast: Boolean = true,
     ) {
       val removedIds = operation.originalItemIds.toSet()
       val keepId = operation.resultItemId ?: primaryId ?: removedIds.firstOrNull() ?: return
@@ -2572,14 +2610,16 @@ data class EmbyLibraryScreen(
       cacheItems()
       quickMergedOnce = true
 
-      Toast.makeText(
-        context,
-        when (operation.status) {
-          OP_DONE -> "已合并 ${removedIds.size} 个条目，列表已就地更新"
-          else -> "合并请求已提交；结果尚未确认，已保留所选主项目，可下拉刷新核对"
-        },
-        Toast.LENGTH_LONG,
-      ).show()
+      if (showToast) {
+        Toast.makeText(
+          context,
+          when (operation.status) {
+            OP_DONE -> "已合并 ${removedIds.size} 个条目，列表已就地更新"
+            else -> "合并请求已提交；结果尚未确认，已保留所选主项目，可下拉刷新核对"
+          },
+          Toast.LENGTH_LONG,
+        ).show()
+      }
     }
 
     /**
@@ -4534,6 +4574,22 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
             } else {
               null
             },
+            onAttachToMovie = if (canAttachAsExtra(target)) {
+              {
+                // 花絮来源＝当前长按项 + 同目录里其它单片视频（默认全选，sheet 内可取消）
+                // ⚠️ 这里必须用外层已捕获的 `target`，不能重新读 `actionTarget`：
+                // 菜单项 onClick 会先 onDismissRequest()（把 actionTarget 置空）再回调，
+                // 读 actionTarget 到执行时已是 null，等于点了没反应。
+                attachExtras = listOf(target) + sameDirectoryExtraCandidates(target, displayItems)
+                attachQuery = ""
+                attachResults = emptyList()
+                attachSelectedMovie = null
+                attachError = null
+                attachSheetOpen = true
+              }
+            } else {
+              null
+            },
           )
         }
         } // 关闭锚定 Box（菜单跟着长按的那一点走）
@@ -4621,6 +4677,103 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
               }
             }
           },
+        )
+      }
+    }
+
+    // ── 花絮绑定到影片：搜索正片 → 选一部 → 两阶段绑定（合并 + 元数据回写）──
+    if (attachSheetOpen) {
+      val currentServer = server
+      if (currentServer != null) {
+        ExtraAttachSheet(
+          extras = attachExtras,
+          query = attachQuery,
+          results = attachResults,
+          selectedMovie = attachSelectedMovie,
+          loading = attachLoading,
+          imageUrl = { item -> viewModel.imageUrl(currentServer, item, "Primary", 240) },
+          onQueryChange = { attachQuery = it },
+          onSearch = {
+            val term = attachQuery.trim()
+            if (term.isNotBlank()) {
+              attachLoading = true
+              attachError = null
+              viewModel.viewModelScope.launch {
+                val found = runCatching {
+                  viewModel.search(
+                    server = currentServer,
+                    term = term,
+                    itemTypes = listOf("Movie", "Video"),
+                    limit = 40,
+                  ).filter { canAttachAsExtra(it) && it.Id != null }
+                }.getOrDefault(emptyList())
+                attachResults = found
+                attachLoading = false
+                if (found.isEmpty()) attachError = "没有找到可绑定的正片（已是多版本的条目不能作为正片）"
+              }
+            }
+          },
+          onSelectMovie = { movie ->
+            attachSelectedMovie = if (attachSelectedMovie?.Id == movie.Id) null else movie
+            attachError = null
+          },
+          onDismiss = {
+            attachSheetOpen = false
+            attachExtras = emptyList()
+            attachResults = emptyList()
+            attachSelectedMovie = null
+            attachError = null
+          },
+          onConfirm = { selectedExtras ->
+            val movie = attachSelectedMovie
+            val extraIds = selectedExtras.mapNotNull { it.Id }.distinct()
+            if (movie?.Id == null || extraIds.isEmpty()) {
+              attachError = "请先选一部正片并确认花絮"
+            } else {
+              attachSheetOpen = false
+              attachLoading = true
+              // 绑定任务挂 ViewModel 作用域：立刻返回也不会取消（与快速合并同一原则）
+              viewModel.viewModelScope.launch {
+                val operation = smartMergeManager.attachExtrasToMovie(
+                  server = currentServer,
+                  movieId = movie.Id!!,
+                  extraIds = extraIds,
+                )
+                attachLoading = false
+                if (operation == null) {
+                  Toast.makeText(
+                    context,
+                    smartMergeManager.message.value ?: "绑定失败，请到「智能媒体合并 → 历史」查看原因",
+                    Toast.LENGTH_LONG,
+                  ).show()
+                } else {
+                  // 就地更新：正片卡片替换成合并结果，花絮卡片从列表移除。
+                  // 这里关掉 applyQuickMergeResult 内部的「已合并」提示，避免和下面
+                  // 「已绑定 N 个花絮」连弹两条 Toast。
+                  applyQuickMergeResult(operation, movie.Id, showToast = false)
+                  quickMergedOnce = true
+                  val note = operation.metadataNote.orEmpty()
+                  // Toast 宽度有限：长中文片名 + 技术原因很容易超出，被系统从尾部截断。
+                  // 固定状态放最前、片名按显示宽度预裁；技术细节不塞进 Toast ——
+                  // 它已经写进「智能媒体合并 → 历史」，这里只给一句可读的结果。
+                  val incomplete = note.contains("未") || note.contains("失败")
+                  Toast.makeText(
+                    context,
+                    if (incomplete) {
+                      "已绑定 ${extraIds.size} 个花絮；部分信息未写入，详见合并历史"
+                    } else {
+                      "已绑定 ${extraIds.size} 个花絮到「${truncateForToast(movie.Name ?: "影片", maxUnits = 12)}」"
+                    },
+                    Toast.LENGTH_LONG,
+                  ).show()
+                }
+                attachExtras = emptyList()
+                attachResults = emptyList()
+                attachSelectedMovie = null
+              }
+            }
+          },
+          errorMessage = attachError,
         )
       }
     }
