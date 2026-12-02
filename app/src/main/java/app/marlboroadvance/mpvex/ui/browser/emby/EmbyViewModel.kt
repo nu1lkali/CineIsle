@@ -1361,10 +1361,31 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
     mediaSourceId: String? = null,
   ): StrmDirectPlayInfo? {
     if (!shouldPlayStrmDirect()) return null
+    return resolveStrmDirectUnconditional(server, item, mediaSourceId)
+  }
+
+  /**
+   * [resolveStrmDirectIfEnabled] 的**不受开关约束**版本：多版本队列专用。
+   *
+   * ## 为什么队列要无视开关
+   *
+   * 用户服务器实测（2026-12-02）：`/Videos/{id}/stream` **完全忽略 `MediaSourceId`** ——
+   * 同一条目 4 个版本（11876665224 / 7252769884 / 76530073 / 161887797 字节）
+   * 拿到的永远是第一个。而 `PlaybackInfo.MediaSources[].Path`（`/smartstrm?media_id=…`）
+   * 按版本正确区分。所以「逐条按版本取 Path」不是可选的加速手段，而是多版本队列
+   * **唯一**能让切集真的换片的途径 —— 这跟「省一次中转」的开关是两件事，
+   * 不该被 `emby_strm_direct_play` 默认关闭挡住。
+   *
+   * 仍然严守两条底线：
+   *  1. 只有条目 Path 确实是 `.strm` 才走（普通片源没有版本私有的远端地址）；
+   *  2. 任何一步拿不到就返回 null，调用方回退正常流地址 —— 绝不因为这里失败而打不开。
+   */
+  private suspend fun resolveStrmDirectUnconditional(
+    server: EmbyServer,
+    item: EmbyItem,
+    mediaSourceId: String? = null,
+  ): StrmDirectPlayInfo? {
     val itemId = item.Id ?: return null
-    // 有明确证据说明「这不是 .strm」（Path 是 .mkv / 远端 URL 之外的普通路径）就直接跳过，
-    // 避免为普通片源白发一次 PlaybackInfo。
-    // Path 为空（列表查询没带这个字段）时仍然去问一次 —— 不能因为字段缺失就漏掉 strm。
     val itemPath = item.Path
     if (!itemPath.isNullOrBlank() && !StrmDirectLink.isStrmPath(itemPath)) return null
     return withContext(Dispatchers.IO) {
@@ -1468,12 +1489,33 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     if (versionQueue.size > 1) {
-      // 多版本连播：探测口径与下面剧集分支完全一致 —— **只探用户马上要播的那一条**。
-      // 逐条预解析会让起播时间线性叠加（见下面那段说明），而且同一部影片的多个版本
-      // 走的是同一个 mediaSource，逐个探也没多拿到任何信息。
+      // ⚠️⚠️ 多版本队列必须**逐条**解析各自版本的真实地址，不能只给首条。
+      //
+      // 2026-12-02 实测（用户服务器，STRM + 兼容层）：
+      //   条目 2547328 有 4 个 MediaSource，PlaybackInfo 里声明的大小各不相同
+      //   （11876665224 / 7252769884 / 76530073 / 0），但 `/Videos/{id}/stream`
+      //   对**这四个 Id 全部返回同一个 11876665224** —— 服务端完全忽略 `MediaSourceId`
+      //   （带不带 PlaySessionId 都一样，`Static=true` 大写也一样）。
+      //   结果是：队列里 4 条的 URL 参数不同、拉到的字节完全相同 ⇒ 用户看到的就是
+      //   「怎么切都是同一个版本」。
+      //   而每个版本的 `MediaSources[].Path`（形如 `/smartstrm?item_id=…&media_id=…`）
+      //   实测**按版本正确区分**（四个 media_id 分别返回 11876665224 / 7252769884 /
+      //   76530073 / 161887797），逐条取它即可绕过。
+      //
+      // 并发解析：这是起播前的阻塞段，串行 N 个版本会线性叠加（见下方剧集分支同样的教训）。
+      // 任一条失败只影响那一条（回退 /stream），不拖累整条队列。
       val first = versionQueue.first()
       val firstId = first.item.Id.orEmpty()
-      val strmDirect = resolveStrmDirectIfEnabled(server, first.item, first.mediaSourceId)
+      val directResults = coroutineScope {
+        versionQueue.map { entry ->
+          entry.playbackKey to async {
+            runCatching { resolveStrmDirectUnconditional(server, entry.item, entry.mediaSourceId) }
+              .getOrNull()
+          }
+        }.associate { (key, deferred) -> key to deferred.await() }
+      }
+
+      val strmDirect = directResults[first.playbackKey]
       // 首条能不能播，决定了整条队列有没有意义：第一条就是死链 / 反代 5xx 时，
       // 后面即使切过去也全是同一条失效链路。所以与单片分支同口径 —— 拦在起播之前，
       // 用播放页的错误卡片把原因说出来（v341）。
@@ -1492,13 +1534,19 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
         )
         return
       }
-      val directUrls: Map<String, String> = if (strmDirect != null) {
-        // ⚠️ 键必须用 playbackKey（itemId#sourceId），不能用 itemId：
-        //    多版本队列里所有条目的 itemId 相同，按 itemId 命中会让**每个版本都拿到首条的直链**。
-        mapOf(first.playbackKey to strmDirect.url)
-      } else {
-        firstProbe?.urlOrNull?.let { mapOf(first.playbackKey to it) } ?: emptyMap()
+      // 键一律用 playbackKey（itemId#sourceId）：多版本队列里所有条目 itemId 相同，
+      // 按 itemId 命中会让每个版本都拿到首条的直链。
+      val directUrls: MutableMap<String, String> = LinkedHashMap()
+      directResults.forEach { (key, info) -> info?.url?.let { directUrls[key] = it } }
+      if (strmDirect == null) {
+        // 首条没走 strm 直链时，把它探到的（或原始）地址也放进表里，口径与改动前一致
+        firstProbe?.urlOrNull?.let { directUrls[first.playbackKey] = it }
       }
+      android.util.Log.i(
+        "EmbyViewModel",
+        "多版本队列直链解析 ${directUrls.size}/${versionQueue.size} 条成功 " +
+          "keys=${directUrls.keys.joinToString(",")}",
+      )
       val directHeaders = strmDirect?.let {
         StrmDirectLink.headerArray(it.requiredHeaders, EmbyClient.STREAM_USER_AGENT)
       }
