@@ -81,6 +81,23 @@ object ExtraAttach {
     return JsonObject(merged).toString()
   }
 
+  /**
+   * 把「元数据回写」用的 JSON 里会重新触发版本绑定的字段清掉。
+   *
+   * 真机反馈：合并后回读到的是**多版本条目**（`MediaSources` 里已经有两条来源），
+   * 我们把它整包原样 POST/PUT 回去，部分服务端（兼容层）会据此**再扩散一次版本绑定** —
+   * 表现就是「正片显示 2 个版本，被并进来的花絮也显示 2 个版本」。合并本身已经把版本
+   * 关系建好了，元数据回写只该改身份字段，绝不能再带版本来源。
+   *
+   * 只用于元数据回写这一步；整包编辑（编辑元数据抽屉）仍然原样发送。
+   */
+  fun withoutVersionBinding(rawJson: String): String {
+    val stripped = json.parseToJsonElement(rawJson).jsonObject.toMutableMap()
+    stripped.remove("MediaSources")
+    stripped.remove("MediaStreams")
+    return JsonObject(stripped).toString()
+  }
+
   /** 回读校验：结果条目的关键身份字段是否已经是正片的。 */
   data class MetadataCheck(
     val ok: Boolean,

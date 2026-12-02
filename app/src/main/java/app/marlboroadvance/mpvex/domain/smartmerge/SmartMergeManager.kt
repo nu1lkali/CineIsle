@@ -407,9 +407,12 @@ class SmartMergeManager(
       val after = runCatching { repository.getItemsByIds(server, ids) }
         .getOrDefault(emptyList())
       val snapshotPaths = snapshots.flatMap { it.mediaSourcePaths }.toSet()
-      val byId = after.firstOrNull { item ->
+      // 优先把「正片」当结果：兼容服务端有时会让正片与花絮都变成多版本容器，
+      // 元数据回写必须落在正片上，不能落到被并进来的花絮上（否则花絮也被改名成正片）。
+      val mergedCandidates = after.filter { item ->
         item.MediaSources.orEmpty().mapNotNull { it.Path }.count { it in snapshotPaths } >= 2
       }
+      val byId = mergedCandidates.firstOrNull { it.Id == movieId } ?: mergedCandidates.firstOrNull()
       val bySearch = if (byId == null) {
         runCatching {
           repository.getItems(
@@ -448,15 +451,18 @@ class SmartMergeManager(
       runCatching {
         val resultRaw = EmbyClient.getItemRawJson(server, result.Id!!)
         val rewritten = ExtraAttach.transplantMetadata(donorJson, resultRaw)
+        // 元数据回写只带身份字段：去掉 MediaSources / MediaStreams，避免服务端
+        // 据整包 JSON 再次扩散多版本绑定（正片与花絮都变成 2 个版本的那个 bug）。
+        val payload = ExtraAttach.withoutVersionBinding(rewritten)
         // POST 回 200 ≠ 落库（PersonMerger 踩过）：先 POST，回读校验不过再切 PUT
-        var verb = EmbyClient.updateItemRawJson(server, result.Id!!, rewritten)
+        var verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload)
         val verifyRaw = EmbyClient.getItemRawJson(server, result.Id!!)
         val check = ExtraAttach.verifyMetadata(verifyRaw, donorJson)
         if (!check.ok) {
           SmartMergeLog.warn(
             "元数据 POST 未落库，切 PUT operationId=$operationId 差异=${check.mismatches.joinToString()}",
           )
-          verb = EmbyClient.updateItemRawJson(server, result.Id!!, rewritten, preferPut = true)
+          verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload, preferPut = true)
           val verifyRaw2 = EmbyClient.getItemRawJson(server, result.Id!!)
           val check2 = ExtraAttach.verifyMetadata(verifyRaw2, donorJson)
           transplanted = check2.ok

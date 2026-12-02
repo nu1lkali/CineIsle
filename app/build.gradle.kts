@@ -4494,7 +4494,12 @@ android {
     //    systemBars padding 让开系统栏，不会被压住。
     //  · 绑定结果 Toast 过长被系统截断：固定状态放最前、片名按显示宽度预裁（复用
     //    truncateForToast），技术原因不再塞进 Toast（已在「智能媒体合并 → 历史」里）。
-    versionCode = 396
+    // ── v397（修复轮，versionCode +1，versionName 仍为 1.6.99）：合并后版本绑定被重复扩散 ──
+    //  · 现象：绑定后正片与花絮都显示 2 个版本（僵尸条目）。
+    //  · 根因：合并后回读到的结果条目 MediaSources 已含两条来源，元数据回写又把整包
+    //    JSON 原样 POST/PUT 回去，兼容服务端据此再次扩散版本绑定。
+    //  · 修法：回写只带身份字段（去掉 MediaSources / MediaStreams），并优先把正片当回写目标。
+    versionCode = 397
     versionName = "1.6.99"
 
     vectorDrawables {

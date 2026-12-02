@@ -101,6 +101,19 @@ class ExtraAttachTest {
     assertTrue(out.contains("动作"))
   }
 
+  @Test
+  fun withoutVersionBinding_drops_media_sources_but_keeps_metadata() {
+    val out = ExtraAttach.withoutVersionBinding(result)
+    // 版本来源必须被清掉：回写它会让服务端再次扩散多版本绑定
+    assertFalse(out.contains("MediaSources"))
+    assertFalse(out.contains("MediaStreams"))
+    assertFalse(out.contains("SRC1"))
+    assertFalse(out.contains("SRC2"))
+    // 身份字段必须保留
+    assertTrue(out.contains("ImageTags"))
+    assertTrue(out.contains("\"Id\":\"RESULT\""))
+  }
+
   private fun countOccurrences(haystack: String, needle: String): Int {
     var count = 0
     var idx = haystack.indexOf(needle)
