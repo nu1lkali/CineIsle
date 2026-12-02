@@ -4,8 +4,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontFamily
 import app.marlboroadvance.mpvex.ui.player.formatNetworkSpeed
+import app.marlboroadvance.mpvex.ui.theme.controlColor
 
 /**
  * 播放器「网络加载速度」文字。
@@ -34,10 +38,17 @@ fun NetworkSpeedLabel(
     // 「↓」标明这是**下载**方向。本地文件上采样器直接给 null（整条不渲染），
     // 所以不用担心出现一个恒 0 的摆设。
     text = "↓ ${formatNetworkSpeed(speedBytesPerSec)}",
-    style = MaterialTheme.typography.labelMedium,
     // 等宽：数字每秒都在变，比例字体会让整行左右抖动
     fontFamily = FontFamily.Monospace,
-    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+    style =
+      MaterialTheme.typography.labelMedium.copy(
+        // 淡投影：与 GSY 的 `gsy_net_speed`（#E6FFFFFF + #CC000000 投影）同口径，
+        // 亮场画面里纯白字不加投影会糊在背景里。
+        shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 4f),
+      ),
+    // 播放器这一层不吃主题色（底下是暗底）⇒ 固定用控件层的纯白，
+    // 否则浅色主题下 onSurface 是近黑色，整条读数直接看不见。
+    color = controlColor.copy(alpha = 0.9f),
     maxLines = 1,
     modifier = modifier,
   )

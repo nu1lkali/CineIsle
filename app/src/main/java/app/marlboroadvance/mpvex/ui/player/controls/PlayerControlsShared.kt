@@ -929,7 +929,9 @@ fun RenderPlayerButton(
                   Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = stringResource(R.string.player_control_clear_loop),
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    // 玻璃按钮压在视频上 ⇒ 固定用控件层的纯白；
+                    // 用主题色的话浅色主题下这颗叉会变成近黑色，直接看不清。
+                    tint = controlColor,
                     modifier = Modifier.size(16.dp),
                   )
                 }

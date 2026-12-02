@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 首页「媒体库」随机抽取的**揭晓层**。
@@ -45,6 +46,34 @@ import androidx.compose.ui.window.DialogProperties
  * 按钮只给两个动作（重抽 / 进入），关闭走点外部或返回键 —— 再多一个「取消」
  * 会让这个只有两种意图的弹层读起来像三选一。
  */
+/** 揭晓层封面：请求服务端缩放的宽度（拼进图片 URL）。 */
+const val RANDOM_LIBRARY_COVER_URL_WIDTH = 600
+
+/** 揭晓层封面：客户端解码宽度上限。预取与显示必须用同一个值，否则等于解码两次。 */
+private const val RANDOM_LIBRARY_COVER_MAX_WIDTH = 720
+
+/**
+ * 预取揭晓层的封面，让弹层**第一帧就是成品图**。
+ *
+ * `EmbyImage` 是「先占位、异步上图」的：[EmbyImageLoader.peek] 内存没命中就铺底色 + 图标。
+ * 列表卡片必须这样（几十张图不能同步等），但揭晓层只有一张、用户点随机就是为了看它 ——
+ * 空着再刷出来观感很差。这里在显示前把它按同一套参数（URL + 解码宽度）取进内存缓存，
+ * 弹层里 `peek` 就能同步命中。
+ *
+ * 带 700ms 上限：封面在冷缓存首次下载可能要几百毫秒，宁可让弹层晚一点出来，
+ * 也别为一条慢图把点击卡死；超时就照常显示，退回原来的占位 → 上图路径（不会更差）。
+ */
+suspend fun prefetchRandomLibraryCover(url: String?) {
+  if (url.isNullOrBlank()) return
+  if (EmbyImageLoader.peek(url) != null) return
+  withTimeoutOrNull(COVER_PREFETCH_TIMEOUT_MS) {
+    EmbyImageLoader.load(url, RANDOM_LIBRARY_COVER_MAX_WIDTH)
+  }
+}
+
+/** 预取封面的等待上限（毫秒）。 */
+private const val COVER_PREFETCH_TIMEOUT_MS = 700L
+
 @Composable
 fun EmbyRandomLibraryDialog(
   name: String,
@@ -77,6 +106,8 @@ fun EmbyRandomLibraryDialog(
             .height(140.dp),
           contentScale = ContentScale.Crop,
           placeholder = icon,
+          // 与 prefetchRandomLibraryCover 保持同一个解码宽度：预取进来的位图可以直接复用
+          maxWidth = RANDOM_LIBRARY_COVER_MAX_WIDTH,
         )
         Column(
           modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),

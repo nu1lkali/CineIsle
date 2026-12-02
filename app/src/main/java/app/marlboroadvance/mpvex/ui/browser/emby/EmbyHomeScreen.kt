@@ -58,6 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +91,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyLibraryVisibilit
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMaintainButton
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyPosterCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyRandomLibraryDialog
+import app.marlboroadvance.mpvex.ui.browser.emby.components.RANDOM_LIBRARY_COVER_URL_WIDTH
+import app.marlboroadvance.mpvex.ui.browser.emby.components.prefetchRandomLibraryCover
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchFilter
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchFilterRow
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchLanding
@@ -320,8 +323,19 @@ fun EmbyHomeScreen(
   // 抽中的库。非空 = 揭晓层开着：先让用户看清是哪个库，再自己决定「重抽」还是「进入」。
   // 抽完不直接跳转 —— 直接跳等于机器替你定了、连看都没看清，不满意还得退回来再点一次。
   var randomPick by remember { mutableStateOf<EmbyItem?>(null) }
+  // 预取封面是挂起操作，得有个作用域；点完就离开首页时随组合一起取消
+  val randomPickScope = rememberCoroutineScope()
+  // 「重抽」连点两下时，先发起的那次可能后回来 —— 用序号作废迟到的结果
+  var randomPickGeneration by remember { mutableIntStateOf(0) }
 
-  /** 抽一次（含「重抽」）：结果落在 [randomPick] 上，进入动作留给用户点。 */
+  /**
+   * 抽一次（含「重抽」）：结果落在 [randomPick] 上，进入动作留给用户点。
+   *
+   * ⚠️ 顺序不能反 —— 先把封面取进内存缓存，再让揭晓层显示。
+   * 反过来（`randomPick = picked` 立刻赋值）弹层会带着占位图标先弹出来，
+   * 等网络图回来再「啪」地换上去，用户看到的就是那一下抖动。
+   * 「重抽」时同理：旧封面留在原位，新封面就绪后才连同库名一起换。
+   */
   fun rerollLibrary() {
     val picked =
       RandomLibraryPicker.pick(
@@ -330,7 +344,16 @@ fun EmbyHomeScreen(
       ) ?: return
     // 记住这一次，下一次（含退出首页再回来）先避开它 —— 连抽两次同一个像坏了
     RandomLibraryPicker.rememberPick(serverId, picked.Id)
-    randomPick = picked
+    val coverUrl =
+      server?.let { s ->
+        viewModel.imageUrl(s, picked, "Primary", RANDOM_LIBRARY_COVER_URL_WIDTH)
+      }
+    val generation = ++randomPickGeneration
+    randomPickScope.launch {
+      prefetchRandomLibraryCover(coverUrl)
+      // 等待期间又抽了一次 ⇒ 这次已经过期，别盖掉新的选择
+      if (generation == randomPickGeneration) randomPick = picked
+    }
   }
 
   var orderDialogShown by remember { mutableStateOf(false) }
@@ -614,7 +637,11 @@ fun EmbyHomeScreen(
       EmbyRandomLibraryDialog(
         name = pickedLibrary.Name ?: "媒体库",
         itemCount = pickedLibrary.ChildCount,
-        imageUrl = server?.let { s -> viewModel.imageUrl(s, pickedLibrary, "Primary", 600) },
+        // URL 宽度与预取用同一个常量：两处不一致就等于换了一个 URL，预取白做
+        imageUrl =
+          server?.let { s ->
+            viewModel.imageUrl(s, pickedLibrary, "Primary", RANDOM_LIBRARY_COVER_URL_WIDTH)
+          },
         icon = libraryIcon(pickedLibrary.CollectionType),
         canReroll = randomCandidates.size > 1,
         onReroll = { rerollLibrary() },

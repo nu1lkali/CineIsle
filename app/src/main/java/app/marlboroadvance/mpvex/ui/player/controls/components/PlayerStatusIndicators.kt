@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.R
+import app.marlboroadvance.mpvex.ui.theme.controlColor
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -60,7 +62,14 @@ fun PlayerStatusIndicators(
   netSpeedBytesPerSec: Long?,
   modifier: Modifier = Modifier,
 ) {
-  val controlColor = MaterialTheme.colorScheme.onSurface
+  // ⚠️ 这一层**不吃 App 主题色**：底下永远是视频 + 深色渐变 + 玻璃按钮，
+  // 是播放器自己的暗底。原先用 `MaterialTheme.colorScheme.onSurface`，
+  // 浅色主题下它是近黑色 ⇒ 时钟 / 电量 / 网速压在暗底上几乎看不见
+  // （深色主题下 onSurface 恰好是白的，所以只有浅色主题暴露）。
+  // 取控件层统一的纯白，并照 GSY 的 `gsy_net_speed` 补一层淡投影，
+  // 亮场画面（雪景 / 白墙）上也压得住。
+  val labelColor = controlColor.copy(alpha = 0.9f)
+  val labelShadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 4f)
 
   // 时钟每分钟跳一次就够了；用「对齐到下一分钟」而不是每秒，
   // 否则控制条显示期间每秒重组一次，白烧电（红线 54 的性能纪律）。
@@ -86,8 +95,8 @@ fun PlayerStatusIndicators(
     if (showClock) {
       Text(
         text = clockText,
-        color = controlColor.copy(alpha = 0.85f),
-        style = MaterialTheme.typography.labelMedium,
+        color = labelColor,
+        style = MaterialTheme.typography.labelMedium.copy(shadow = labelShadow),
         maxLines = 1,
         // 电量不在时不留尾巴：padding 挂在自己的尾部，由「后面还有没有别的」决定
         modifier = if (showBattery && batteryPercent >= 0 || speed != null) {
@@ -100,7 +109,7 @@ fun PlayerStatusIndicators(
     if (showBattery && batteryPercent >= 0) {
       BatteryWithPercent(
         percent = batteryPercent,
-        tint = controlColor.copy(alpha = 0.85f),
+        tint = labelColor,
         modifier = if (speed != null) Modifier.padding(end = 12.dp) else Modifier,
       )
     }
