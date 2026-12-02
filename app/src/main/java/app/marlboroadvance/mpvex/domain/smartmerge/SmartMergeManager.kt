@@ -33,7 +33,14 @@ class SmartMergeManager(
   private val repository: EmbyRepository,
   context: Context,
 ) {
-  private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+  // 与 EmbyHttpCore.embyJson 对齐：服务端（尤其兼容层）会回多字段 / 少字段 / 把数字写成字符串，
+  // 严格的默认配置会在 decodeFromString<EmbyItem> 时抛「Unexpected JSON token at offset …」。
+  private val json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    isLenient = true
+    coerceInputValues = true
+  }
   private val journal = SmartMergeJournal(File(context.filesDir, "smart_merge"))
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -320,6 +327,14 @@ class SmartMergeManager(
     _message.value = null
     var pending: SmartMergeOperation? = null
     val ids = (listOf(movieId) + extraIds).distinct()
+    // 每个条目的合并前原文（恢复用）：合并前会把花絮改成正片的身份字段，失败时要还原。
+    val rawById = HashMap<String, String>()
+    suspend fun restoreExtras() {
+      extraIds.forEach { extraId ->
+        val raw = rawById[extraId] ?: return@forEach
+        runCatching { EmbyClient.updateItemRawJson(server, extraId, raw) }
+      }
+    }
     return try {
       if (movieId.isBlank() || extraIds.isEmpty() || ids.size < 2) {
         _message.value = "需要正片和至少一个花絮"
@@ -355,15 +370,22 @@ class SmartMergeManager(
         ids.map { itemId ->
           val rawJson = EmbyClient.getItemRawJson(server, itemId)
           if (itemId == movieId) donorRaw = rawJson
-          val item = json.decodeFromString<EmbyItem>(rawJson)
+          rawById[itemId] = rawJson
+          // 先把原文落盘 —— 快照的兜底价值就在这份原文。解析只用来填摘要字段，
+          // 绝不能因为兼容层回了一条怪 JSON 就把整次绑定挡掉（真机反馈：offset 18）。
           journal.saveRawSnapshot(operationId, itemId, rawJson)
+          val item = runCatching { json.decodeFromString<EmbyItem>(rawJson) }
+            .onFailure {
+              SmartMergeLog.warn("快照解析失败 itemId=$itemId：${it.message}（原文已保存，继续绑定）")
+            }
+            .getOrNull()
           SmartMergeItemSnapshot(
             itemId = itemId,
-            name = item.Name.orEmpty(),
-            path = item.Path,
-            providerIds = item.ProviderIds,
-            mediaSourcePaths = item.MediaSources.orEmpty().mapNotNull { it.Path },
-            userDataJson = item.UserData?.let { json.encodeToString(it) },
+            name = item?.Name.orEmpty(),
+            path = item?.Path,
+            providerIds = item?.ProviderIds.orEmpty(),
+            mediaSourcePaths = item?.MediaSources?.mapNotNull { it.Path }.orEmpty(),
+            userDataJson = item?.UserData?.let { runCatching { json.encodeToString(it) }.getOrNull() },
             rawFile = "$operationId/${snapshotFileName(itemId)}.json",
           )
         }
@@ -378,6 +400,25 @@ class SmartMergeManager(
         _message.value = "正片快照读取失败，已阻止绑定"
         journal.deleteSnapshots(operationId)
         return null
+      }
+
+      // ── 阶段 0.5：合并前把正片的身份字段复刻到每个花絮上 ──
+      // 兼容服务端的 MergeVersions 只有在两边元数据「看起来一样」（像同番号那样）
+      // 才会收敛成一条；花絮带着自己的乱码片名 / 无番号直接并，服务端会给两边都挂版本、
+      // 留下两条僵尸条目。所以先按正片复刻花絮的身份字段（只写元数据、不碰 MediaSources），
+      // 再合并 —— 与「合并同番号」走同一条收敛路径。失败时由 restoreExtras() 还原原文。
+      extraIds.forEach { extraId ->
+        val raw = rawById[extraId] ?: return@forEach
+        runCatching {
+          val rewritten = ExtraAttach.transplantMetadata(donorJson, raw)
+          EmbyClient.updateItemRawJson(
+            server = server,
+            itemId = extraId,
+            rawJson = ExtraAttach.withoutVersionBinding(rewritten),
+          )
+        }.onFailure {
+          SmartMergeLog.warn("合并前同步花絮元数据失败 itemId=$extraId：${it.message}")
+        }
       }
 
       val running = SmartMergeOperation(
@@ -442,38 +483,47 @@ class SmartMergeManager(
         saveOperation(failed)
         pending = null
         _message.value = failed.metadataNote
+        // 合并结果没确认：把合并前被复刻成正片的花絮元数据还原，别留下改了一半的状态。
+        restoreExtras()
         return failed
       }
 
-      // ── 阶段 2：把正片元数据整包回写到结果条目 ──
+      // ── 阶段 2：确认结果条目已是正片的元数据 ──
+      // 合并前已把正片身份字段复刻到花絮上，正常情况下结果条目已经是正片的元数据 ——
+      // 这里先只读校验，一致就完全不写（与「合并同番号」一样不做无谓回写）；
+      // 确实不一致才回写（仍只带身份字段，绝不带 MediaSources）。
       var transplanted = false
       var transplantNote = "元数据已按正片写入"
       runCatching {
         val resultRaw = EmbyClient.getItemRawJson(server, result.Id!!)
-        val rewritten = ExtraAttach.transplantMetadata(donorJson, resultRaw)
-        // 元数据回写只带身份字段：去掉 MediaSources / MediaStreams，避免服务端
-        // 据整包 JSON 再次扩散多版本绑定（正片与花絮都变成 2 个版本的那个 bug）。
-        val payload = ExtraAttach.withoutVersionBinding(rewritten)
-        // POST 回 200 ≠ 落库（PersonMerger 踩过）：先 POST，回读校验不过再切 PUT
-        var verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload)
-        val verifyRaw = EmbyClient.getItemRawJson(server, result.Id!!)
-        val check = ExtraAttach.verifyMetadata(verifyRaw, donorJson)
-        if (!check.ok) {
-          SmartMergeLog.warn(
-            "元数据 POST 未落库，切 PUT operationId=$operationId 差异=${check.mismatches.joinToString()}",
-          )
-          verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload, preferPut = true)
-          val verifyRaw2 = EmbyClient.getItemRawJson(server, result.Id!!)
-          val check2 = ExtraAttach.verifyMetadata(verifyRaw2, donorJson)
-          transplanted = check2.ok
-          transplantNote = if (check2.ok) {
-            "元数据已按正片写入（$verb）"
-          } else {
-            "元数据未完全落库：${check2.mismatches.joinToString()}；多版本本身已成功"
-          }
-        } else {
+        val check0 = ExtraAttach.verifyMetadata(resultRaw, donorJson)
+        if (check0.ok) {
           transplanted = true
-          transplantNote = "元数据已按正片写入（$verb）"
+          transplantNote = "元数据已按正片写入"
+        } else {
+          val rewritten = ExtraAttach.transplantMetadata(donorJson, resultRaw)
+          val payload = ExtraAttach.withoutVersionBinding(rewritten)
+          // POST 回 200 ≠ 落库（PersonMerger 踩过）：先 POST，回读校验不过再切 PUT
+          var verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload)
+          val verifyRaw = EmbyClient.getItemRawJson(server, result.Id!!)
+          val check = ExtraAttach.verifyMetadata(verifyRaw, donorJson)
+          if (!check.ok) {
+            SmartMergeLog.warn(
+              "元数据 POST 未落库，切 PUT operationId=$operationId 差异=${check.mismatches.joinToString()}",
+            )
+            verb = EmbyClient.updateItemRawJson(server, result.Id!!, payload, preferPut = true)
+            val verifyRaw2 = EmbyClient.getItemRawJson(server, result.Id!!)
+            val check2 = ExtraAttach.verifyMetadata(verifyRaw2, donorJson)
+            transplanted = check2.ok
+            transplantNote = if (check2.ok) {
+              "元数据已按正片写入（$verb）"
+            } else {
+              "元数据未完全落库：${check2.mismatches.joinToString()}；多版本本身已成功"
+            }
+          } else {
+            transplanted = true
+            transplantNote = "元数据已按正片写入（$verb）"
+          }
         }
       }.onFailure { error ->
         SmartMergeLog.error("元数据回写失败 operationId=$operationId resultId=${result.Id}", error)
@@ -503,6 +553,8 @@ class SmartMergeManager(
     } catch (e: Throwable) {
       val reason = e.message ?: e::class.simpleName ?: "未知错误"
       SmartMergeLog.error("花絮绑定失败 operationId=${pending?.id ?: "-"}", e)
+      // 失败时把合并前被复刻成正片的花絮元数据还原（能还原多少算多少）。
+      restoreExtras()
       pending?.let { running ->
         saveOperation(
           running.copy(

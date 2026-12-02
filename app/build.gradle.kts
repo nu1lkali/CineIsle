@@ -4499,7 +4499,15 @@ android {
     //  · 根因：合并后回读到的结果条目 MediaSources 已含两条来源，元数据回写又把整包
     //    JSON 原样 POST/PUT 回去，兼容服务端据此再次扩散版本绑定。
     //  · 修法：回写只带身份字段（去掉 MediaSources / MediaStreams），并优先把正片当回写目标。
-    versionCode = 397
+    // ── v398（修复轮，versionCode +1，versionName 仍为 1.6.99）：绑定后两条僵尸 + 快照解析 ──
+    //  · 修「绑定后正片和花絮都变成 2 个版本、留下两条条目」：兼容服务端的 MergeVersions
+    //    只在两边元数据一致时才收敛成一条（这正是「合并同番号」不出问题的原因）。改为
+    //    **合并前**先把正片身份字段复刻到每个花絮上（只写元数据、不碰 MediaSources），
+    //    再合并；合并后先只读校验，一致就不回写，与「合并同番号」走同一条收敛路径。
+    //  · 修「无法完整保存合并前快照 / Unexpected JSON token at offset …」：原文先落盘，
+    //    解析失败只降级摘要、不再阻止绑定；JSON 配置放宽（isLenient + coerceInputValues）。
+    //  · 合并失败时还原被复刻的花絮元数据，不留改了一半的状态。
+    versionCode = 398
     versionName = "1.6.99"
 
     vectorDrawables {
