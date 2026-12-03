@@ -4634,7 +4634,15 @@ android {
     //    ③ 「导出日志」只走「写文件 + FileProvider 分享」，文件用 bufferedWriter 顺序写
     //       （不再拼大 String）；分享面板拉不起来才退回剪贴板，且已按 60k 字符截断；
     //    ④ `cache:` 诊断改成「签名变化或每 10 秒」才写，空区间不再刷屏。
-    versionCode = 4016
+    // ── v4017（回滚轮，versionCode +1，versionName 仍 1.6.99）：撤掉进度条上的缓存色 ──
+    //  · 用户要求移除「在进度条上绘制已缓存区间颜色」的改动，v4014/v4015 两轮都没能
+    //    在真机上达到可用的观感，索性整体撤回，回到 v4013 的进度条。
+    //  · 撤掉的东西：`MpvCacheProgress.kt`（采样器）、`PlayerViewModel` 的
+    //    `cachedRanges` / `resetCachedRanges` / `cache:` 诊断日志、
+    //    `PlayerControls` 的透传、`Seekbar.kt` 三处样式里的 `cachedRanges` 参数与绘制。
+    //  · **保留**：`cache-on-disk=yes` 与 `MpvDiskCache` 的最旧优先淘汰 —— 那是
+    //    「缓存到底有没有生效」的修复，与进度条显示无关，不能一起撤。
+    versionCode = 4017
     versionName = "1.6.99"
 
     vectorDrawables {

@@ -339,12 +339,6 @@ fun PlayerControls(
   // 这是 StateFlow 的 collectAsState（androidx），与上面几条 Preference 的重载同名不同源，
   // 两个 import 都必须留着。
   val netSpeedBytesPerSec by viewModel.netSpeedBytesPerSec.collectAsState()
-  // 「已缓存区间」：进度条上的第二种颜色。一秒一拍，只用于显示（见 MpvCacheProgressSampler）。
-  // 「已缓存区间」用 StateFlow 直接透传给进度条，**不在这里 collectAsState**：
-  // 那条数据一秒变一次，在这里转成 State 会让整个 PlayerControls 每秒重组一遍
-  // （网络速度有同样的坑，历史上就是因为这个才把采样放在子组件里读）。
-  // 进度条的 Canvas 自己 collect，只有它重组。
-  val cachedRangesFlow = viewModel.cachedRanges
   val interactionSource = remember { MutableInteractionSource() }
   val controlsShown by viewModel.controlsShown.collectAsState()
   val areControlsLocked by viewModel.areControlsLocked.collectAsState()
@@ -1320,7 +1314,6 @@ fun PlayerControls(
             seekbarStyle = seekbarStyle,
             loopStart = abLoopA?.toFloat(),
             loopEnd = abLoopB?.toFloat(),
-            cachedRanges = cachedRangesFlow,
           )
         }
 
