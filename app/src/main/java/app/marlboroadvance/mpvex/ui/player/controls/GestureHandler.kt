@@ -75,17 +75,6 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/**
- * 横滑快进的震动间隔（秒，相对位移）。
- *
- * **必须是相对位移，不能是片子的绝对时间轴** —— 后者在长片上会一路震个不停：
- * 拖到 3 小时位置的电影里，「每 2 秒震一次」意味着每 2 秒震一次，永远停不下来。
- *
- * 触发逻辑在 `horizontal_seek` 分支里，用「已震档数」单向推进，
- * 所以手指滑回原处不会重复震动（那一段跳了多久，用户已经知道了）。
- */
-private const val SEEK_HAPTIC_INTERVAL_SEC = 2
-
 @Suppress("CyclomaticComplexMethod", "MultipleEmitters")
 @Composable
 fun GestureHandler(
@@ -880,8 +869,17 @@ fun GestureHandler(
                   }
 
                   if (gestureType == "horizontal_seek" && hasStartedSeeking) {
-                    // Calculate seek amount based on horizontal movement
-                    val seekAmount = deltaX * seekSensitivity
+                    // v4020：横滑快进改为「时长归一化 + 非线性距离」算法。
+                    // 旧实现 `deltaX * 0.05` 与时长无关，2 小时电影滑满屏也只跳 54 秒。
+                    // 新算法让满屏跨度随时长伸缩（15%，夹到 25s~900s），且越滑倍率越高。
+                    // size.width 是手势区域宽度（≈ 屏幕宽），用于归一化距离。
+                    val seekAmount =
+                      HorizontalSeekMath.seekSeconds(
+                        deltaX = deltaX,
+                        screenWidthPx = size.width,
+                        durationSec = duration ?: 0,
+                        sensitivity = seekSensitivity,
+                      )
                     val targetPosition = (initialVideoPosition + seekAmount).coerceAtLeast(0f)
                     val maxDuration = duration?.toFloat() ?: 0f
                     val clampedPosition = targetPosition.coerceAtMost(maxDuration)
@@ -893,14 +891,16 @@ fun GestureHandler(
                     viewModel.scrubTo(clampedPosition.toInt())
 
                     // ── 横滑快进的震动反馈（issue 反馈新增）─────────────
-                    // 每跨过一个「2 秒」档震一次，让用户不看屏幕也知道跳了多少。
+                    // v4020：档位间隔随时长伸缩（滑满全屏约震 10 次），
+                    // 否则长片满屏跳 900 秒会按固定 2 秒震 450 次，手感嘈杂。
                     // 刻意用「相对位移」而不是当前播放位置：
                     // 若按绝对时间，滑到 3 小时位置的电影里就会一路震个不停。
                     // 算式与下面 `seekDelta` 相同 —— 不能直接用 `seekDelta`，
                     // 它声明在下方（那是给界面显示用的），这里得自己算。
                     if (hapticFeedbackEnabled) {
                       val movedSecs = abs(clampedPosition - initialVideoPosition).toInt()
-                      val bucket = movedSecs / SEEK_HAPTIC_INTERVAL_SEC
+                      val hapticInterval = HorizontalSeekMath.hapticIntervalSec(duration ?: 0)
+                      val bucket = movedSecs / hapticInterval
                       if (bucket > seekHapticBuckets) {
                         seekHapticBuckets = bucket
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
