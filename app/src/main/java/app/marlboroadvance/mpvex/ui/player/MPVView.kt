@@ -201,11 +201,17 @@ class MPVView(
     // 低内存设备（isLowRamDevice）维持旧值：192MB 的 demux 缓冲对它们是灾难。
     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
     val lowRamDevice = activityManager.isLowRamDevice
-    val cacheMegs = if (lowRamDevice) 64 else 192
-    val cacheSecs = if (lowRamDevice) "8" else "45"
+    // v4019：网速够却仍不丝滑时，瓶颈往往不是带宽，而是 demux 池子太浅——
+    // 高码率下字节闸门先到，45 秒的秒数上限被 192MB 截断成二十几秒，一次抖动
+    // 就打穿播放头。非低内存设备把池子加深到 256MB、回看区 96MB，正向预读
+    // 从 128MB 提到 160MB；低内存设备**原样不动**，避免加大缓冲引发 OOM。
+    val cacheMegs = if (lowRamDevice) 64 else 256
+    val backMegs = if (lowRamDevice) 64 else 96
+    val cacheSecs = if (lowRamDevice) "8" else "60"
     MPVLib.setOptionString("demuxer-max-bytes", "${cacheMegs * 1024 * 1024}")
-    // 回退缓冲（seek 之后回看用）不跟着翻倍：64MB 足够，省下的内存留给正向预读。
-    MPVLib.setOptionString("demuxer-max-back-bytes", "${64 * 1024 * 1024}")
+    // 回退缓冲是 demux 池里划给「往回拖」的那一段，与正向预读此消彼长：
+    // 只加它不加 max 会挤掉正向预读，所以上面 max 同步从 192 提到 256。
+    MPVLib.setOptionString("demuxer-max-back-bytes", "${backMegs * 1024 * 1024}")
     // ⭐ v217：让**已缓存的回看区间可寻址**。不开的话，往回拖进度条哪怕只回退
     // 几十秒、数据明明还在内存里，mpv 也要走一遍「丢缓存 → HTTP Range 重连 →
     // 重新定位」—— 拖回去比拖往前还慢就是这个原因。开了之后落在缓存区间内的
@@ -218,8 +224,8 @@ class MPVView(
     // 抖动或断一下，画面就卡住甚至再也不动 —— 观感上就是「软解卡得动不了」。
     // 所以把预读和重连都拉起来：抖动能自愈，不要一路卡到用户重进页面。
     // ⚠️ **单位是「秒」，但真正的上限是上面那个字节闸门**（谁先到算谁）。
-    // 45 秒在 27.7Mbps 下 ≈ 155MB（< 192MB 闸门，秒数先到）；在 8MB/s 的
-    // 4K 原盘上 45 秒 ≈ 360MB（> 闸门，字节先到，实际停在 ~24 秒）。
+    // 60 秒在 27.7Mbps 下 ≈ 208MB（< 256MB 闸门，秒数先到）；在 8MB/s 的
+    // 4K 原盘上 60 秒 ≈ 480MB（> 闸门，字节先到，实际停在 ~32 秒）。
     // 无论哪种，都比旧的 8 秒 / 64MB 深一个量级 —— 波动被池子平均掉，
     // 而不是直接打穿到播放头上。readahead 拉满同一口径，让 mpv 尽快把池子填满。
     MPVLib.setOptionString("cache-secs", cacheSecs)

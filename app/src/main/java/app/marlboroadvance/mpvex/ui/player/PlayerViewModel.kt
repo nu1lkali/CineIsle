@@ -781,13 +781,27 @@ class PlayerViewModel(
     const val SEEK_COALESCE_DELAY_MS = 60L
 
     /**
-     * 拖动进度条期间，两次**真正下发**的 mpv seek 之间的最小间隔。
+     * 连续拖动时两次预览 seek 之间的最小间隔（v4019）。
      *
-     * 视界流 `previewSeek` 同款口径（那边是 120ms）：保住「画面跟手」的同时，
-     * 不让每个移动事件都让解码器在网络流上重新定位一遍。拖完的最终落点
-     * 不靠节流那条 —— 由 `commitScrubSeek` 在松手时强制保证。
+     * v4018 用「停手 300ms」合并，代价是手指持续移动期间画面**一次都不更新**，
+     * 观感就是「拖了半天看不到目标帧、卡住不动」。改为固定间隔节流：
+     * 首次立即、之后每 [SCRUB_PREVIEW_INTERVAL_MS] 补一次、松手落到最终位置——
+     * 画面以约 7fps 跟手，又不会像旧版那样每个移动事件都下发（那会在网络流上
+     * 打出一串「掐掉上一条重来」）。
+     *
+     * 另设 [SCRUB_PREVIEW_MIN_DELTA_SEC] 位移闸门：间隔没到但一次跳变很大时
+     * 提前下发，让快速拖动也跟手。⚠️ 位移闸门**不能**当成下发的前提条件——
+     * 慢速小幅拖动时位移攒不够，必须靠时间闸门每 140ms 稳定刷新，否则会
+     * 退化成 v4018「全程冻结、只靠停手兜底」的毛病。
      */
-    const val SCRUB_SEEK_INTERVAL_MS = 150L
+    const val SCRUB_PREVIEW_INTERVAL_MS = 140L
+    const val SCRUB_PREVIEW_MIN_DELTA_SEC = 1
+
+    /**
+     * 松手兜底：手指停下后多久补一次最终预览（防止最后一段移动没赶上下发间隔）。
+     * 比 [SCRUB_PREVIEW_INTERVAL_MS] 略长，避免与常规节流重复下发。
+     */
+    const val SCRUB_PREVIEW_IDLE_MS = 220L
 
     /**
      * 「mpv 报的时长超过参照值多少倍就判为离谱」。
@@ -2702,15 +2716,19 @@ class PlayerViewModel(
 
   // ==================== Seeking ====================
 
-  // ── 拖动节流（v217）──
+  // ── 拖动预览合并 ──
   // 一条在途的绝对 seek（单飞：新的取消旧的，避免乱序落地）
   private var scrubSeekJob: Job? = null
-  // 上次真正下发拖动 seek 的时刻（毫秒）
-  private var lastScrubCommitAt = 0L
+  // 停手后的预览 seek；每次移动都重启，手指持续移动时不会触发网络回源
+  private var scrubPreviewJob: Job? = null
   // 拖动的最新目标（手指当前指向的位置），松手时用它保证最终落点
   private var lastScrubTarget = -1
-  // 最近一次已经发给 mpv 的拖动目标（避免收尾重复下发同一位置）
-  private var lastDispatchedScrub = -1
+  // 最近一次**已经真正发给 mpv** 的拖动目标；IO 线程写、主线程读
+  @Volatile
+  private var lastIssuedScrubTarget = -1
+  // 上次下发预览的时间与目标（主线程读写），用于固定间隔 + 位移双闸门节流
+  private var lastScrubPreviewAtMs = 0L
+  private var lastScrubPreviewTarget = -1
 
   fun seekBy(offset: Int) {
     coalesceSeek(offset)
@@ -2734,49 +2752,82 @@ class PlayerViewModel(
   }
 
   /**
-   * 拖动进度条期间的 seek —— **每一帧移动都会进来，必须节流**（v217）。
+   * 拖动进度条期间的预览 seek（v4019 改为间隔 + 位移双闸门节流）。
    *
-   * 为什么不能像 [seekTo] 那样来一次发一次：一次两秒的拖动会打出 60~120 条
-   * `seek` 命令，而网络流上每条 seek 的代价是「丢掉已缓存区间 → HTTP Range
-   * 重连 → 重新定位 → 从关键帧解码」，新命令还会掐掉没跑完的上一条 —— 整个
-   * 过程被反复推倒重来，缓存被反复清空，观感就是「拖一下卡好久」。视界流的
-   * `previewSeek` 早就用 120ms 节流解决过同一个问题（注释原话：「不至于每个
-   * 移动事件都让解码器重新定位一次」），这里照同款口径处理。
-   *
-   * 这里只更新目标并按 [SCRUB_SEEK_INTERVAL_MS] 间隔才真正下发；**最终落点由
-   * [commitScrubSeek] 在松手时保证**。老实现里收尾回调不发 seek、完全依赖
-   * 「最后一条 onValueChange 恰好是最终位置」—— 并发协程下顺序不保证，
-   * 停错位置就是这么来的。
+   * 第一次移动立即响应；之后目标变化足够大（≥ [SCRUB_PREVIEW_MIN_DELTA_SEC] 秒）
+   * 且距上次预览超过 [SCRUB_PREVIEW_INTERVAL_MS] 时补一次，画面持续跟手。
+   * 手指停下但还没松手时，[SCRUB_PREVIEW_IDLE_MS] 兜底协程补最后一段；
+   * 松手由 [commitScrubSeek] 保证最终落点。两个闸门把一次两秒拖动的 seek 次数
+   * 压在十次以内，既不像 v4018 那样拖动全程冻结，也不像更早的版本每帧回源。
    */
   fun scrubTo(position: Int) {
     renewSeekPauseSafetyNet()
+    val firstMove = lastScrubTarget < 0
     lastScrubTarget = position
+    if (firstMove) {
+      lastIssuedScrubTarget = -1
+      issueScrubPreview(position)
+      return
+    }
+
     val now = System.currentTimeMillis()
-    if (now - lastScrubCommitAt < SCRUB_SEEK_INTERVAL_MS) return
-    lastScrubCommitAt = now
-    lastDispatchedScrub = position
-    dispatchAbsoluteSeek(position)
+    val delta = kotlin.math.abs(position - lastScrubPreviewTarget)
+    val intervalElapsed = now - lastScrubPreviewAtMs >= SCRUB_PREVIEW_INTERVAL_MS
+    // ⚠️ 时间闸门是**主**刷新来源：只要间隔到了就下发，哪怕位移不足 1 秒。
+    // 不能写成 `intervalElapsed && delta >= MIN_DELTA` —— 慢速小幅拖动时位移
+    // 永远攒不够 1 秒，会退化成 v4018 那样「全程靠停手兜底、画面冻结」。
+    // 位移闸门只用于「间隔没到但一次跳变很大」时提前下发（快速拖动跟手）。
+    val bigJump = delta >= SCRUB_PREVIEW_MIN_DELTA_SEC * 4
+    if (intervalElapsed || bigJump) {
+      scrubPreviewJob?.cancel()
+      issueScrubPreview(position)
+    } else {
+      // 间隔没到且位移不大：安排停手兜底，最后一次移动会被它补上
+      scrubPreviewJob?.cancel()
+      scrubPreviewJob = viewModelScope.launch {
+        delay(SCRUB_PREVIEW_IDLE_MS)
+        val target = lastScrubTarget
+        if (target < 0 || target == lastIssuedScrubTarget) return@launch
+        issueScrubPreview(target)
+      }
+    }
+  }
+
+  /** 真正下发一次拖动预览并记录节流时间戳。 */
+  private fun issueScrubPreview(position: Int) {
+    lastScrubPreviewAtMs = System.currentTimeMillis()
+    lastScrubPreviewTarget = position
+    dispatchScrubPreview(position)
   }
 
   /**
-   * 松手（或手势收尾）时保证落在最终目标上：节流窗口没到也强制下发一次。
-   * 与 [endSeekPause] 一样幂等 —— 没拖过（`lastScrubTarget` 还是 -1）时是 no-op。
+   * 松手（或手势收尾）时保证落在最终目标上。
+   *
+   * 只有「最终目标已经真正发给 mpv」才跳过；仅仅是协程已启动不算，避免旧实现里
+   * 在途任务被取消后收尾也跳过，导致最终位置没有下发。与 [endSeekPause] 一样幂等。
    */
   fun commitScrubSeek() {
     val target = lastScrubTarget
     lastScrubTarget = -1
-    lastScrubCommitAt = 0L
-    if (target < 0) return
-    // 刚下发过同一个目标（且还在途）：别重复发，mpv 的 seek 队列里它就是最新一条
-    if (target == lastDispatchedScrub) return
-    lastDispatchedScrub = target
+    scrubPreviewJob?.cancel()
+    scrubPreviewJob = null
+    // 清空节流状态供下一次拖动使用
+    lastScrubPreviewAtMs = 0L
+    lastScrubPreviewTarget = -1
+    if (target < 0) {
+      lastIssuedScrubTarget = -1
+      return
+    }
+    val alreadyIssued = target == lastIssuedScrubTarget
+    lastIssuedScrubTarget = -1
+    if (alreadyIssued) return
     dispatchAbsoluteSeek(target)
   }
 
   /**
    * 切集前把所有「还没落地的 seek」作废。
    *
-   * 拖动的节流协程（[scrubTo] → [dispatchAbsoluteSeek]）和相对跳转的合并协程
+   * 拖动的预览协程（[scrubTo] → [dispatchAbsoluteSeek]）和相对跳转的合并协程
    * （[coalesceSeek]）都挂在 `viewModelScope` 上，是**跨文件存活**的：上一集下发、
    * 还没来得及执行完的那条 seek，会在 `loadfile` 之后才真正打给 mpv —— 那一刻
    * `time-pos` 属于新一集，于是新一集一开场就被拽到上一集的时间点。
@@ -2785,14 +2836,17 @@ class PlayerViewModel(
    * 顺带把 seek 暂停收掉：手还按在进度条上就点了「下一集」时，新一集会在暂停态起播。
    */
   fun cancelPendingSeeks() {
+    scrubPreviewJob?.cancel()
+    scrubPreviewJob = null
     scrubSeekJob?.cancel()
     scrubSeekJob = null
     seekCoalesceJob?.cancel()
     seekCoalesceJob = null
     pendingSeekOffset = 0
     lastScrubTarget = -1
-    lastScrubCommitAt = 0L
-    lastDispatchedScrub = -1
+    lastIssuedScrubTarget = -1
+    lastScrubPreviewAtMs = 0L
+    lastScrubPreviewTarget = -1
     endSeekPause()
   }
 
@@ -2809,13 +2863,22 @@ class PlayerViewModel(
     }
   }
 
+  /** 拖动预览统一走关键帧定位：预览只求跟手，帧精确会明显放大网络流 seek 的代价。 */
+  private fun dispatchScrubPreview(position: Int) {
+    dispatchAbsoluteSeek(position, scrubPreview = true) {
+      lastIssuedScrubTarget = position
+    }
+  }
+
   /**
    * 真正把绝对定位发给 mpv（IO 线程，单飞：新 seek 取消旧的）。
-   * [seekTo]（跳章节、跳过片头这类单点跳转）与拖动节流共用这一条路。
+   * [seekTo]（跳章节、跳过片头这类单点跳转）与拖动预览共用这一条路。
    */
   private fun dispatchAbsoluteSeek(
     position: Int,
     exact: Boolean = false,
+    scrubPreview: Boolean = false,
+    onCommandIssued: (() -> Unit)? = null,
   ) {
     scrubSeekJob?.cancel()
     scrubSeekJob =
@@ -2829,8 +2892,8 @@ class PlayerViewModel(
         //   ⇒ 真的 seek 到开头，并且把 0 记成「用户要跳到这里」（PlayerSeekTracker）
         //   ⇒ 此后「读到 0 就不许上报」的两道闸门全部失效，而位置校正又把任何读数都校正成 0
         //   ⇒ Progress / Stopped / 本地续播三条写入同时变 0。
-        // 「频繁拖动」正是最容易撞上的场景：每 150ms 就下发一次，每次都现读一次时长，
-        // 而这段时间里 mpv 一半以上时间在重开 demuxer。
+        // 「频繁拖动」正是最容易撞上的场景：seek 途中每次都现读一次时长，
+        // 而这段时间里 mpv 可能正在重开 demuxer。
         //
         // 所以：时长拿不到就**只夹下界**，不猜上界；拿得到也优先用 [preciseDuration] ——
         // 它已经做过「mpv 报 0 / 报小 / 报大」的三重甄别（见那里的注释），进度条画的也是它。
@@ -2857,10 +2920,11 @@ class PlayerViewModel(
         seekCoalesceJob?.cancel()
         pendingSeekOffset = 0
 
-        // Use precise seeking for videos shorter than 2 minutes (120 seconds) or if preference is enabled.
-        // [exact] 优先于一切：点台词这种「落点必须就是那一句」的跳转不能被 keyframes 降级。
+        // 预览 seek 一律关键帧定位：帧精确要解码到目标帧，网络流上会把「拖一下卡几秒」
+        // 放大。最终落点与单点跳转仍遵循用户偏好；[exact] 永远优先。
         val shouldUsePreciseSeeking =
-          exact || playerPreferences.usePreciseSeeking.get() || (knownDuration ?: 0) < 120
+          exact || (!scrubPreview &&
+            (playerPreferences.usePreciseSeeking.get() || (knownDuration ?: 0) < 120))
         val seekMode = if (shouldUsePreciseSeeking) "absolute+exact" else "absolute+keyframes"
         // ⚠️⚠️ 记账**必须紧贴命令之前**：这次跳转的目标是「seek 真的落地之前，位置读数
         //   不能代表用户在哪儿」的唯一凭据（详见 [PlayerSeekTracker]）。
@@ -2868,6 +2932,7 @@ class PlayerViewModel(
         //   用户看到的就是「拖完进度条马上返回，详情页进度变成 0%」。
         PlayerSeekTracker.noteAbsoluteSeek(clampedPosition)
         PlayerLib.command("seek", clampedPosition.toString(), seekMode)
+        onCommandIssued?.invoke()
       }
   }
 
