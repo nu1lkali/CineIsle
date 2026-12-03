@@ -271,7 +271,8 @@
   <string name="pref_advanced_mpv_conf">编辑 mpv.conf</string>
   <string name="pref_advanced_input_conf">编辑 input.conf</string>
   <string name="pref_advanced_dump_logs_title">导出日志</string>
-  <string name="pref_advanced_dump_logs_summary">导出并复制日志以便分享给开发者</string>
+  <string name="pref_advanced_dump_logs_summary">导出日志文件，便于分享给开发者</string>
+  <string name="pref_advanced_dump_logs_clipboard_fallback">未能打开分享面板，日志（已截断）已复制到剪贴板</string>
   <string name="pref_advanced_verbose_logging_title">详细日志</string>
   <string name="pref_advanced_verbose_logging_summary">有助于排查问题，但可能影响性能</string>
   <string name="pref_advanced_clear_playback_history">清除播放历史</string>

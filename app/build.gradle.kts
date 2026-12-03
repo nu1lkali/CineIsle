@@ -4566,7 +4566,75 @@ android {
     //    · 逐条取直链不受「STRM 直链播放」开关约束：这不是省中转的优化，而是多版本
     //      队列唯一能让切集换片的途径，被开关挡住等于功能失效。仍只在条目 Path 确实是
     //      `.strm` 时生效，取不到一律回退原流地址，绝不让它成为打不开的原因。
-    versionCode = 4012
+    // 4013（修复轮，versionName 仍为 1.6.99）：设置里的「默认页签」看起来没生效。
+    //    · 【现象】外观 → 默认页签设成「收藏」，冷启动仍落在首页；运行中改完返回也不动。
+    //    · 【根因】（两套界面各有一份，同一个坑）
+    //      ① 页签选中态是 `rememberSaveable`（转屏 / 进程被回收后回来还停在原页，
+    //         这是刻意的）。而 `rememberSaveable` 会随 Activity 状态一起恢复 ——
+    //         从「最近任务」划回来的冷启动带着上一轮的旧值，把默认页签盖掉。
+    //      ② `tabIndex`/`selectedTab` 的初值取自默认页签，但只在**第一次**组合时读：
+    //         之后设置页里改了偏好，返回时这两个状态都已存在，没人再把它们拽到新默认页
+    //         （`LaunchedEffect(navTabs, defaultTab)` 只在「当前页被关掉」时才动）。
+    //    · 【修法】`MainScreen` 加进程内一次性的票据 `pendingDefaultTab`（AtomicBoolean）：
+    //      进程内第一次组合时无条件按默认页签落位一次并消费掉；之后转屏 / 从别的页返回
+    //      一律尊重保存值。Cine 的 `CineRoot` 通过 `MainScreen.takeStartupDefaultTab()`
+    //      共用同一个票据（`UiStyle` 切换后由另一边接手也不会把机会吃掉）。
+    //      ⚠️ 票据不能做成 `rememberSaveable` —— 那就等于跟着 Activity 一起恢复，白做。
+    //    · 边界：冷启动时若同时存在「回首页」票据，以它为准（用户主动点的目标优先）。
+    //
+    // ── v4014（功能轮，versionCode +1，versionName 保持 1.6.99）：mpv 缓存修复 + 进度条显示已缓存区间 ──
+    //  · 【缓存「好像没生效」（一）：少了最关键的 `cache-on-disk`】
+    //    旧实现只给 `cache-dir` + `cache-persize` + `cache=yes`。mpv 里这三项合起来表达的是
+    //    「回看缓冲也落盘，并且**关闭文件时删掉**」—— 目录里能看到东西，但下次播同一部
+    //    仍然完整重拉，正是用户描述的「缓存好像没生效」。真正「边播边写、片子留一份」
+    //    那层语义是 `cache-on-disk=yes`（配合 `cache-persize` 限单流体积）。
+    //  · 【缓存「好像没生效」（二）：超限清理会连刚缓存的片子一起删】
+    //    `MpvDiskCache.trimIfNeeded` 旧实现：用量过 90% 就 `deleteRecursively()` **整个目录**。
+    //    总量越接近上限，越可能每场开播前都白清一遍 —— 刚看完的那部转手就没了。
+    //    改为按 `lastModified` 从旧到新**逐文件淘汰**，压到上限的 75%（留出下一集的写入余量），
+    //    并且 15 分钟内动过的文件不参与淘汰（正在追的那部不会被自己挤掉）。
+    //  · 【进度条显示已缓存区间】
+    //    新增 `MpvCacheProgressSampler`：读 `demuxer-cache-state` 的 `seekable-ranges`，
+    //    归一成「秒 → 像素」的区间，由 `PlayerViewModel.cachedRanges` 与网速共用同一条
+    //    1 秒轮询下发。三种样式（Wavy 自绘波浪 / Standard / Thick）都在**未播的那一截**上
+    //    叠一层青色（`0xFF40C4D8` @75%）：已播段保持主题色（「当前在哪」优先），
+    //    A-B 循环的琥珀色不被占用，青色与主题色在色相上直接分得开。
+    //    只用于显示，不参与任何 seek / 缓冲判断；换片时清空，避免用上一集的时间轴画色块。
+    //  · 边界：仅 mpv 内核、仅网络流（本地文件没有「下载」这回事）；`seekable-ranges`
+    //    拿不到时整条不画，而不是退化成「全绿」的假信号。
+    //
+    // ── v4015（修复轮，versionCode +1，versionName 仍 1.6.99）：进度条「已缓存」色块看不见 ──
+    //  · 【现象】用户（mpv 内核 + Emby 网络流）反馈进度条上完全没有缓存那部分的颜色。
+    //  · 【根因】三条叠在一起：
+    //    ① 只画在**滑块右侧**：暂停时控制条只露一小截、滑块又停在中间，色块几乎不可见；
+    //    ② 数据源只认 `demuxer-cache-state.seekable-ranges`，而网络流上这个 key
+    //       常常缺席（它描述的是「可寻址」区间，不是「已缓冲」区间）⇒ 一直是空列表；
+    //    ③ 颜色是 75% 透明度的青，压在视频亮部被底灰拉掉。
+    //  · 【修法】① 改成整段已缓存都涂色、再用主题色把「已播段」盖回来
+    //    （层级仍是 已播 > 已缓存 > 未播）；② 补 `cache-start`..`cache-end` 兜底，
+    //    两者都没有时退化成「已播到哪算到哪」；③ 换成不透明的 teal-400；
+    //    ④ 顺带把缓存区间改成 StateFlow 直接透传到进度条内部 collect，
+    //    避免整个控制条每秒重组一次。
+    //  · 诊断：详细日志开着时会有 `cache: ranges=N 12.3-58.9 dur=… pos=… cache=yes`，
+    //    ranges=0 即说明采样侧没拿到数据，而不是绘制问题。
+    // ── v4016（修复轮，versionCode +1，versionName 仍 1.6.99）：日志太大，一导出就崩溃 ──
+    //  · 【现象】用户点设置 → 高级 → 「导出日志」，App 直接崩。
+    //  · 【根因】四层叠加，全部指向「把超大量文本一次性放进内存 / Binder」：
+    //    ① `mpv-log.txt` 由 mpv 自己按 `log-file` 写，**mpv 对此没有任何大小上限**，
+    //       `msg-level=all=v` 下播几小时能到几十上百 MB，而我们从不清它；
+    //    ② `collectLogcat()` 用 `logcat -d` 拉**全量**再逐行 appendLine 进 StringBuilder
+    //       —— 先产生几十 MB String，再 `concatLogs` 拼第二份；
+    //    ③ 「导出日志」的 onBefore 里同时做了 `clipboard.setText(全量)` 和 `shareLogs(全量)`，
+    //       前者必然 TransactionTooLargeException，后者 `appendText` 又复制第三份 ⇒ OOM；
+    //    ④ v4015 新加的 `cache:` 诊断日志在「区间为空」时**每秒一行**，几分钟刷满 512KB。
+    //  · 【修法】
+    //    ① `PlayerDiagLog.prepareForPlayback()`：每次开播、在设 `log-file` **之前**把
+    //       超 8MB 的 `mpv-log.txt` 截到尾部 3MB（按块倒着搬、对齐行首、写临时文件再改名）；
+    //    ② `collectLogcat()` 改成 `logcat -d -t 4000` + 读取时 80 万字符封顶，只留尾部；
+    //    ③ 「导出日志」只走「写文件 + FileProvider 分享」，文件用 bufferedWriter 顺序写
+    //       （不再拼大 String）；分享面板拉不起来才退回剪贴板，且已按 60k 字符截断；
+    //    ④ `cache:` 诊断改成「签名变化或每 10 秒」才写，空区间不再刷屏。
+    versionCode = 4016
     versionName = "1.6.99"
 
     vectorDrawables {

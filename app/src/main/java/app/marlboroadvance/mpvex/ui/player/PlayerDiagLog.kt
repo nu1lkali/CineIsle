@@ -3,6 +3,7 @@ package app.marlboroadvance.mpvex.ui.player
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +34,14 @@ import java.util.Locale
  * - 只在 `enabled` 为真时写；关掉时 [log] 直接返回，**零开销**；
  * - 单文件上限 [MAX_BYTES]，超了从头写（诊断日志不该把用户存储写爆）；
  * - 只用于**离散事件**（旋转、打开文件…），不要在逐帧循环里调 —— 每次都会开闭文件。
+ *
+ * ## 与「导出日志」的关系（v4016）
+ *
+ * `mpv-log.txt` 是 mpv 自己按 `log-file` 写的，**mpv 的 log-file 没有大小上限**：
+ * `msg-level=all=v` 下播几个小时能到几十上百 MB。以前只在 [mpvLogPath] 里给路径、
+ * 从不清理，结果「导出日志」时把整份文件读进内存 → OOM 崩溃。
+ * 现在每次开播前调 [prepareForPlayback] 做一次**轮转**：超出 [MAX_MPV_BYTES] 就
+ * 留最后 [KEEP_MPV_TAIL_BYTES]（**尾部**才是最近的、有用的），前面的截掉。
  */
 internal object PlayerDiagLog {
   private const val TAG = "CineIsleDiag"
@@ -41,6 +50,12 @@ internal object PlayerDiagLog {
 
   /** 单文件上限：超了就删掉重写。 */
   private const val MAX_BYTES = 512L * 1024L
+
+  /** `mpv-log.txt` 超过这个大小就在开播前轮转（留尾部）。 */
+  const val MAX_MPV_BYTES = 8L * 1024L * 1024L
+
+  /** 轮转后保留的尾部长度 —— 够覆盖一次「开播 → 出问题」的过程。 */
+  private const val KEEP_MPV_TAIL_BYTES = 3L * 1024L * 1024L
 
   @Volatile private var target: File? = null
 
@@ -69,6 +84,81 @@ internal object PlayerDiagLog {
   /** mpv 的 `log-file` 目标路径；未启用详细日志时返回 null（= 不设这个选项）。 */
   fun mpvLogPath(context: Context): String? =
     if (enabled) File(dirOf(context), MPV_FILE_NAME).absolutePath else null
+
+  /**
+   * 开播前调用：把超限的 `mpv-log.txt` 截到尾部 [KEEP_MPV_TAIL_BYTES]。
+   *
+   * 必须在 **mpv 打开 log-file 之前**（= `loadfile` 之前）做：mpv 握着文件句柄时
+   * 外面改写它，行会错乱。所以由 [MPVView.initOptions] 在设 `log-file` 前同步调一次，
+   * 一次播放最多一次，代价可忽略。
+   *
+   * 详细日志关着时直接返回 —— 那时 mpv 根本不写这个文件。
+   */
+  fun prepareForPlayback(context: Context) {
+    if (!enabled) return
+    runCatching {
+      val file = File(dirOf(context), MPV_FILE_NAME)
+      if (!file.isFile || file.length() <= MAX_MPV_BYTES) return
+      trimTail(file, KEEP_MPV_TAIL_BYTES)
+    }
+  }
+
+  /**
+   * 把 [file] 截成「最后 [keepBytes] 字节」，并且**从第一个换行之后开始**，
+   * 免得留下一行残缺的半截日志。
+   *
+   * 实现要点：先写到同目录的临时文件再原子改回 —— 半路被杀也不会留下一个
+   * 只剩半截的日志文件。读的时候按块从尾部倒着找起点，不把整个文件读进内存。
+   */
+  private fun trimTail(
+    file: File,
+    keepBytes: Long,
+  ) {
+    val length = file.length()
+    if (length <= keepBytes) return
+    val from = length - keepBytes
+    val tmp = File(file.parentFile, "${file.name}.tmp")
+    runCatching {
+      file.inputStream().use { input ->
+        input.channel.use { ch ->
+          ch.position(from)
+          tmp.outputStream().use { out ->
+            // 丢弃开头那段残缺的行（如果没有换行就整段丢掉，最多丢 1 行）。
+            var skippedToNewline = false
+            val buf = ByteArray(64 * 1024)
+            var leftover = ByteArray(0)
+            while (true) {
+              val n = ch.read(ByteBuffer.wrap(buf))
+              if (n <= 0) break
+              var start = 0
+              var data = buf
+              var dataLen = n
+              if (!skippedToNewline) {
+                // 拼上上一块剩下没判定的尾巴再找换行。
+                val combined = ByteArray(leftover.size + n)
+                leftover.copyInto(combined)
+                buf.copyInto(combined, leftover.size, 0, n)
+                data = combined
+                dataLen = combined.size
+                val nl = combined.indexOfFirst { it == '\n'.code.toByte() }
+                if (nl < 0) {
+                  leftover = combined
+                  continue
+                }
+                start = nl + 1
+                skippedToNewline = true
+                leftover = ByteArray(0)
+              }
+              if (dataLen > start) out.write(data, start, dataLen - start)
+            }
+          }
+        }
+      }
+      if (!tmp.renameTo(file)) {
+        tmp.copyTo(file, overwrite = true)
+      }
+    }.onFailure { tmp.delete() }
+  }
 
   /** 诊断日志与 mpv 日志所在目录，用于在日志里标出来告诉用户去哪儿取。 */
   fun dirPath(context: Context): String = dirOf(context).absolutePath

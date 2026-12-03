@@ -65,7 +65,6 @@ import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import app.marlboroadvance.mpvex.ui.theme.spacing
 import `is`.xyz.mpv.Utils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
@@ -160,30 +159,60 @@ class CrashActivity : ComponentActivity() {
      * 复制日志到剪贴板时的字符上限。
      * Binder 单次事务上限约 1MB，logcat 全量常超过 2MB，
      * 不截断会抛 TransactionTooLargeException。
+     *
+     * v4016 起给设置页「导出日志」的剪贴板兜底也用：分享面板拉不起来时才走这条路，
+     * 必须留够余量（60k 字符 ≈ 120KB UTF-16），否则兜底本身又崩。
      */
-    private const val CLIPBOARD_MAX_CHARS = 60_000
+    const val CLIPBOARD_MAX_CHARS = 60_000
 
+    /**
+     * 把日志写成 `cacheDir/mpvex_logs.txt` 并用系统分享面板发出去。
+     *
+     * @return 是否成功拉起分享面板。`false` 时调用方应退回剪贴板（已截断）。
+     *
+     * ⚠️ 内部**不再**用 `NonCancellable` 包住整个流程：文件读写是可取消的（用户退出
+     * 设置页就该停），而 `startActivity` 必须回到主线程 —— 混在一起会让「取消」变成
+     * 「半截文件 + 没弹面板」。现在写文件在 IO，起面板切 Main。
+     */
     suspend fun shareLogs(
       deviceInfo: String,
       exceptionString: String? = null,
       logcat: String,
       activity: Activity,
-    ) {
-      withContext(NonCancellable) {
-        val file = File(activity.cacheDir, "mpvex_logs.txt")
-        if (file.exists()) file.delete()
-        file.createNewFile()
-        file.appendText(concatLogs(deviceInfo, exceptionString, logcat))
+    ): Boolean {
+      val file = withContext(Dispatchers.IO) {
+        runCatching {
+          val f = File(activity.cacheDir, "mpvex_logs.txt")
+          if (f.exists()) f.delete()
+          // 顺序写，避免 `appendText` 把整串再复制一遍。
+          f.bufferedWriter().use { w ->
+            w.appendLine(deviceInfo)
+            w.appendLine()
+            if (!exceptionString.isNullOrBlank()) {
+              w.appendLine("Exception:")
+              w.appendLine(exceptionString)
+              w.appendLine()
+            }
+            w.appendLine("Logcat:")
+            w.appendLine(logcat)
+          }
+          f
+        }.getOrNull()
+      } ?: return false
+      return runCatching {
         val uri = FileProvider.getUriForFile(activity, BuildConfig.APPLICATION_ID + ".provider", file)
         val intent = Intent(Intent.ACTION_SEND)
         intent.putExtra(Intent.EXTRA_STREAM, uri)
         intent.clipData = ClipData.newRawUri(null, uri)
         intent.type = "text/plain"
         intent.flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        activity.startActivity(
-          Intent.createChooser(intent, activity.getString(R.string.crash_screen_share)),
-        )
-      }
+        withContext(Dispatchers.Main) {
+          activity.startActivity(
+            Intent.createChooser(intent, activity.getString(R.string.crash_screen_share)),
+          )
+        }
+        true
+      }.getOrDefault(false)
     }
 
     fun concatLogs(
@@ -204,16 +233,49 @@ class CrashActivity : ComponentActivity() {
           appendLine(logcat)
         }.toString()
 
+    /**
+     * 收集 logcat。
+     *
+     * ## 为什么要设上限（v4016）
+     *
+     * 旧实现是 `appendLine` 把 `logcat -d` 的**全文**堆进 StringBuilder，然后
+     * `concatLogs` 再整体拼一遍、剪贴板再复制一遍 —— 播放器开着 `msg-level=all=v`
+     * 多播几场，logcat 轻松上到几十 MB，这三份全量 String 叠在一起直接把进程 OOM 掉。
+     * 用户看到的就是「日志太大，一导出就崩溃」。
+     *
+     * 现在两层闸：
+     * 1. `logcat -d -t [LOG_TAIL_LINES]`：让 logcat 自己只吐尾部，**不产生**全量输出；
+     * 2. 读取时按 [LOG_TAIL_CHARS] 字符封顶（部分老设备不认 `-t`，退回全量输出时靠这道兜住），
+     *    超了就丢最前面那段 —— 排查问题看的永远是尾部。
+     */
     fun collectLogcat(): String {
       return runCatching {
-        val process = Runtime.getRuntime()
-        val reader = BufferedReader(InputStreamReader(process.exec("logcat -d").inputStream))
+        val process = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", LOG_TAIL_LINES.toString()))
         val logcat = StringBuilder()
-        // reader.lines() looks much nicer so why not use it on devices that support it?
-        reader.use { r -> r.lines().forEach(logcat::appendLine) }
+        BufferedReader(InputStreamReader(process.inputStream)).use { r ->
+          var line = r.readLine()
+          while (line != null) {
+            logcat.appendLine(line)
+            // 超出上限就从最前面整批砍掉（按行砍，不留半行）。
+            if (logcat.length > LOG_TAIL_CHARS * 2) {
+              val dropTo = logcat.length - LOG_TAIL_CHARS
+              val dropToNewline = logcat.indexOf("\n", dropTo)
+              if (dropToNewline > 0) logcat.delete(0, dropToNewline + 1)
+            }
+            line = r.readLine()
+          }
+        }
+        // 收尾：可能仍有 1~2 倍上限的量，压到恰好一条。
+        if (logcat.length > LOG_TAIL_CHARS) {
+          logcat.delete(0, logcat.indexOf("\n", logcat.length - LOG_TAIL_CHARS).coerceAtLeast(0) + 1)
+        }
         logcat.toString()
       }.getOrDefault("")
     }
+
+    /** 单次导出最多保留的 logcat 行数（`-t` 参数）与字符数（读取时兜底）。 */
+    private const val LOG_TAIL_LINES = 4000
+    private const val LOG_TAIL_CHARS = 800_000
 
     fun collectDeviceInfo(): String =
       """

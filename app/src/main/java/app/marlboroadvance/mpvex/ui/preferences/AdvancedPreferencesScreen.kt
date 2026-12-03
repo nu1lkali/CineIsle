@@ -777,12 +777,27 @@ object AdvancedPreferencesScreen : Screen {
                   ) 
                 },
                 onClick = {
+                  // v4016：不再往剪贴板塞全量 logcat。
+                  // 旧写法是 `clipboard.setText(concatLogs(...))` + `shareLogs(...)` 双发 ——
+                  // 全量 logcat（几十 MB）先拼成 String、再转 AnnotatedString 送 Binder，
+                  // 必然发生 TransactionTooLargeException / OOM「一导出就崩溃」。
+                  // 现在只走「写文件 + FileProvider 分享」，失败才退回剪贴板（且已按上限截断）。
                   scope.launch(Dispatchers.IO) {
                     val deviceInfo = CrashActivity.collectDeviceInfo()
                     val logcat = CrashActivity.collectLogcat()
-    
-                    clipboard.setText(AnnotatedString(CrashActivity.concatLogs(deviceInfo, null, logcat)))
-                    CrashActivity.shareLogs(deviceInfo, null, logcat, activity)
+                    val shared = CrashActivity.shareLogs(deviceInfo, null, logcat, activity)
+                    if (!shared) {
+                      val text = CrashActivity.concatLogs(deviceInfo, null, logcat)
+                        .take(CrashActivity.CLIPBOARD_MAX_CHARS)
+                      withContext(Dispatchers.Main) {
+                        clipboard.setText(AnnotatedString(text))
+                        Toast.makeText(
+                          activity,
+                          R.string.pref_advanced_dump_logs_clipboard_fallback,
+                          Toast.LENGTH_LONG,
+                        ).show()
+                      }
+                    }
                   }
                 },
               )
