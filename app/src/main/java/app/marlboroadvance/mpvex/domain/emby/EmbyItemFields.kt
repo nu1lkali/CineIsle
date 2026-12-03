@@ -90,6 +90,8 @@ object EmbyItemFields {
     "CommunityRating",
     "PremiereDate",
     "ProductionYear",
+    // 手动刮削要从原始文件路径纠错；详情接口不显式索取时，部分服务端不会返回 Path。
+    "Path",
     "MediaSources",
     "MediaStreams",
     // 详情页「宣传语」一行 + 「外部链接」一行的数据来源，官方 ItemFields 里确实有这两个值

@@ -82,14 +82,23 @@ fun CineIdentifyDialog(
   val scope = viewModel.viewModelScope
   val itemId = item.Id
 
-  // ⚠️ 标题框预填**番号**而不是整条片名（与 Classic 的 EmbyIdentifyDialog 同一口径）：
-  //   Emby 的元数据源按标题模糊匹配，扔整串「KAWD-522 新人NO.1STYLE …」几乎匹配不到，
-  //   用户的实际做法是自己删到只剩番号再搜。认不出番号时仍用原名。
-  var title by remember { mutableStateOf(EmbyTitleCode.of(item.Name) ?: item.Name.orEmpty()) }
-  var year by remember { mutableStateOf(item.ProductionYear?.toString() ?: "") }
-  var imdb by remember { mutableStateOf(providerIdOf(item, "imdb")) }
-  var tmdb by remember { mutableStateOf(providerIdOf(item, "tmdb")) }
-  var tvdb by remember { mutableStateOf(providerIdOf(item, "tvdb")) }
+  // ⚠️ 标题框优先从原始文件路径提取番号（与 Classic 的 EmbyIdentifyDialog 同一口径）：
+  //   路径不可信时退回原标题，认不出番号时仍用原名。
+  val sourceCorrected = remember(item) { ScrapeSupport.hasSourceTitleCorrection(item) }
+  var title by remember(item) { mutableStateOf(ScrapeSupport.titleOf(item)) }
+  // 文件番号纠正了错误标题时，不预填旧年份 / 外部 ID，避免检索被拉回上一次的错误影片。
+  var year by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else item.ProductionYear?.toString().orEmpty())
+  }
+  var imdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "imdb"))
+  }
+  var tmdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "tmdb"))
+  }
+  var tvdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "tvdb"))
+  }
 
   var searching by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
@@ -198,7 +207,7 @@ fun CineIdentifyDialog(
         )
       }
       Text(
-        text = "标题框已自动截取番号；认不出番号时按原名检索。" +
+        text = "标题框会优先从文件名提取番号，认不出时按原名检索。" +
           "填了 ID 会优先按 ID 精确匹配。",
         style = CineTheme.type.cardMeta,
         color = CineTheme.colors.onSurfaceVariant,

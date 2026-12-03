@@ -1307,18 +1307,25 @@ fun EmbyIdentifyDialog(
   val scope = viewModel.viewModelScope
   val itemId = item.Id
 
-  // ⚠️ 标题框预填**番号**而不是整条片名。
-  //   番号类片名进来通常是「KAWD-522 新人NO.1STYLE 専属デビュー 三上悠亜」这种，
-  //   而 Emby 的元数据源是按标题模糊匹配的 —— 把整串日文丢过去几乎匹配不到，
-  //   用户的实际做法是自己删到只剩番号再搜。这件事由 App 做掉。
-  //   认不出番号时（普通电影 / 剧集）仍然预填原名，行为与以前一致。
-  var title by remember { mutableStateOf(EmbyTitleCode.of(item.Name) ?: item.Name.orEmpty()) }
-  var year by remember { mutableStateOf(item.ProductionYear?.toString() ?: "") }
-  // 已刮削过的外部 ID 预填进去：值在 item.ProviderIds 上（ExternalIdInfos 只描述「支持哪些」，
-  // 返回体里并没有当前值），用户想微调时不用自己去翻条目详情
-  var imdb by remember { mutableStateOf(providerIdOf(item, "imdb")) }
-  var tmdb by remember { mutableStateOf(providerIdOf(item, "tmdb")) }
-  var tvdb by remember { mutableStateOf(providerIdOf(item, "tvdb")) }
+  // ⚠️ 标题框优先预填**从原始文件路径提取的番号**，而不是已经被错误刮削覆盖的条目名。
+  //   文件路径不可信（多版本冲突 / 文件名歧义 / 剧集类型）时自动退回原标题，行为不与旧版冲突。
+  //   认不出番号时（普通电影 / 剧集）仍然预填原名。
+  val sourceCorrected = remember(item) { ScrapeSupport.hasSourceTitleCorrection(item) }
+  var title by remember(item) { mutableStateOf(ScrapeSupport.titleOf(item)) }
+  // 一旦文件番号纠正了不同的标题番号，旧年份与外部 ID 很可能属于上一次错误刮削；
+  // 不预填它们，避免远程检索被精确拉回错误影片。用户仍可手动补回。
+  var year by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else item.ProductionYear?.toString().orEmpty())
+  }
+  var imdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "imdb"))
+  }
+  var tmdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "tmdb"))
+  }
+  var tvdb by remember(item) {
+    mutableStateOf(if (sourceCorrected) "" else providerIdOf(item, "tvdb"))
+  }
 
   var searching by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
@@ -1491,7 +1498,7 @@ fun EmbyIdentifyDialog(
           Spacer(modifier = Modifier.height(10.dp))
         }
         Text(
-          text = "标题框已自动截取番号；认不出番号时按原名检索。" +
+          text = "标题框会优先从文件名提取番号，认不出时按原名检索。" +
             "ID 留空不参与匹配，填写后优先按 ID 精确匹配",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

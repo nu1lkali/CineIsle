@@ -10,6 +10,40 @@ package app.marlboroadvance.mpvex.domain.emby
  */
 object ScrapeSupport {
 
+  /** 这些类型远程检索按 Series 进行，单集 / 季的文件名不能用来改剧名。 */
+  private val SOURCE_OVERRIDE_DISABLED_TYPES = setOf("Series", "Season", "Episode")
+
+  private data class TitleSelection(
+    val code: String?,
+    val corrected: Boolean,
+  )
+
+  /** 条目原始路径 + 各媒体源路径；重复路径只留一份，避免同一文件被误判成冲突。 */
+  private fun sourcePathsOf(item: EmbyItem): List<String> = buildList {
+    item.Path?.takeIf { it.isNotBlank() }?.let { add(it) }
+    item.MediaSources?.forEach { source ->
+      source.Path?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }
+  }.distinct()
+
+  private fun titleSelectionOf(item: EmbyItem): TitleSelection {
+    val titleCode = EmbyTitleCode.of(item.Name)
+    if (item.Type.orEmpty() in SOURCE_OVERRIDE_DISABLED_TYPES) return TitleSelection(titleCode, false)
+    val sourceCode = EmbyTitleCode.of(item.Name, sourcePathsOf(item), allowSourceOverride = true)
+    return TitleSelection(
+      code = sourceCode,
+      // 只有「标题本来有番号，却被高可信文件番号改成另一个」才是纠错；
+      // 标题无番号、文件只是补一个检索词时，仍保留原有年份 / 外部 ID 的约束。
+      corrected = titleCode != null && sourceCode != null && sourceCode != titleCode,
+    )
+  }
+
+  /** 手动刮削对话框的初始标题：文件路径纠错后的番号，认不出则退回条目原名。 */
+  fun titleOf(item: EmbyItem): String = titleSelectionOf(item).code ?: item.Name.orEmpty()
+
+  /** 是否已用文件番号纠正了不同的标题番号；为 true 时不应再被旧年份 / 外部 ID 拉回错误影片。 */
+  fun hasSourceTitleCorrection(item: EmbyItem): Boolean = titleSelectionOf(item).corrected
+
   /**
    * 远程检索的类型名。
    *
@@ -36,15 +70,18 @@ object ScrapeSupport {
    * 批量自动刮削同样希望覆盖，不能让服务器当成后台自动刷新而低优先处理。
    */
   fun lookupOf(item: EmbyItem): EmbyItemLookupInfo {
+    val selection = titleSelectionOf(item)
     val ids = buildMap {
       providerIdOf(item, "imdb").takeIf { it.isNotBlank() }?.let { put("Imdb", it) }
       providerIdOf(item, "tmdb").takeIf { it.isNotBlank() }?.let { put("Tmdb", it) }
       providerIdOf(item, "tvdb").takeIf { it.isNotBlank() }?.let { put("Tvdb", it) }
     }
     return EmbyItemLookupInfo(
-      Name = EmbyTitleCode.of(item.Name) ?: item.Name,
-      Year = item.ProductionYear,
-      ProviderIds = ids.ifEmpty { null },
+      Name = selection.code ?: item.Name,
+      // 文件番号纠正了错误标题时，旧年份 / 外部 ID 属于上一次错误刮削的结果，
+      // 继续带着它们会把远程检索重新精确拉回错误影片。只在纠错时撤掉这些约束。
+      Year = if (selection.corrected) null else item.ProductionYear,
+      ProviderIds = if (selection.corrected) null else ids.ifEmpty { null },
       ParentIndexNumber = item.ParentIndexNumber,
       IndexNumber = item.IndexNumber,
     )
@@ -106,6 +143,6 @@ object ScrapeSupport {
     if (missing.isEmpty()) missing += "无外部 ID"
     append(missing.joinToString(" · "))
     // 番号不是判据，只是"待会儿批量刮削会用它做检索词"的提示
-    EmbyTitleCode.of(item.Name)?.let { append(" · 检索词 $it") }
+    titleSelectionOf(item).code?.let { append(" · 检索词 $it") }
   }
 }

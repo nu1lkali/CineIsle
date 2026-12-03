@@ -115,4 +115,113 @@ class EmbyTitleCodeTest {
     assertNull(EmbyTitleCode.of(""))
     assertNull(EmbyTitleCode.of("   "))
   }
+
+  // ── 原始路径纠错：标题已被错误刮削覆盖时，文件番号优先 ──────────────────
+
+  @Test
+  fun `文件番号纠正不同的错误标题番号`() {
+    assertEquals(
+      "ABC-123",
+      EmbyTitleCode.of("ABC-999 错误刮削标题", listOf("/movies/ABC-123.mp4")),
+    )
+  }
+
+  @Test
+  fun `Windows 路径与 STRM 文件名都能纠错`() {
+    assertEquals(
+      "SSIS-456",
+      EmbyTitleCode.of("SSIS-999", listOf("D:\\媒体\\SSIS-456.(mp4).strm")),
+    )
+  }
+
+  @Test
+  fun `父目录番号不参与文件纠错`() {
+    assertEquals(
+      "DEF-456",
+      EmbyTitleCode.of("ABC-999", listOf("/movies/ABC-123 Collection/DEF-456.mp4")),
+    )
+  }
+
+  @Test
+  fun `标题没有番号时采用文件番号补空`() {
+    assertEquals(
+      "KAWD-522",
+      EmbyTitleCode.of("新人 NO.1 STYLE", listOf("/movies/KAWD-522.mp4")),
+    )
+  }
+
+  @Test
+  fun `文件与标题番号一致时保持原写法`() {
+    assertEquals(
+      "IPX-001",
+      EmbyTitleCode.of("IPX-001 某标题", listOf("/movies/IPX-001.mp4")),
+    )
+  }
+
+  @Test
+  fun `单字母厂牌只补空 不覆盖已有标题番号`() {
+    assertEquals("N0907", EmbyTitleCode.of("无标题", listOf("/movies/n0907.mp4")))
+    assertEquals(
+      "ABC-123",
+      EmbyTitleCode.of("ABC-123", listOf("/movies/n0907.mp4")),
+    )
+  }
+
+  @Test
+  fun `多版本文件番号冲突时退回标题`() {
+    assertEquals(
+      "ABC-999",
+      EmbyTitleCode.of("ABC-999", listOf("/movies/ABC-123.mkv", "/movies/DEF-456.mkv")),
+    )
+  }
+
+  @Test
+  fun `单文件内部番号歧义时退回标题`() {
+    assertEquals(
+      "ABC-999",
+      EmbyTitleCode.of("ABC-999", listOf("/movies/ABC-123 DEF-456.mp4")),
+    )
+  }
+
+  @Test
+  fun `低置信度文件番号不覆盖标题`() {
+    assertEquals("ABC-999", EmbyTitleCode.of("ABC-999", listOf("/movies/272.mp4")))
+  }
+
+  @Test
+  fun `禁用路径覆盖时完全沿用标题`() {
+    assertEquals(
+      "ABC-999",
+      EmbyTitleCode.of("ABC-999", listOf("/movies/ABC-123.mp4"), allowSourceOverride = false),
+    )
+  }
+
+  @Test
+  fun `纯番号父目录可在文件无番号时补空`() {
+    assertEquals(
+      "ABC-123",
+      EmbyTitleCode.of("普通标题", listOf("/movies/ABC-123/video.mp4")),
+    )
+  }
+
+  @Test
+  fun `带年份画质的纯番号父目录可以补空`() {
+    assertEquals(
+      "ABC-123",
+      EmbyTitleCode.of("普通标题", listOf("/movies/ABC-123 2024 1080p/video.mp4")),
+    )
+  }
+
+  @Test
+  fun `集合目录名不能当番号`() {
+    assertNull(
+      EmbyTitleCode.of("普通标题", listOf("/movies/ABC-123 Collection/video.mp4")),
+    )
+  }
+
+  @Test
+  fun `空路径列表保持旧行为`() {
+    assertEquals("ABC-123", EmbyTitleCode.of("ABC-123 某标题", emptyList()))
+    assertNull(EmbyTitleCode.of("The Matrix", listOf(null, "", "   ")))
+  }
 }

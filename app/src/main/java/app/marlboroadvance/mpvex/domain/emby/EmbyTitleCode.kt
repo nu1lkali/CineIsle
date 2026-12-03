@@ -1,5 +1,6 @@
 package app.marlboroadvance.mpvex.domain.emby
 
+import app.marlboroadvance.mpvex.ui.player.subtitle.smart.FilenameNormalizer
 import app.marlboroadvance.mpvex.ui.player.subtitle.smart.Identifier
 import app.marlboroadvance.mpvex.ui.player.subtitle.smart.TitleFacts
 
@@ -49,23 +50,123 @@ object EmbyTitleCode {
   private const val MIN_CONFIDENCE = 0.8
 
   /**
+   * 文件番号要覆盖一个不同的标题番号时，最低需要的置信度。
+   *
+   * `SINGLE`（`n0907` 这类单字母厂牌）只有 0.82：它可以是真番号，也可能是文件名里的
+   * 随机短串，所以只在标题本来没有番号时用来补空，不能把已有标题番号改掉。
+   */
+  private const val SOURCE_OVERRIDE_CONFIDENCE = 0.86
+
+  private data class Identified(
+    val code: String,
+    val confidence: Double,
+  )
+
+  /**
    * 取名字里最可信的番号。
    *
    * @return 在原文里命中的番号片段（已大写、`_` 折成 `-`），如 `KAWD-522` / `FC2-PPV-1234567`；
    *        认不出、置信度不够、或认出多个互相矛盾的编号时返回 null
    */
-  fun of(title: String?): String? {
+  fun of(title: String?): String? = identify(title)?.code
+
+  /**
+   * 从标题与原始文件路径里取刮削检索词。
+   *
+   * 标题可能已经被上一次错误刮削覆盖，所以文件路径是**纠错源**，不是备用源：
+   * 1. 文件叶子名足够可信、且所有媒体源指向同一个番号时，优先用它；
+   * 2. 文件番号与标题番号冲突时，只有 [SOURCE_OVERRIDE_CONFIDENCE] 以上的文件番号才能覆盖；
+   * 3. 多版本文件番号互相冲突、单文件内部有歧义、或置信度不够时，退回标题；
+   * 4. 文件和标题都没有番号时，才尝试直接父目录，而且只接受「基本只剩番号」的目录名。
+   *
+   * 调用方必须自己决定是否允许路径覆盖：剧集远程检索按 Series 进行，单集文件名里的
+   * 番号 / 集号不能拿去改剧名，所以 `allowSourceOverride = false` 时这里完全等价于 [of]。
+   */
+  fun of(
+    title: String?,
+    sourcePaths: Collection<String?>,
+    allowSourceOverride: Boolean = true,
+  ): String? {
+    val titleIdentifier = identify(title)
+    if (!allowSourceOverride) return titleIdentifier?.code
+
+    val paths = sourcePaths
+      .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+      .distinct()
+    if (paths.isEmpty()) return titleIdentifier?.code
+
+    val fileIdentifiers = mutableListOf<Identified>()
+    for (path in paths) {
+      // 只看叶子名：父目录可能叫「ABC-123 Collection」，把整条路径喂给提取器会把
+      // 目录番号也算进候选，轻则误覆盖，重则被误判成多版本冲突。
+      val facts = factsOf(fileNameOf(path))
+      // 一个文件里塞了两部片子的编号 ⇒ 这条路径不可信。宁可退回标题，也不猜。
+      if (facts.ambiguous) return titleIdentifier?.code
+      val top = facts.identifiers.firstOrNull() ?: continue
+      if (top.confidence < MIN_CONFIDENCE) continue
+      fileIdentifiers += Identified(format(top), top.confidence)
+    }
+
+    val distinctFileIdentifiers = fileIdentifiers.distinctBy { it.code }
+    // 多版本路径指向不同番号：谁才是主条目只有服务端知道，客户端不猜。
+    if (distinctFileIdentifiers.size > 1) return titleIdentifier?.code
+    val fileIdentifier = distinctFileIdentifiers.firstOrNull()
+    if (fileIdentifier != null) {
+      if (titleIdentifier == null || fileIdentifier.code == titleIdentifier.code) {
+        return fileIdentifier.code
+      }
+      return if (fileIdentifier.confidence >= SOURCE_OVERRIDE_CONFIDENCE) {
+        fileIdentifier.code
+      } else {
+        titleIdentifier.code
+      }
+    }
+
+    // 标题已有番号时不拿目录覆盖；目录只用于补「文件名没番号、标题也没番号」的空。
+    if (titleIdentifier != null) return titleIdentifier.code
+    val folderIdentifiers = paths.mapNotNull(::strictFolderIdentifier).distinctBy { it.code }
+    return folderIdentifiers.singleOrNull()?.code
+  }
+
+  private fun identify(title: String?): Identified? {
     val text = title?.trim().orEmpty()
     if (text.isEmpty()) return null
     // `_` 先折成 `-` 再交给提取器：那套规则的厂牌分支只认 `-`
     // （`SSIS_123` 直接喂进去会被判成无番号，而 `SSIS-123` 能认）。
     // 这一步只改分隔符，不影响字母与数字 —— 属于清洗该做的事，不是放宽判据。
-    val facts = TitleFacts.of(text.replace('_', '-'))
-    // 认出多个互相矛盾的编号（文件名里塞了两部片子）⇒ 不猜，退回原名检索
+    val facts = factsOf(text)
     if (facts.ambiguous) return null
     val top = facts.identifiers.firstOrNull() ?: return null
     if (top.confidence < MIN_CONFIDENCE) return null
-    return format(top)
+    return Identified(format(top), top.confidence)
+  }
+
+  private fun factsOf(text: String): TitleFacts = TitleFacts.of(text.replace('_', '-'))
+
+  private fun fileNameOf(path: String): String =
+    path.trim().replace('\\', '/').substringAfterLast('/', "")
+
+  /**
+   * 目录名只在「清洗 / 剥掉年份后基本只剩番号」时采用。
+   *
+   * `ABC-123 Collection`、`ABC-123 某电影` 这类目录名描述的是集合或作品，不是文件番号，
+   * 不能让它们覆盖标题；`ABC-123 2024 1080p` 则会被 [TitleFacts] 清成纯番号，可以采用。
+   */
+  private fun strictFolderIdentifier(path: String): Identified? {
+    val normalized = path.trim().replace('\\', '/')
+    val fileName = normalized.substringAfterLast('/', "")
+    if (fileName.isEmpty()) return null
+    val parentPath = normalized.substringBeforeLast('/', "")
+    if (parentPath.isEmpty()) return null
+    val folder = parentPath.substringAfterLast('/')
+    if (folder.isBlank()) return null
+
+    val facts = factsOf(folder)
+    if (facts.ambiguous) return null
+    val top = facts.identifiers.firstOrNull() ?: return null
+    if (top.confidence < SOURCE_OVERRIDE_CONFIDENCE) return null
+    if (FilenameNormalizer.compact(facts.cleanedTitle).isNotEmpty()) return null
+    return Identified(format(top), top.confidence)
   }
 
   /**
