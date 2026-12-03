@@ -6100,7 +6100,7 @@ private fun cancelAutoplayCountdown() {
     diskCacheTrimDone = true
     val limitMb = runCatching { playerPreferences.diskCacheSizeMb.get() }.getOrDefault(MpvDiskCache.DEFAULT_SIZE_MB)
     runCatching { MpvDiskCache.trimIfNeeded(this, limitMb) }
-      .onSuccess { trimmed -> if (trimmed) Log.i(TAG, "磁盘缓存超限，已在开播前清理（limit=${limitMb}MB）") }
+      .onSuccess { trimmed -> if (trimmed) Log.i(TAG, "磁盘缓存超限，已在开播前按最旧淘汰（limit=${limitMb}MB）") }
       .onFailure { Log.w(TAG, "清理磁盘缓存失败（已忽略）", it) }
   }
 

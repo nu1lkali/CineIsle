@@ -241,17 +241,24 @@ class MPVView(
     // ── 落盘缓存（清单 #18）──
     // 上面那几项是**内存**缓冲：进程活着就有，退出就没了 ⇒ 同一片子第二次看
     // 仍然要从服务器重拉。这里补上落盘那一半。
-    // 三条硬约束（少一条就是「开着但没效果」，而且 mpv **不报错**）：
+    // 四条硬约束（少一条就是「开着但没效果」，而且 mpv **不报错**）：
     //  · `cache-dir` 必须是**绝对路径**，相对路径会被静默忽略；
     //  · 目录得**自己先建**，mpv 不会替我们 mkdirs；
     //  · `cache-persize` 是**每条流**的上限，跟内存那侧（`demuxer-max-bytes`）
-    //    彼此独立 —— 调大它不会让内存缓冲变大。
+    //    彼此独立 —— 调大它不会让内存缓冲变大；
+    //  · ⭐ **`cache-on-disk=yes`** —— 这一条是 v4014 补上的，也是最容易漏的一条：
+    //    只给 `cache-dir` 时，mpv 的落盘缓存是**回看向前缓冲的历史**，而且默认
+    //    **在正常播完 / 关闭文件时把 cache 文件删掉**（不是留着给下次用）。
+    //    `cache-on-disk=yes` 才是「边播边写、片子在磁盘上留一份」那层语义，
+    //    用户开关上写的「重复播放无需重新下载」指的就是它。少了这一条，
+    //    表现正是用户反馈的「缓存好像没生效」：目录里有东西，下次播还是重拉。
     if (playerPreferences.diskCacheEnabled.get()) {
       val dir = MpvDiskCache.ensureDir(context)
       if (dir != null) {
         val limitMb = playerPreferences.diskCacheSizeMb.get()
           .coerceIn(MpvDiskCache.MIN_SIZE_MB, MpvDiskCache.MAX_SIZE_MB)
         MPVLib.setOptionString("cache", "yes")
+        MPVLib.setOptionString("cache-on-disk", "yes")
         MPVLib.setOptionString("cache-dir", dir.absolutePath)
         MPVLib.setOptionString("cache-persize", "${limitMb}M")
         // ⚠️ 故意**不**开 `cache-pause`：开了之后一旦服务器不支持 Range 请求
@@ -267,6 +274,10 @@ class MPVView(
     // 字幕渲染…）落到**应用外部目录**的一份文件里。手机上的第三方 logcat 应用在非 root 下
     // 读不到别的应用日志，落盘才是能把日志取回来的唯一办法。
     PlayerDiagLog.configure(context, verbose)
+    // ⚠️ 顺序不能反：mpv 一拿到 `log-file` 就开始往里追加，而 mpv 的 log-file **没有大小上限**
+    // （`msg-level=all=v` 播几小时能到上百 MB，导出日志时 OOM）。所以必须在设 `log-file`
+    // **之前**把上一场留下的超大文件截到尾部。
+    PlayerDiagLog.prepareForPlayback(context)
     PlayerDiagLog.mpvLogPath(context)?.let { MPVLib.setOptionString("log-file", it) }
 
     MPVLib.setPropertyBoolean("keep-open", true)

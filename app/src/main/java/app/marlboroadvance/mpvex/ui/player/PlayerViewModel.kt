@@ -219,6 +219,31 @@ class PlayerViewModel(
    */
   val netSpeedBytesPerSec = _netSpeedBytesPerSec.asStateFlow()
 
+  // ── 已缓存区间（进度条上的第二种颜色）──
+  private val _cachedRanges = MutableStateFlow<List<CacheRange>>(emptyList())
+
+  /**
+   * mpv 当前**已经在本地拿到**的时间区间（秒），供进度条把「已缓存部分」画出来。
+   *
+   * 空列表 = 不画：非 mpv 内核、本地文件（没有「下载」这回事）、
+   * 或者 demuxer 还没建立起可寻址区间。数据源见 [MpvCacheProgressSampler]。
+   *
+   * 与 [netSpeedBytesPerSec] 共用同一条 1 秒轮询：两者都是「读几个 mpv 属性」
+   * 的同频观测，各开一条协程只会多一份 JNI 往返。
+   */
+  val cachedRanges: StateFlow<List<CacheRange>> = _cachedRanges.asStateFlow()
+
+  /**
+   * 换片时清空已缓存区间。
+   *
+   * 不清的后果：新一集**首帧上屏之前**（`demuxer-cache-state` 还是空的）进度条上
+   * 仍然挂着上一集那几条色块，位置还全是旧的时间轴 —— 用户看到的是「一进来就已经
+   * 缓存了大半」的错觉，而且色块会随着新流建立突然一跳。
+   */
+  fun resetCachedRanges() {
+    if (_cachedRanges.value.isNotEmpty()) _cachedRanges.value = emptyList()
+  }
+
   // High-precision position and duration for smooth seekbar
   private val _precisePosition = MutableStateFlow(0f)
   val precisePosition = _precisePosition.asStateFlow()
@@ -414,12 +439,53 @@ class PlayerViewModel(
     // ⚠️ 同样放 Default：一条采样要连读好几个 mpv 属性（JNI + 播放线程锁），
     // 放在主线程上就又多一处周期性卡顿源（理由见上面 time-pos 那段）。
     viewModelScope.launch(Dispatchers.Default) {
+      var tick = 0L
+      var lastCacheSignature = ""
       while (isActive) {
+        val isMpv = PlayerLib.kind == EngineKind.MPV
         val paused = PlayerLib.getPropertyBoolean("pause") == true
         _netSpeedBytesPerSec.value = MpvNetSpeedSampler.sample(
-          isMpv = PlayerLib.kind == EngineKind.MPV,
+          isMpv = isMpv,
           isPaused = paused,
         )
+        // 已缓存区间同一拍采样：两者读的都是 mpv 属性，合并成一条协程。
+        // `seekable-ranges` 拿不到时退回 cache-start..cache-end；两者都没有时用
+        // 「已播位置」当保守上界（播过的必然在本地），见 MpvCacheProgressSampler。
+        val sampled = runCatching {
+          MpvCacheProgressSampler.sample(
+            isMpv = isMpv,
+            fallbackEndSeconds = _precisePosition.value,
+            // 已播位置由 30Hz 的同步器写、这条轮询在 Default 线程读 —— 不加锁，
+            // 最坏情况是拿到上一帧的数（几十毫秒），对一个「哪里缓存了」的示意足够了。
+          )
+        }.getOrDefault(emptyList())
+        _cachedRanges.value = sampled
+        // 诊断：缓存色**只在详细日志开着时**打，且**只在状态变化时**或每 10 秒一次。
+        // ⚠️ v4015 初版写的是 `sampled.isEmpty() || tick % N == 0` —— 「空列表」那一支
+        // 会让它在播广告/片头那种没有可寻址区间的片子上**每秒一行**，几分钟就把
+        // 512KB 的诊断日志刷满、把真正有用的记录挤掉，也是「日志太大」的帮凶之一。
+        // 现在改成：签名字符串变了才记（有效区间 / 缓存开关 / 时长的变化）。
+        val signature = buildString {
+          append(sampled.size)
+          append(':')
+          sampled.take(3).forEach { append("%.1f-%.1f,".format(it.start, it.end)) }
+          append('|')
+          append(PlayerLib.getPropertyString("cache"))
+          append('|')
+          append(PlayerLib.getPropertyString("cache-on-disk"))
+        }
+        if (signature != lastCacheSignature || tick % CACHE_LOG_EVERY == 0L) {
+          lastCacheSignature = signature
+          PlayerDiagLog.log(
+            "cache",
+            "ranges=${sampled.size} ${sampled.take(3).joinToString { "%.1f-%.1f".format(it.start, it.end) }}" +
+              " dur=${PlayerLib.getPropertyDouble("duration")}" +
+              " pos=${_precisePosition.value}" +
+              " cache=${PlayerLib.getPropertyString("cache")}" +
+              " disk=${PlayerLib.getPropertyString("cache-on-disk")}",
+          )
+        }
+        tick++
         delay(NET_SPEED_POLL_INTERVAL_MS)
       }
     }
@@ -491,6 +557,9 @@ class PlayerViewModel(
     // 已经不代表事实了 —— 不清的话 [beginSeekPause] 会拿它当「当前已暂停」，
     // 于是换片后的第一次拖动不会暂停（只是解码更吃力，不会卡住播放，但要修掉）。
     _pauseIntent.value = null
+    // 上一集的已缓存区间还挂在进度条上会张冠李戴（时间轴是旧的），
+    // 这里先清空；新流的可寻址区间由轮询在拿到 demuxer-cache-state 后自然填上。
+    resetCachedRanges()
   }
 
   /** mpv 报 `PLAYBACK_RESTART`（首帧已上屏）时调用。 */
@@ -806,6 +875,9 @@ class PlayerViewModel(
 
     /** 网络加载速度的采样周期：1 秒一拍，与常见播放器（VLC / PotPlayer）的刷新节奏一致 */
     const val NET_SPEED_POLL_INTERVAL_MS = 1_000L
+
+    /** 缓存区间诊断日志的打印间隔（拍数）—— 只在详细日志开着时生效 */
+    private const val CACHE_LOG_EVERY = 10L
   }
 
   // ==================== Decoder ====================

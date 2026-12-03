@@ -57,6 +57,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import app.marlboroadvance.mpvex.ui.player.CacheRange
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import app.marlboroadvance.mpvex.ui.player.controls.LocalPlayerButtonsClickEvent
 import app.marlboroadvance.mpvex.ui.theme.spacing
 import app.marlboroadvance.mpvex.preferences.SeekbarStyle
@@ -67,6 +70,68 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * 进度条上「已缓存区间」的颜色。
+ *
+ * ## 为什么是青色，而不是主题色 / 绿色 / 红色
+ *
+ * 整条进度条在播放器里**永远压在视频和深色渐变上**（不吃主题色，见
+ * `ui.theme.controlColor` 那条约定），所以这个颜色必须是「在任意片源上都读得出来」的
+ * 自发光色，不能跟着 `colorScheme` 变：
+ * - **不能是主题色**：未播段是主题色 30% 透明度、已播段是纯主题色，缓存再借用同一色系
+ *   就只能靠明度区分，在亮画面上必糊；
+ * - **不能用 A-B 循环的琥珀色**（`0xFFFFB300`）：那是「循环区间」的语义，撞色会让人
+ *   以为这一段在循环；
+ * - **不用纯绿**：绿色在中文语境里是「跌」，且在草地/森林场景里几乎隐形。
+ *
+ * 青色（cyan）与主题色（多为紫/蓝）、琥珀色在**色相**上就分得开，且亮度高，
+ * 压在深色底与亮画面上都清楚。
+ * ⚠️ **不加透明度**（v4015 从 75% 改成纯色）：75% 的青色压在视频亮部时会被
+ * 底色拉灰，用户反馈「看不到缓存那部分」；纯色 + 提亮后的青绿（teal-400）
+ * 在深浅两种片源上都跳得出来。层级靠**色相**而非透明度区分。
+ */
+@Composable
+private fun playerCacheColor(): Color = Color(0xFF2DD4BF)
+
+/**
+ * 调用方不关心缓存区间时的默认值（空流）。
+ *
+ * 用 `MutableStateFlow` 而不是 `flowOf(...)`：参数类型要求 `StateFlow`（进度条要读
+ * `.value` 语义、也要能被 collect），`flowOf` 只给 `Flow`。这个实例是私有的常量，
+ * 没有任何写入口 —— 不会有人误改到别的进度条上去。
+ */
+private val NO_CACHED_RANGES: StateFlow<List<CacheRange>> =
+  MutableStateFlow(emptyList<CacheRange>())
+
+/**
+ * 把「已缓存区间」映射成像素段并逐段回调，只在 [fromPx]..[toPx] 范围内绘制。
+ *
+ * 抽成公共函数是因为波浪条与 Standard/Thick 两条绘制路径都自绘 Canvas，
+ * 但**区间→像素**的换算与裁剪规则必须完全一致，否则同一段缓存在两种样式下
+ * 会画出不同长度。
+ *
+ * @param fromPx 起始裁剪位置（一般传「已播进度」的像素，缓存不进已播区）
+ * @param toPx 终止裁剪位置（一般是整条宽度）
+ */
+private inline fun drawCacheRanges(
+  ranges: List<CacheRange>,
+  duration: Float,
+  width: Float,
+  color: Color,
+  fromPx: Float,
+  toPx: Float,
+  draw: (startX: Float, endX: Float) -> Unit,
+) {
+  if (ranges.isEmpty() || duration <= 0f || width <= 0f || toPx <= fromPx) return
+  for (r in ranges) {
+    val startPx = (r.start / duration * width).coerceIn(fromPx, toPx)
+    val endPx = (r.end / duration * width).coerceIn(fromPx, toPx)
+    // 小于 2px 的段画出来只是一粒噪点，直接跳过
+    if (endPx - startPx < 2f) continue
+    draw(startPx, endPx)
+  }
+}
 
 /**
  * 进度条（左右各一个计时器）。
@@ -97,6 +162,14 @@ fun SeekbarWithTimers(
   seekbarStyle: SeekbarStyle = SeekbarStyle.Wavy,
   loopStart: Float? = null,
   loopEnd: Float? = null,
+  /**
+   * 「已缓存」的时间区间（秒），画成进度条上的第二种颜色。
+   *
+   * 空列表 = 不画（本地文件 / 非 mpv 内核 / 还没建立起可寻址区间）。
+   * 数据由 `PlayerViewModel.cachedRanges` 一秒一拍下发，只用于**显示**，
+   * 不参与任何跳转或缓冲判断 —— 进度条不能因为「这里缓存了」就改变 seek 行为。
+   */
+  cachedRanges: StateFlow<List<CacheRange>> = NO_CACHED_RANGES,
   modifier: Modifier = Modifier,
 ) {
   SeekbarRow(
@@ -112,6 +185,7 @@ fun SeekbarWithTimers(
     seekbarStyle = seekbarStyle,
     loopStart = loopStart,
     loopEnd = loopEnd,
+    cachedRanges = cachedRanges,
     modifier = modifier,
   )
 }
@@ -136,6 +210,7 @@ private fun SeekbarRow(
   seekbarStyle: SeekbarStyle,
   loopStart: Float?,
   loopEnd: Float?,
+  cachedRanges: StateFlow<List<CacheRange>>,
   modifier: Modifier = Modifier,
 ) {
   val clickEvent = LocalPlayerButtonsClickEvent.current
@@ -290,6 +365,7 @@ private fun SeekbarRow(
             },
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRanges = cachedRanges,
           )
         }
         SeekbarStyle.Wavy -> {
@@ -305,6 +381,7 @@ private fun SeekbarRow(
             onSeekFinished = { }, // Touch handled by parent
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRanges = cachedRanges,
           )
         }
         SeekbarStyle.Thick -> {
@@ -327,6 +404,7 @@ private fun SeekbarRow(
             },
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRanges = cachedRanges,
           )
         }
       }
@@ -358,10 +436,16 @@ private fun SquigglySeekbar(
   onSeekFinished: () -> Unit,
   loopStart: Float? = null,
   loopEnd: Float? = null,
+  cachedRanges: StateFlow<List<CacheRange>> = NO_CACHED_RANGES,
   modifier: Modifier = Modifier,
 ) {
   val primaryColor = MaterialTheme.colorScheme.primary
   val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+  val cacheColor = playerCacheColor()
+  // ⚠️ 缓存区间**在这里** collect，不在上游 `PlayerControls` 里转 State：
+  // 它每秒变一次，在上游收集会让整个控制条每秒重组；收到 Canvas 这一层，
+  // 只有进度条自己重绘。
+  val cachedRanges by cachedRanges.collectAsState()
 
   // Manual Interaction State Tracking
   var isPressed by remember { mutableStateOf(false) }
@@ -532,6 +616,24 @@ private fun SquigglySeekbar(
       )
     }
 
+    // 已缓存区间：必须画在「未播底色」**之后**（否则被底色盖住），但在
+    // A-B 循环标记之前（循环标记是更上层的临时态）。
+    // ⭐ v4015：**不再**只画滑块右边那一截 —— 那样暂停时只剩薄薄一点，看不见。
+    // 现在把整段已缓存（含已走过的那一段）都涂上，再把已播段用主题色盖回来，
+    // 层级仍是「已播 > 已缓存 > 未播」。
+    drawCacheRanges(
+      ranges = cachedRanges,
+      duration = duration,
+      width = totalWidth,
+      color = cacheColor,
+      fromPx = 0f,
+      toPx = totalWidth,
+    ) { startX, endX ->
+      drawPathWithGaps(startX, endX, cacheColor)
+    }
+    // 已播段盖回主题色（盖在缓存色之上，保证「当前在哪」永远最醒目）
+    drawPathWithGaps(0f, totalProgressPx, primaryColor)
+
     // Draw round cap
     val startAmp = kotlin.math.cos(kotlin.math.abs(waveStart) / waveLength * (2f * kotlin.math.PI.toFloat()))
     drawCircle(
@@ -629,9 +731,13 @@ fun StandardSeekbar(
     onSeekFinished: () -> Unit,
     loopStart: Float? = null,
     loopEnd: Float? = null,
+    cachedRanges: StateFlow<List<CacheRange>> = NO_CACHED_RANGES,
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val cacheColor = playerCacheColor()
+    // 同 SquigglySeekbar：在 Canvas 这一层收集，避免整条控制条每秒重组
+    val cachedRanges by cachedRanges.collectAsState()
     val interactionSource = remember { MutableInteractionSource() }
     
     // Animation state (same as SquigglySeekbar)
@@ -771,10 +877,29 @@ fun StandardSeekbar(
                 
                 // 1. Unplayed Background
                 drawRangeWithGaps(thumbGapEnd, size.width, chapterGaps, primaryColor.copy(alpha = disabledAlpha))
-                
+
                 // 2. Played
                 if (thumbGapStart > 0) {
                     drawRangeWithGaps(0f, thumbGapStart, chapterGaps, primaryColor)
+                }
+
+                // 2.5 已缓存区间 —— 画在滑块**之后**（含已播那一段）。
+                // ⭐ 为什么不再跳过已播段：skip 掉的话，缓存色只剩滑块右边薄薄一截，
+                // 在**暂停时**（控制条只露出那一小条、滑块又停在中间）几乎看不见 ——
+                // 用户反馈「看不到缓存那部分的颜色」就是这个。
+                // 现在整段「已有数据」都涂缓存色，已播段再用主题色**盖回去**
+                // （已播段的语义是「当前在哪」，优先级更高），两者层级依然清楚：
+                // 已播 = 纯主题色，已播之外的缓存区 = 青色，其余 = 主题色 30%。
+                // ⚠️ 起点让开拇指 14dp 缺口（thumbGapEnd），否则色块紧贴滑块像条尾巴。
+                drawCacheRanges(
+                    ranges = cachedRanges,
+                    duration = duration,
+                    width = size.width,
+                    color = cacheColor,
+                    fromPx = thumbGapEnd,
+                    toPx = size.width,
+                ) { startX, endX ->
+                    drawRangeWithGaps(startX, endX, chapterGaps, cacheColor)
                 }
 
                 // 3. A-B Loop Indicators
@@ -843,5 +968,7 @@ private fun PreviewSeekBar() {
     durationTimerOnCLick = {},
     chapters = persistentListOf(),
     paused = false,
+    // 预览里给一段「已缓存」示意：40~95 秒（含已播那一段，验证裁剪逻辑）
+    cachedRanges = MutableStateFlow(listOf(CacheRange(40f, 95f))),
   )
 }

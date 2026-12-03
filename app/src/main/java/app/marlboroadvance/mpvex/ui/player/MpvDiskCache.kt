@@ -36,6 +36,12 @@ object MpvDiskCache {
   /** 缓存占用超过这个比例就触发一次清理（对 mpv 的 LRU 阈值做一点余量）。 */
   private const val CLEANUP_THRESHOLD = 0.9
 
+  /** 淘汰后要把用量压到上限的这个比例以下（留出下一集写入的余量，见 [trimIfNeeded]）。 */
+  private const val TARGET_RATIO = 0.75
+
+  /** 最近这么长时间内被写过的流文件不参与淘汰（防止删掉刚看完、正要接着看的那一集）。 */
+  private const val KEEP_RECENT_MS = 15L * 60L * 1000L
+
   /**
    * 缓存根目录（**不保证已存在**，用之前自己 `mkdirs` 或调 [ensureDir]）。
    *
@@ -71,26 +77,66 @@ object MpvDiskCache {
     }.getOrDefault(false)
 
   /**
-   * 开播前调用：**超限就先清一遍**。
+   * 开播前调用：**超限就腾出空间**，但**只删最旧的那些流**，不整个清空。
    *
-   * 为什么需要主动清：mpv 自己的 LRU 只保证「单条流不超过 `cache-persize`」，
+   * ## 为什么需要主动清
+   *
+   * mpv 自己的 LRU 只保证「单条流不超过 `cache-persize`」，
    * **不保证总量不超过什么**。用户连着看 10 部片子，每部都还没到单流上限，
    * 总量早就把存储撑满了 —— 到那时候 mpv 写不进去，表现为「缓存开着但没效果」。
    * 所以这里按总量兜一次底。
    *
-   * @return 是否执行了清理
+   * ## ⭐ v4014：从「整个目录 deleteRecursively」改成「按最旧淘汰」
+   *
+   * 旧实现一旦超阈值就把目录整个删掉 —— 包括**刚刚缓存完、用户很可能马上要重看**
+   * 的那一部。总量越接近上限，越可能每场开播前都白清一次（刚缓存好的片子转手没了），
+   * 这是「缓存好像没生效」的第二个来源。
+   *
+   * 新策略：按**最后修改时间**从旧到新删，直到用量降到 `TARGET_RATIO` 以下。
+   * 保留 `TARGET_RATIO` 的余量而不是删到刚好等于上限 —— 否则下一集刚开播几百 MB
+   * 就又越界，等于每集都清一轮。
+   *
+   * ## ⚠️ 为什么用 `lastModified` 而不是文件名/大小
+   *
+   * mpv 的 cache 文件名是它自己的哈希，没有可读的层级；但**正在写的那个文件**
+   * 一定是 `lastModified` 最新的。调用时机固定在 `loadfile` **之前**
+   * （见 `PlayerActivity.trimDiskCacheBeforeLoad`），此刻没有活跃写入，
+   * 所以「最旧 = 最不可能被马上用到」这个判断成立。
+   * 另外额外保留最近 15 分钟被碰过的文件，防止把「正在追的剧上一集」删掉。
+   *
+   * @return 是否执行了淘汰
    */
   fun trimIfNeeded(
     context: Context,
     limitMb: Int,
   ): Boolean {
     val limit = limitMb.coerceIn(MIN_SIZE_MB, MAX_SIZE_MB).toLong() * 1024L * 1024L
-    val current = sizeBytes(context)
+    val threshold = (limit * CLEANUP_THRESHOLD).toLong()
+    val dir = cacheRoot(context)
+    if (!dir.isDirectory) return false
+
+    val files = runCatching { dir.walkTopDown().filter { it.isFile }.toList() }.getOrNull()
+      ?: return false
+    var total = files.sumOf { it.length() }
     // 当前用量已在阈值内就不动 —— 每部片子开播都扫一遍目录是白费 IO
-    if (current <= (limit * CLEANUP_THRESHOLD).toLong()) return false
-    clear(context)
-    ensureDir(context)
-    return true
+    if (total <= threshold) return false
+
+    val target = (limit * TARGET_RATIO).toLong()
+    val recentCutoff = System.currentTimeMillis() - KEEP_RECENT_MS
+    val evictable = files
+      .filter { it.lastModified() < recentCutoff }
+      .sortedBy { it.lastModified() }
+
+    var removedAny = false
+    for (f in evictable) {
+      if (total <= target) break
+      val len = f.length()
+      if (runCatching { f.delete() }.getOrDefault(false)) {
+        total -= len
+        removedAny = true
+      }
+    }
+    return removedAny
   }
 
   const val MIN_SIZE_MB = 64
