@@ -22,6 +22,7 @@ import app.marlboroadvance.mpvex.preferences.AppearancePreferences
 import app.marlboroadvance.mpvex.preferences.resolveNavTabConfig
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight
+import app.marlboroadvance.mpvex.ui.browser.MainScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyDetailScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyDownloadScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyLibraryScreen
@@ -92,6 +93,9 @@ fun CineRoot(modifier: Modifier = Modifier) {
   // 启动落在哪个 tab：默认页签。
   // rememberSaveable：转屏、进程被回收后回来还停在原来那个 tab。
   var tabIndex by rememberSaveable { mutableIntStateOf(defaultTab.ordinal) }
+  // 进程内第一次组合才按默认页签落位（消费式）。`rememberSaveable` 的旧值在这种场景下
+  // 会把用户的默认页签设置盖掉 —— 与 Classic 的 `MainScreen.pendingDefaultTab` 同一口径。
+  val startupTabConsumed = remember { MainScreen.takeStartupDefaultTab() }
   var dockHidden by remember { mutableStateOf(false) }
   // 搜索层跨「详情页压栈」留存（需求：搜索结果返回保持 v1）：
   // searchOpen 与 CineSearchOverlay 里的词/结果都是页面内 remember，进详情就全没了，
@@ -179,6 +183,11 @@ fun CineRoot(modifier: Modifier = Modifier) {
     if (dockTabs.isNotEmpty() && selectedTab !in dockTabs) {
       tabIndex = defaultTab.ordinal
     }
+    // ⚠️ 冷启动会带着 `rememberSaveable` 的旧值回来（转屏 / 进程被回收）。那个旧值会让
+    //    「设置 → 外观 → 默认页签」看起来没生效，所以进程内第一次进来无条件按默认页签
+    //    落位一次；之后（转屏、从别的页面返回）一律尊重保存值。
+    //    与 Classic 的 `MainScreen.pendingDefaultTab` 成对出现，两套界面口径必须一致。
+    if (startupTabConsumed) tabIndex = defaultTab.ordinal
   }
 
   CompositionLocalProvider(

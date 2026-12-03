@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +76,28 @@ object MainScreen : Screen {
    * 消费后立即清空，避免下次正常的返回操作也被它改 tab。
    */
   private var pendingTab: Int? = null
+
+  /**
+   * 「启动时按默认页签落位」是否还没做过。
+   *
+   * ⚠️ 为什么需要它：底部页签的选中态是 `rememberSaveable`（转屏 / 进程被回收后回来
+   * 还停在原来那一页，这是刻意的）。但**冷启动**（`rememberSaveable` 有已保存值、
+   * 也就是从「最近任务」直接划掉的 Activity 状态恢复）与「用户在设置里改了默认页签」撞在
+   * 一起时，恢复出来的旧值会盖掉默认页签 ⇒ 设置项看起来「没生效」。
+   *
+   * 故：进程内第一次组合时按默认页签落位一次（消费式），之后的转屏 / 返回都尊重保存值。
+   * ⚠️ 必须是**进程内**标记而不是 `rememberSaveable`：后者会随 Activity 状态一起恢复，
+   *    那就等于什么都没做。用户要的是「打开 App 落在哪一页」，关掉进程再打开才算新的一次。
+   */
+  private val pendingDefaultTab = AtomicBoolean(true)
+
+  /**
+   * 消费「启动按默认页签落位」这一次机会，返回本次是否该按默认页签落位。
+   *
+   * 两套界面共用同一个票据：`UiStyle` 切换后由另一套根容器接手时，不会把这次机会
+   * 白白吃掉导致哪边都没落位（票据只有在真正读取到 `true` 时才被消费）。
+   */
+  fun takeStartupDefaultTab(): Boolean = pendingDefaultTab.getAndSet(false)
 
   /** 请求下次回到本页时切到指定 tab（[ClassicTab.ordinal]）。 */
   fun requestTab(tab: Int) {
@@ -116,6 +139,11 @@ object MainScreen : Screen {
     val defaultTab = ClassicTab.entries.firstOrNull { it.name == navConfig.default.name }
       ?: ClassicTab.Home
 
+    // 消费「启动按默认页签落位」票据：每个进程只做一次（见 [pendingDefaultTab] 的说明）。
+    // 执行顺序放在「回首页」票据之前 —— 两者同时存在时，「回首页」是用户在库页主动点的
+    // 目标，必须赢。共用一个 `remember` 保证先后确定，而不是各起一个 `LaunchedEffect` 抢。
+    val startupTabConsumed = remember { takeStartupDefaultTab() }
+
     // 消费「回首页」票据：只在本次进入时生效一次，消费后清空。
     // 放在 selectedTab 声明之后、Scaffold 之前 —— tab 内容还没组合，切过去不会闪一下旧 tab。
     LaunchedEffect(Unit) {
@@ -124,6 +152,11 @@ object MainScreen : Screen {
         // 「回首页」的目标页若被用户关掉了，落到默认页签 —— 否则会显示一个
         // 导航栏上不存在的页面，用户再没有回退入口。
         selectedTab = if (navTabs.any { it.ordinal == target }) target else defaultTab.ordinal
+      } ?: run {
+        // ⚠️ 冷启动会带着 `rememberSaveable` 的旧值回来（转屏/进程回收后的状态恢复），
+        //    那个旧值会让「设置 → 外观 → 默认页签」看起来没生效。所以进程内第一次组合
+        //    无条件按默认页签落位一次；之后（转屏、从别的页返回）一律尊重保存值。
+        if (startupTabConsumed) selectedTab = defaultTab.ordinal
       }
     }
     // 用户运行中改了设置（关掉当前停留的页签）：平滑挪到默认页签。
