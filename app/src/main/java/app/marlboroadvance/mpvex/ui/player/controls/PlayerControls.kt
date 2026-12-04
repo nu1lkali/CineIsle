@@ -388,6 +388,12 @@ fun PlayerControls(
   val abLoopA by viewModel.abLoopA.collectAsState()
   val abLoopB by viewModel.abLoopB.collectAsState()
 
+  // 进度条上的「已缓存」段。数据源在 [app.marlboroadvance.mpvex.ui.player.PlayerCacheWindow]：
+  // 500ms 一拍从 mpv 的 `demuxer-cache-state` 取 cache-start / cache-end，
+  // 本地文件与 GSY 内核恒为 null（那条带子对它们没有意义）。
+  val cachedWindow by
+    app.marlboroadvance.mpvex.ui.player.PlayerCacheWindow.window.collectAsState()
+
   val onOpenSheet: (Sheets) -> Unit = {
     viewModel.sheetShown.update { _ -> it }
     if (it == Sheets.None) {
@@ -1312,6 +1318,10 @@ fun PlayerControls(
             seekbarStyle = seekbarStyle,
             loopStart = abLoopA?.toFloat(),
             loopEnd = abLoopB?.toFloat(),
+            // 缓存段按秒给：起点通常被 `cache-start` 推着往前走（回看缓冲被裁掉），
+            // 终点 = 当前能秒拖到的位置。拖动时不清零 —— 缓存是播放器侧的事实，
+            // 不跟着手指走；播放头由上面的 position 单独负责。
+            cachedRange = cachedWindow?.let { it.startSec..it.endSec },
           )
         }
 

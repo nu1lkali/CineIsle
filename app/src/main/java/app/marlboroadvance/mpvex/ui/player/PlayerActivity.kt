@@ -4274,6 +4274,10 @@ private fun cancelAutoplayCountdown() {
     // 否则新片开头那一秒会把上一条的缓冲量算进来，速度显示跳变
     MpvNetSpeedSampler.reset()
 
+    // 进度条上的「已缓存区间」同理：上一条的缓存段不能留在新一集的进度条上
+    // （换片瞬间新文件的 demux 缓存还没建立，会读到上一条残留的 cache-start/end）。
+    PlayerCacheWindow.reset()
+
     // 落盘缓存超限清理（清单 #18）**不在这里做**。
     // 这里已经是 `file-loaded`：mpv 正在往这个文件的缓存目录里写数据，此时
     // `MpvDiskCache.trimIfNeeded` 会 `deleteRecursively()` 整个目录 —— 删掉 mpv 正在写的

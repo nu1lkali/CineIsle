@@ -185,32 +185,54 @@ class MPVView(
       MPVLib.setOptionString("vf", "format=yuv420p")
     }
     
-    // ── demuxer 内存缓冲（v196 起按设备分档加深）──
-    // ⚠️ **字节上限才是这里真正的闸门**（秒数只是另一个上限，谁先到算谁）。
-    // `demuxer-max-bytes` 一旦被打满，demux 线程会停下来等消费者；反过来，
-    // 池子太浅时任何一次供给波动（WiFi 深衰落两三秒很常见）就会把池子抽干
-    // ⇒ 反复 rebuffer，「放两三秒卡一下」。
+    // ── demuxer 前向缓冲（v4021 重做：窗口从「秒」改成「字节」主导）──
     //
-    // 真机证据链（v194~v195）：同一条 2160×3840@60 / 27.7Mbps 的片子，
-    // media3（ExoPlayer）流畅、mpv 卡 —— 直出生效后两边都是 MediaCodec 零拷贝，
-    // 解码与输出路径已对齐，剩下的最大差异就是**缓冲深度**：
-    // ExoPlayer 默认 50 秒内存池（DEFAULT_MAX_BUFFER_MS=50000，纯内存不落盘），
-    // 这边原先只有 64MB / 8 秒 —— 27.7Mbps 下 8 秒 ≈ 27.7MB，池子永远贴地飞行。
-    // 192MB ≈ 55 秒（27.7Mbps）／24 秒（8MB/s 的原盘），这才与 media3 站在同一起跑线。
+    // ## 旧实现为什么「播一会儿就不预取了」
     //
-    // 低内存设备（isLowRamDevice）维持旧值：192MB 的 demux 缓冲对它们是灾难。
+    // mpv 的前向预读量是 **min(秒数窗口, 字节上限)**，谁先到算谁。旧实现把
+    // `cache-secs` / `demuxer-readahead-secs` 钉死在 60，于是真正的闸门是**秒**：
+    //   · 4 Mbps 的 1080p ⇒ 60 秒 ≈ 30MB；
+    //   · 800 Kbps 的剧集   ⇒ 60 秒 ≈ 6MB。
+    // 千兆局域网上这几十 MB 一两秒就拉满了，之后 mpv 只按**消费速率**补数据 ——
+    // 网速指示器上就是「开局几十 MB/s，很快掉到播放码率那一档（几百 KB/s 甚至
+    // 100KB/s 量级）」的观感。这不是取数链路断了，是**窗口本身只有 60 秒**。
+    // 拿 yamby / hills 对比时更容易误判：它们的缓冲池按字节算、开得深得多
+    // （ExoPlayer 系默认就是几十秒 ~ 上百 MB），所以能连续猛拉一段。
+    //
+    // ## 改法
+    //
+    // 1. 秒数窗口放到 3600（等于取消时间闸门），让**字节预算**成为唯一上限 ——
+    //    条数越多、码率越低，能提前拉的时长就越长（低码率可一路拉到片尾）；
+    // 2. 字节预算按**物理内存**分档（不是只看 isLowRamDevice）：512 / 384 / 256 / 128MB，
+    //    低内存设备维持 64MB；
+    // 3. `demuxer-hysteresis-secs` 显式写 0：缓存满 → 播掉一点 → 立刻续拉，
+    //    不要「等缓存降到某个水位才肯再读」的省电模式（那正是「停一下、再猛拉一下」）。
+    //
+    // ⚠️ 上限只能是**内存**：mpv 的前向缓冲就是 demux 包队列，没有「向前落盘」这回事
+    // （`cache-dir` / `cache-persize` / `cache-on-disk` 在 mpv 0.30 就被删了，
+    // 本工程 libmpv 是 v0.41.0，写它们只会得到一条 unknown option 日志）。
+    // 所以「整片缓存」这件事按码率算：预算 ÷ 码率 = 能提前多久。
+    // 8GB 机上 512MB ≈ 4 Mbps 的 17 分钟、2 Mbps 的 34 分钟、800 Kbps 的 85 分钟。
     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
     val lowRamDevice = activityManager.isLowRamDevice
-    // v4019：网速够却仍不丝滑时，瓶颈往往不是带宽，而是 demux 池子太浅——
-    // 高码率下字节闸门先到，45 秒的秒数上限被 192MB 截断成二十几秒，一次抖动
-    // 就打穿播放头。非低内存设备把池子加深到 256MB、回看区 96MB，正向预读
-    // 从 128MB 提到 160MB；低内存设备**原样不动**，避免加大缓冲引发 OOM。
-    val cacheMegs = if (lowRamDevice) 64 else 256
-    val backMegs = if (lowRamDevice) 64 else 96
-    val cacheSecs = if (lowRamDevice) "8" else "60"
+    val totalMemMb =
+      runCatching {
+        val info = android.app.ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        info.totalMem / (1024L * 1024L)
+      }.getOrDefault(0L)
+    val cacheMegs =
+      when {
+        lowRamDevice -> 64
+        totalMemMb >= 7_500 -> 512
+        totalMemMb >= 5_500 -> 384
+        totalMemMb >= 3_500 -> 256
+        else -> 128
+      }
+    // 回退缓冲（往回拖能吃到的那段）占四成：给足「拖回去秒落」的空间，
+    // 又不至于把正向预读挤掉太多。
+    val backMegs = (cacheMegs * 2 / 5).coerceAtLeast(32)
     MPVLib.setOptionString("demuxer-max-bytes", "${cacheMegs * 1024 * 1024}")
-    // 回退缓冲是 demux 池里划给「往回拖」的那一段，与正向预读此消彼长：
-    // 只加它不加 max 会挤掉正向预读，所以上面 max 同步从 192 提到 256。
     MPVLib.setOptionString("demuxer-max-back-bytes", "${backMegs * 1024 * 1024}")
     // ⭐ v217：让**已缓存的回看区间可寻址**。不开的话，往回拖进度条哪怕只回退
     // 几十秒、数据明明还在内存里，mpv 也要走一遍「丢缓存 → HTTP Range 重连 →
@@ -223,13 +245,11 @@ class MPVView(
     // AVI 的索引在文件尾部，播放器要反复回头读；一旦中间那层（Emby 中转、远端服务器）
     // 抖动或断一下，画面就卡住甚至再也不动 —— 观感上就是「软解卡得动不了」。
     // 所以把预读和重连都拉起来：抖动能自愈，不要一路卡到用户重进页面。
-    // ⚠️ **单位是「秒」，但真正的上限是上面那个字节闸门**（谁先到算谁）。
-    // 60 秒在 27.7Mbps 下 ≈ 208MB（< 256MB 闸门，秒数先到）；在 8MB/s 的
-    // 4K 原盘上 60 秒 ≈ 480MB（> 闸门，字节先到，实际停在 ~32 秒）。
-    // 无论哪种，都比旧的 8 秒 / 64MB 深一个量级 —— 波动被池子平均掉，
-    // 而不是直接打穿到播放头上。readahead 拉满同一口径，让 mpv 尽快把池子填满。
-    MPVLib.setOptionString("cache-secs", cacheSecs)
-    MPVLib.setOptionString("demuxer-readahead-secs", cacheSecs)
+    MPVLib.setOptionString("cache", "yes")
+    MPVLib.setOptionString("cache-secs", "3600")
+    MPVLib.setOptionString("demuxer-readahead-secs", "3600")
+    // 不做省电式「水位回差」：缓存一有空间就继续拉，网络利用率才是目标。
+    MPVLib.setOptionString("demuxer-hysteresis-secs", "0")
     // 起播前先攒一小段（ExoPlayer 的 bufferForPlayback 同款思路）：
     // 旧行为是「来一点就播」，起播瞬间池子是空的，等于贴地起飞 —— 首段网络
     // 一抖就是「放两三秒就卡住」。攒 4 秒再播，起播慢这么一下，换来后面稳定。
@@ -244,35 +264,27 @@ class MPVView(
     // lavf 的 HTTP 重连：中途断了接着拉，而不是直接判死
     MPVLib.setOptionString("stream-lavf-o", LAVF_STREAM_OPTS)
 
-    // ── 落盘缓存（清单 #18）──
-    // 上面那几项是**内存**缓冲：进程活着就有，退出就没了 ⇒ 同一片子第二次看
-    // 仍然要从服务器重拉。这里补上落盘那一半。
-    // 四条硬约束（少一条就是「开着但没效果」，而且 mpv **不报错**）：
-    //  · `cache-dir` 必须是**绝对路径**，相对路径会被静默忽略；
-    //  · 目录得**自己先建**，mpv 不会替我们 mkdirs；
-    //  · `cache-persize` 是**每条流**的上限，跟内存那侧（`demuxer-max-bytes`）
-    //    彼此独立 —— 调大它不会让内存缓冲变大；
-    //  · ⭐ **`cache-on-disk=yes`** —— 这一条是 v4014 补上的，也是最容易漏的一条：
-    //    只给 `cache-dir` 时，mpv 的落盘缓存是**回看向前缓冲的历史**，而且默认
-    //    **在正常播完 / 关闭文件时把 cache 文件删掉**（不是留着给下次用）。
-    //    `cache-on-disk=yes` 才是「边播边写、片子在磁盘上留一份」那层语义，
-    //    用户开关上写的「重复播放无需重新下载」指的就是它。少了这一条，
-    //    表现正是用户反馈的「缓存好像没生效」：目录里有东西，下次播还是重拉。
-    if (playerPreferences.diskCacheEnabled.get()) {
-      val dir = MpvDiskCache.ensureDir(context)
-      if (dir != null) {
-        val limitMb = playerPreferences.diskCacheSizeMb.get()
-          .coerceIn(MpvDiskCache.MIN_SIZE_MB, MpvDiskCache.MAX_SIZE_MB)
-        MPVLib.setOptionString("cache", "yes")
-        MPVLib.setOptionString("cache-on-disk", "yes")
-        MPVLib.setOptionString("cache-dir", dir.absolutePath)
-        MPVLib.setOptionString("cache-persize", "${limitMb}M")
-        // ⚠️ 故意**不**开 `cache-pause`：开了之后一旦服务器不支持 Range 请求
-        // （部分网盘直链、某些 SFTP/FTP 源），mpv 会误判成「缓冲完了」而**永久暂停**，
-        // 表现是画面停在缓冲动画上再也不动。宁可卡一下，也不要这种死局。
-      }
-    }
-    
+    // ── 关于「落盘缓存」（清单 #18）：旧实现在这套 mpv 上跑不通，已摘除 ──
+    //
+    // 原来这里设 `cache-on-disk=yes` + `cache-dir` + `cache-persize`，指望
+    // 「边播边写、重看不用重下」。拿本工程的 libmpv（`mpvex_logs.txt` 里报
+    // v0.41.0-1072-g2a4eb8067）反查 .so 里的字符串，三项的真实状态是：
+    //   · `cache-persize`（每流落盘上限）**已经不存在** —— 那一行只会得到
+    //     `Error parsing option cache-persize`，等于这条链路从上线起就没成立过；
+    //   · `cache-on-disk` / `cache-dir` 还在，但已经是 deprecated 的旧名字，落到
+    //     0.30 之后的新实现上只管**回看**那段包要不要落盘（`demuxer-cache-dir`
+    //     写的是被淘汰出内存的包），不是「向前预读也写盘」。
+    //
+    // 结论：mpv 侧没有「向前落盘」这层能力，前向预读永远只受 `demuxer-max-bytes`
+    // 约束（见上面那段）。真想做到「整片缓存」，只能在应用层做代理 + 磁盘窗口，
+    // 那是另一个工程，不是调几个选项能解决的。
+    // ⚠️ 不要再往这里加 `cache-dir` 一类的选项来「修缓存」——
+    // 设置页那个「落盘播放缓存」开关目前是空转的（待单独清理）。
+    //
+    // ⚠️ 另：故意**不**开 `cache-pause`：开了之后一旦服务器不支持 Range 请求
+    // （部分网盘直链、某些 SFTP/FTP 源），mpv 会误判成「缓冲完了」而**永久暂停**，
+    // 表现是画面停在缓冲动画上再也不动。宁可卡一下，也不要这种死局。
+
     val verbose = advancedPreferences.verboseLogging.get()
     val logLevel = if (verbose) "v" else "warn"
     MPVLib.setOptionString("msg-level", "all=$logLevel")

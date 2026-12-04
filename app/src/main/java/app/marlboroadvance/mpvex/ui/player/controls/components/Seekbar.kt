@@ -55,7 +55,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.marlboroadvance.mpvex.ui.player.controls.LocalPlayerButtonsClickEvent
 import app.marlboroadvance.mpvex.ui.theme.spacing
@@ -67,6 +66,26 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * 进度条的三层，用**同一色相的明度阶梯**区分，不再引入第二种颜色。
+ *
+ * ## 为什么砍掉原来的青色（teal）
+ *
+ * v4021 给「已缓存」配了一个独立的 teal，理由是「主题色三条不同透明度分不清」。
+ * 真机上这么做的结果正好相反：进度条上同时存在
+ * **主题色（已播）+ 青色（已缓存）+ 半透明主题色（未播）+ 琥珀色（A-B 循环）+ 白色计时器**，
+ * 四五套颜色挤在一条 8dp 的带子上，读不出任何层次 —— 用户的原话是「很混乱、互相打架」。
+ *
+ * 现在只用 `colorScheme.primary` 一个色相，按明度递减：
+ * **已播 = 实色** > **已缓存 = 45%** > **未缓存 = 16%**。
+ * 深浅天然构成「进度条」这个隐喻，颜色不再和文字、A-B 标记抢注意力。
+ *
+ * ⚠️ 为什么不靠加粗/加高来区分：轨道高度已经承担「播放中 / 暂停变细」的动画，
+ * 再加一层高度变化会让缓存增长时的整条轨道跳动。
+ */
+private const val TrackCachedAlpha = 0.45f
+private const val TrackRestAlpha = 0.16f
 
 /**
  * 进度条（左右各一个计时器）。
@@ -97,6 +116,7 @@ fun SeekbarWithTimers(
   seekbarStyle: SeekbarStyle = SeekbarStyle.Wavy,
   loopStart: Float? = null,
   loopEnd: Float? = null,
+  cachedRange: ClosedFloatingPointRange<Float>? = null,
   modifier: Modifier = Modifier,
 ) {
   SeekbarRow(
@@ -112,6 +132,7 @@ fun SeekbarWithTimers(
     seekbarStyle = seekbarStyle,
     loopStart = loopStart,
     loopEnd = loopEnd,
+    cachedRange = cachedRange,
     modifier = modifier,
   )
 }
@@ -136,6 +157,7 @@ private fun SeekbarRow(
   seekbarStyle: SeekbarStyle,
   loopStart: Float?,
   loopEnd: Float?,
+  cachedRange: ClosedFloatingPointRange<Float>?,
   modifier: Modifier = Modifier,
 ) {
   val clickEvent = LocalPlayerButtonsClickEvent.current
@@ -290,6 +312,7 @@ private fun SeekbarRow(
             },
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRange = cachedRange,
           )
         }
         SeekbarStyle.Wavy -> {
@@ -305,6 +328,7 @@ private fun SeekbarRow(
             onSeekFinished = { }, // Touch handled by parent
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRange = cachedRange,
           )
         }
         SeekbarStyle.Thick -> {
@@ -327,6 +351,7 @@ private fun SeekbarRow(
             },
             loopStart = loopStart,
             loopEnd = loopEnd,
+            cachedRange = cachedRange,
           )
         }
       }
@@ -358,6 +383,7 @@ private fun SquigglySeekbar(
   onSeekFinished: () -> Unit,
   loopStart: Float? = null,
   loopEnd: Float? = null,
+  cachedRange: ClosedFloatingPointRange<Float>? = null,
   modifier: Modifier = Modifier,
 ) {
   val primaryColor = MaterialTheme.colorScheme.primary
@@ -516,12 +542,13 @@ private fun SquigglySeekbar(
       }
     }
 
-    // Played segment
-    drawPathWithGaps(0f, totalProgressPx, primaryColor)
+    // ⚠️ 绘制顺序：**未播底色 → 已缓存 → 已播**。
+    // 三段颜色是同一色相的明度阶梯（见 [TrackCachedAlpha] / [TrackRestAlpha]），
+    // 所以顺序只影响压盖关系，不会再出现「两种颜色互相抢」的观感。
 
+    // 未缓存段（底色）
     if (transitionEnabled) {
-      val disabledAlpha = 77f / 255f
-      drawPathWithGaps(totalProgressPx, totalWidth, primaryColor.copy(alpha = disabledAlpha))
+      drawPathWithGaps(totalProgressPx, totalWidth, primaryColor.copy(alpha = TrackRestAlpha))
     } else {
       drawLine(
         color = surfaceVariant.copy(alpha = 0.4f),
@@ -531,6 +558,20 @@ private fun SquigglySeekbar(
         cap = StrokeCap.Round,
       )
     }
+
+    // 已缓存段：跟着波形走同一条 path，只把明度提一档
+    if (cachedRange != null && duration > 0f) {
+      val cachedStartPx = (cachedRange.start / duration).coerceIn(0f, 1f) * totalWidth
+      val cachedEndPx = (cachedRange.endInclusive / duration).coerceIn(0f, 1f) * totalWidth
+      drawPathWithGaps(
+        cachedStartPx,
+        cachedEndPx,
+        primaryColor.copy(alpha = TrackCachedAlpha),
+      )
+    }
+
+    // 已播段（压在缓存段之上）
+    drawPathWithGaps(0f, totalProgressPx, primaryColor)
 
     // Draw round cap
     val startAmp = kotlin.math.cos(kotlin.math.abs(waveStart) / waveLength * (2f * kotlin.math.PI.toFloat()))
@@ -629,6 +670,7 @@ fun StandardSeekbar(
     onSeekFinished: () -> Unit,
     loopStart: Float? = null,
     loopEnd: Float? = null,
+    cachedRange: ClosedFloatingPointRange<Float>? = null,
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -664,9 +706,12 @@ fun StandardSeekbar(
     val isThick = seekbarStyle == SeekbarStyle.Thick
     val baseTrackHeight = if (isThick) 16.dp else 8.dp
     val trackHeightDp = baseTrackHeight * heightFraction // Apply animation to track height
-    val thumbWidth = 6.dp
-    val thumbHeight = if (isThick) 16.dp else 24.dp
-    val thumbShape = if (isThick) RoundedCornerShape(thumbWidth / 2) else CircleShape
+    // 播放头：一根细竖条，不再是圆点。
+    // 圆点的问题是「太厚」—— 它压住的轨道比刚起播时的已缓存段还宽，主次颠倒；
+    // 竖条只占 3dp，已播 / 当前位置 / 已缓存三层的关系一眼能读出来。
+    val thumbWidth = if (isThick) 4.dp else 3.dp
+    val thumbHeight = baseTrackHeight + 10.dp
+    val thumbShape = RoundedCornerShape(thumbWidth / 2)
 
     Slider(
         value = position,
@@ -676,8 +721,6 @@ fun StandardSeekbar(
         modifier = Modifier.fillMaxWidth(),
         interactionSource = interactionSource,
         track = { sliderState ->
-            val disabledAlpha = 0.3f
-
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -691,93 +734,77 @@ fun StandardSeekbar(
 
                 val playedPx = size.width * playedFraction
                 val trackHeight = size.height
-                
-                // Radius for the outer ends of the seekbar
+
+                // 两端圆头的半径
                 val outerRadius = trackHeight / 2f
-                
-                // MODIFIED: For Thick style, inner corners now match the outer rounding
-                val innerRadius = if (isThick) outerRadius else 2.dp.toPx()
-                
-                val thumbTrackGapSize = 14.dp.toPx()
-                val gapHalf = thumbTrackGapSize / 2f
-                val chapterGapHalf = 1.dp.toPx()
-                
-                val thumbGapStart = (playedPx - gapHalf).coerceIn(0f, size.width)
-                val thumbGapEnd = (playedPx + gapHalf).coerceIn(0f, size.width)
-                
-                // Chapter markers removed
-                val chapterGaps = emptyList<Pair<Float, Float>>()
-                
-                fun drawSegment(startX: Float, endX: Float, color: Color) {
-                    if (endX - startX < 0.5f) return
-                    
+
+                // 已缓存末端。拿不到缓存信息时退化成 playedPx，
+                // 即「没有已缓存段」，已播 / 未播两段照常显示。
+                val cachedEndPx =
+                    if (cachedRange != null && duration > 0f) {
+                        (cachedRange.endInclusive / duration).coerceIn(0f, 1f) * size.width
+                    } else {
+                        playedPx
+                    }
+
+                /**
+                 * 画一段轨道。
+                 *
+                 * 只有**最外侧**那两个端点才是圆头：段与段之间必须留直角，
+                 * 否则圆角会在交界处咬出一个月牙缺口，三段看起来像三根断开的棍子。
+                 */
+                fun trackSegment(
+                    startX: Float,
+                    endX: Float,
+                    color: Color,
+                ) {
+                    if (endX - startX <= 0.5f) return
+                    val leftRadius =
+                        if (startX <= 0.5f) {
+                            androidx.compose.ui.geometry.CornerRadius(outerRadius)
+                        } else {
+                            androidx.compose.ui.geometry.CornerRadius.Zero
+                        }
+                    val rightRadius =
+                        if (endX >= size.width - 0.5f) {
+                            androidx.compose.ui.geometry.CornerRadius(outerRadius)
+                        } else {
+                            androidx.compose.ui.geometry.CornerRadius.Zero
+                        }
                     val path = Path()
-                    val isOuterLeft = startX <= 0.5f
-                    val isInnerLeft = kotlin.math.abs(startX - thumbGapEnd) < 0.5f
-                    
-                    val cornerRadiusLeft = when {
-                        isOuterLeft -> androidx.compose.ui.geometry.CornerRadius(outerRadius)
-                        isInnerLeft -> androidx.compose.ui.geometry.CornerRadius(innerRadius)
-                        else -> androidx.compose.ui.geometry.CornerRadius.Zero
-                    }
-
-                    val isOuterRight = endX >= size.width - 0.5f
-                    val isInnerRight = kotlin.math.abs(endX - thumbGapStart) < 0.5f
-
-                    val cornerRadiusRight = when {
-                        isOuterRight -> androidx.compose.ui.geometry.CornerRadius(outerRadius)
-                        isInnerRight -> androidx.compose.ui.geometry.CornerRadius(innerRadius)
-                        else -> androidx.compose.ui.geometry.CornerRadius.Zero
-                    }
-                    
                     path.addRoundRect(
                         androidx.compose.ui.geometry.RoundRect(
                             left = startX,
                             top = 0f,
                             right = endX,
                             bottom = trackHeight,
-                            topLeftCornerRadius = cornerRadiusLeft,
-                            bottomLeftCornerRadius = cornerRadiusLeft,
-                            topRightCornerRadius = cornerRadiusRight,
-                            bottomRightCornerRadius = cornerRadiusRight
-                        )
+                            topLeftCornerRadius = leftRadius,
+                            bottomLeftCornerRadius = leftRadius,
+                            topRightCornerRadius = rightRadius,
+                            bottomRightCornerRadius = rightRadius,
+                        ),
                     )
                     drawPath(path, color)
                 }
-                
-                fun drawRangeWithGaps(
-                    rangeStart: Float, 
-                    rangeEnd: Float, 
-                    gaps: List<Pair<Float, Float>>, 
-                    color: Color
-                ) {
-                    if (rangeEnd <= rangeStart) return
-                    val relevantGaps = gaps
-                        .filter { (gStart, gEnd) -> gEnd > rangeStart && gStart < rangeEnd }
-                        .sortedBy { it.first }
-                    
-                    var currentPos = rangeStart
-                    for ((gStart, gEnd) in relevantGaps) {
-                        val segmentEnd = gStart.coerceAtMost(rangeEnd)
-                        if (segmentEnd > currentPos) {
-                            drawSegment(currentPos, segmentEnd, color)
-                        }
-                        currentPos = gEnd.coerceAtLeast(currentPos)
-                    }
-                    if (currentPos < rangeEnd) {
-                        drawSegment(currentPos, rangeEnd, color)
-                    }
-                }
-                
-                // 1. Unplayed Background
-                drawRangeWithGaps(thumbGapEnd, size.width, chapterGaps, primaryColor.copy(alpha = disabledAlpha))
-                
-                // 2. Played
-                if (thumbGapStart > 0) {
-                    drawRangeWithGaps(0f, thumbGapStart, chapterGaps, primaryColor)
-                }
 
-                // 3. A-B Loop Indicators
+                // 三段互不重叠、按「底 → 上」顺序画，每段往左多铺 1px：
+                // 相邻两段共用同一条边界，1px 的重叠正好盖住抗锯齿留下的浅色接缝。
+                // 1) 未缓存（缓存末端 → 末尾）
+                trackSegment(
+                    startX = (cachedEndPx - 1f).coerceAtLeast(0f),
+                    endX = size.width,
+                    color = primaryColor.copy(alpha = TrackRestAlpha),
+                )
+                // 2) 已缓存（播放头 → 缓存末端）
+                trackSegment(
+                    startX = (playedPx - 1f).coerceAtLeast(0f),
+                    endX = cachedEndPx,
+                    color = primaryColor.copy(alpha = TrackCachedAlpha),
+                )
+                // 3) 已播（0 → 播放头），实色压在最上层
+                trackSegment(startX = 0f, endX = playedPx, color = primaryColor)
+
+                // 4. A-B Loop Indicators
                 if (loopStart != null || loopEnd != null) {
                     val loopColor = Color(0xFFFFB300) // Amber/Gold color for loop
                     val markerWidth = 2.dp.toPx()

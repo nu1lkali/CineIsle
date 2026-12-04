@@ -423,6 +423,19 @@ class PlayerViewModel(
         delay(NET_SPEED_POLL_INTERVAL_MS)
       }
     }
+
+    // ── 已缓存区间：固定 500ms 一拍 ──
+    // 进度条上「已缓存到哪」那段彩色条的数据源（见 [PlayerCacheWindow]）。
+    // 轮询而不是 observe：`demuxer-cache-state` 是 node 型属性，变更通知不保证
+    // 按固定节奏触发；而且它内部字段多，observe 会在每次字节变化时反序列化一整棵树。
+    // ⚠️ 同样放 Default —— 一次采样要打 2~3 次 JNI（node / time-pos / path），
+    // 放主线程就是又一处周期性抢锁点（理由见上面 time-pos 那段）。
+    viewModelScope.launch(Dispatchers.Default) {
+      while (isActive) {
+        PlayerCacheWindow.sample()
+        delay(CACHE_WINDOW_POLL_INTERVAL_MS)
+      }
+    }
   }
 
   val maxVolume = host.audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -820,6 +833,14 @@ class PlayerViewModel(
 
     /** 网络加载速度的采样周期：1 秒一拍，与常见播放器（VLC / PotPlayer）的刷新节奏一致 */
     const val NET_SPEED_POLL_INTERVAL_MS = 1_000L
+
+    /**
+     * 已缓存区间的采样周期：500ms 一拍。
+     *
+     * 比网速那一路快一倍：网速只影响一行文字的观感，缓存段是**进度条上的长度**，
+     * 一秒一拍会看到它一格一格地跳。
+     */
+    const val CACHE_WINDOW_POLL_INTERVAL_MS = 500L
   }
 
   // ==================== Decoder ====================
