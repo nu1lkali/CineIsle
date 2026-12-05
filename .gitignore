@@ -22,6 +22,9 @@ build/
 build.zero-*/
 build.stale-*/
 locks.stale-*/
+#  构建被打断（进程被杀/编译中途改源码）时会把 build/ 整体改名成 build.moved-<时间>
+#  再重建，留下的是一堆 0 字节目录壳。同样要挡住，否则 git status 会多出几千个未跟踪文件。
+build.moved-*/
 /captures
 .externalNativeBuild/
 .cxx/
