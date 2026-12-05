@@ -1638,15 +1638,16 @@ private fun VlcSpeedSheet(
         textAlign = TextAlign.Center,
       )
       Slider(
-        value = PlaybackSpeed.quantize(speed),
-        onValueChange = { onSpeed(PlaybackSpeed.quantize(it)) },
-        valueRange = PlaybackSpeed.MIN..PlaybackSpeed.MAX,
+        // 与 mpv 侧同一口径：轨道位置走 PlaybackSpeed 的开方曲线，低速段不被 10 倍量程压扁。
+        value = PlaybackSpeed.toFraction(speed),
+        onValueChange = { onSpeed(PlaybackSpeed.fromFraction(it)) },
+        valueRange = 0f..1f,
       )
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 6f).forEach { preset ->
+        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 6f, 8f, 10f).forEach { preset ->
           FilterChip(
             selected = abs(speed - preset) < 0.01f,
             onClick = { onSpeed(preset) },

@@ -379,7 +379,8 @@ fun GestureHandler(
                 // Ramp speed up incrementally to avoid audio filter stutter
                 val startSpeed = originalSpeed
                 val targetSpeed = PlaybackSpeed.quantize(multipleSpeedGesture)
-                val steps = 5
+                // 量程到 10x 后单步跨度变大，多切几帧，避免音高滤波器一次性跳太远。
+                val steps = 8
                 val stepDelay = 16L // ~one frame per step
                 for (i in 1..steps) {
                   val t = i.toFloat() / steps
@@ -389,7 +390,7 @@ fun GestureHandler(
                 }
 
                 if (showDynamicSpeedOverlay) {
-                  // 起点统一量化到 0.1 / 0.1~6.0，避免偏好里 2.04 这类脏值带进横滑。
+                  // 起点统一量化到 0.1 / 0.1~10.0，避免偏好里 2.04 这类脏值带进横滑。
                   val quantizedStart = PlaybackSpeed.quantize(multipleSpeedGesture)
                   isDynamicSpeedControlActive = true
                   hasSwipedEnough = false
@@ -477,7 +478,7 @@ fun GestureHandler(
                         }
 
                         if (hasSwipedEnough) {
-                          // 连续线性映射：0.1 精度、0.1~6.0 全量程，不再按 preset 索引跳档。
+                          // 连续映射：0.1 精度、0.1~10.0 全量程，走 PlaybackSpeed 同一条曲线。
                           val newSpeed = PlaybackSpeed.fromSwipe(
                             startSpeed = dynamicSpeedStartValue,
                             deltaX = deltaX,

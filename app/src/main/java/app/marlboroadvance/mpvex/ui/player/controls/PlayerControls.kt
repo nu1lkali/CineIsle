@@ -765,14 +765,18 @@ fun PlayerControls(
                   // Simple compact indicator
                   CompactSpeedIndicator(currentSpeed = currentSpeed)
                 } else {
-                  // Full speed control slider —— 带上 0.05 步进的微调按钮
+                  // Full speed control slider —— 0.1 步进的微调
                   SpeedControlSlider(
                     currentSpeed = currentSpeed,
                     onSpeedChange = { raw ->
-                      // 统一经 PlaybackSpeed 量化：0.1 精度、0.1~6.0，防浮点累积误差。
+                      // 统一经 PlaybackSpeed 量化：0.1 精度、0.1~10.0，防浮点累积误差。
                       val snapped = PlaybackSpeed.quantize(raw)
                       PlayerLib.setPropertyFloat("speed", snapped)
                       PlaybackMemory.saveSpeed(playerPreferences, viewModel.seriesKey, snapped)
+                      // 回写一层，让浮窗数值立刻跟上点击，并把收起计时重新顶满。
+                      viewModel.playerUpdate.update {
+                        PlayerUpdates.DynamicSpeedControl(snapped, true)
+                      }
                     },
                   )
                 }

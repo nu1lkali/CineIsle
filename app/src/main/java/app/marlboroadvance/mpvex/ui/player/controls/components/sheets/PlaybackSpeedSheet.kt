@@ -117,9 +117,10 @@ fun PlaybackSpeedSheet(
         }
 
           Slider(
-            value = speed,
-            onValueChange = { onSpeedChange(PlaybackSpeed.quantize(it)) },
-            valueRange = PlaybackSpeed.MIN..PlaybackSpeed.MAX,
+            // 与浮层、横滑共用同一条开方曲线：低速段占得更宽，10 倍量程下 1x 附近才调得动。
+            value = PlaybackSpeed.toFraction(speed),
+            onValueChange = { onSpeedChange(PlaybackSpeed.fromFraction(it)) },
+            valueRange = 0f..1f,
             modifier = Modifier.weight(1f)
           )
           
@@ -140,7 +141,7 @@ fun PlaybackSpeedSheet(
           val defaultPresets = remember {
             listOf(
               0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f,
-              4.5f, 5.0f, 5.5f, 6.0f,
+              4.5f, 5.0f, 5.5f, 6.0f, 6.5f, 7.0f, 7.5f, 8.0f, 9.0f, 10.0f,
             )
           }
 

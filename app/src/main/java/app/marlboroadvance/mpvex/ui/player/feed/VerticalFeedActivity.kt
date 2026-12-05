@@ -1024,7 +1024,33 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     viewModel.paused = !next
   }
 
+  // ── 拖动预览的节流账本 ──
+  // 首次移动立即发；之后至少隔 140ms、且时间位移超过 1 秒才再发。
+  // 不节流的话 ExoPlayer 每一帧都丢缓冲重新拉流，网络流上越拖越卡 ——
+  // 那就从「不跟手」变成「更不跟手」了。
+  private var lastPreviewSeekAt = 0L
+  private var lastPreviewSeekSec = -1.0
+
+  override fun previewSeekTo(sec: Double) {
+    val now = SystemClock.elapsedRealtime()
+    val first = lastPreviewSeekSec < 0.0
+    if (!first) {
+      if (now - lastPreviewSeekAt < PREVIEW_SEEK_MIN_INTERVAL_MS) return
+      if (kotlin.math.abs(sec - lastPreviewSeekSec) < PREVIEW_SEEK_MIN_DELTA_SEC) return
+    }
+    lastPreviewSeekAt = now
+    lastPreviewSeekSec = sec
+    applySeek(sec)
+  }
+
   override fun seekTo(sec: Double) {
+    // 松手的落点必须无条件下发，同时把预览基线清零：
+    // 下一次拖动的第一下要立即跟手，不能因为上一轮的 140ms 窗口还没过而被吞掉
+    lastPreviewSeekSec = -1.0
+    applySeek(sec)
+  }
+
+  private fun applySeek(sec: Double) {
     if (mpvIndex == viewModel.index) {
       mpvEngine.seekTo(sec)
       return
@@ -1339,6 +1365,12 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     private const val EXTRA_ITEMS = "feed_items"
     private const val EXTRA_LIBRARY_ID = "feed_library_id"
     private const val EXTRA_FAVORITES_ONLY = "feed_favorites_only"
+
+    /** 拖动预览 seek 的最小间隔（毫秒） */
+    private const val PREVIEW_SEEK_MIN_INTERVAL_MS = 140L
+
+    /** 拖动预览的最小位移（秒）：不到这个数就沿用上一帧的落点，省一次回源 */
+    private const val PREVIEW_SEEK_MIN_DELTA_SEC = 1.0
 
     /**
      * 视界流拉流用的默认请求头。

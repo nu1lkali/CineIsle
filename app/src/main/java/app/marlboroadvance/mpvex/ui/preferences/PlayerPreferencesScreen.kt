@@ -75,6 +75,7 @@ import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.ui.player.MpvDiskCache
 import app.marlboroadvance.mpvex.ui.player.PlayerOrientation
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.toFixed
+import app.marlboroadvance.mpvex.ui.player.engine.PlaybackSpeed
 import app.marlboroadvance.mpvex.ui.preferences.components.TickedSlider
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.Dispatchers
@@ -1146,21 +1147,21 @@ object PlayerPreferencesScreen : Screen {
                   )
                 },
                 value = holdForMultipleSpeed,
-                onValueChange = { preferences.holdForMultipleSpeed.set(it.toFixed(2)) },
+                onValueChange = { preferences.holdForMultipleSpeed.set(it.toFixed(1)) },
                 modifier = Modifier.settingsAnchor(R.string.pref_player_gestures_hold_for_multiple_speed),
                 title = { Text(stringResource(R.string.pref_player_gestures_hold_for_multiple_speed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                valueRange = 0f..6f,
+                valueRange = 0f..PlaybackSpeed.MAX,
                 summary = {
                   Text(
                     if (holdForMultipleSpeed == 0F) {
                       stringResource(R.string.generic_disabled)
                     } else {
-                      "%.2fx".format(holdForMultipleSpeed)
+                      "%.1fx".format(holdForMultipleSpeed)
                     },
                     color = MaterialTheme.colorScheme.outline,
                   )
                 },
-                onSliderValueChange = { preferences.holdForMultipleSpeed.set(it.toFixed(2)) },
+                onSliderValueChange = { preferences.holdForMultipleSpeed.set(it.toFixed(1)) },
                 sliderValue = holdForMultipleSpeed,
               )
               

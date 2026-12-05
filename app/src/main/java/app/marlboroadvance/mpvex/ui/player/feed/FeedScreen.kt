@@ -45,6 +45,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,15 @@ interface FeedPlayerController {
   fun togglePlayPause()
 
   fun seekTo(sec: Double)
+
+  /**
+   * 拖动过程中的预览 seek。
+   *
+   * 视界流原来只在松手时 seek 一次，拖动全程画面一动不动 —— 主播放器有「跟着手指扫」
+   * 的预览，对比之下就显得不跟手。这里把预览补上，但**节流交给实现方**：
+   * 每帧一次 seek 会让 ExoPlayer 不停丢缓冲重新拉流，网络流上越拖越卡。
+   */
+  fun previewSeekTo(sec: Double)
 
   fun reload(url: String, resumeSec: Double)
 
@@ -265,6 +275,14 @@ internal fun FeedScreen(
         // 拖进度期间用本地值顶住：内核的位置上报会跟大面积拖动打架，
         // 表现为「手指刚松开，滑块又弹回原处」。松手才真正下发 seek。
         var scrubbing by remember { mutableStateOf<Float?>(null) }
+        // 松手后再顶一小段：seek 落地前心跳还是旧位置，若立刻把值交还心跳，
+        // 滑块会先往回弹一格再追上来。目标值追上（差 <2%）才交还。
+        var committed by remember { mutableStateOf<Float?>(null) }
+        // 切条时把两个本地值清掉，否则上一目标会压在新一条的进度条上
+        LaunchedEffect(vm.index) {
+          scrubbing = null
+          committed = null
+        }
         Text(
           text = if (ready) {
             fmtTime(scrubbing?.let { it * dur.toFloat() }?.toDouble() ?: vm.positionSec)
@@ -276,10 +294,22 @@ internal fun FeedScreen(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Slider(
-          value = scrubbing ?: if (ready) (vm.positionSec / dur).toFloat().coerceIn(0f, 1f) else 0f,
-          onValueChange = { if (ready) scrubbing = it },
+          value = scrubbing
+            ?: committed
+            ?: if (ready) (vm.positionSec / dur).toFloat().coerceIn(0f, 1f) else 0f,
+          onValueChange = {
+            if (ready) {
+              scrubbing = it
+              // 拖动中就让画面跟着走（实现方按 140ms / 1 秒位移做节流）
+              controller.previewSeekTo((it * dur.toFloat()).toDouble())
+            }
+          },
           onValueChangeFinished = {
-            if (ready) scrubbing?.let { controller.seekTo((it * dur.toFloat()).toDouble()) }
+            val target = scrubbing
+            if (ready && target != null) {
+              controller.seekTo((target * dur.toFloat()).toDouble())
+              committed = target
+            }
             scrubbing = null
           },
           modifier = Modifier
@@ -294,6 +324,17 @@ internal fun FeedScreen(
             disabledInactiveTrackColor = Color.White.copy(alpha = 0.25f),
           ),
         )
+        // 目标追上了就交还心跳值（差 2% 以内，短视频上约 0.2~1 秒）
+        LaunchedEffect(vm.positionSec, dur, committed) {
+          val target = committed ?: return@LaunchedEffect
+          if (dur <= 0.0) {
+            committed = null
+            return@LaunchedEffect
+          }
+          if (kotlin.math.abs((vm.positionSec / dur).toFloat() - target) < 0.02f) {
+            committed = null
+          }
+        }
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = if (ready) fmtTime(dur) else "--:--", color = Color.White, fontSize = 11.sp)
       }
