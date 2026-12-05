@@ -1,4 +1,5 @@
 package app.marlboroadvance.mpvex.ui.player.controls
+import app.marlboroadvance.mpvex.ui.player.SpeedOverlayStyle
 import app.marlboroadvance.mpvex.ui.player.engine.PlaybackSpeed
 import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
 
@@ -107,7 +108,9 @@ fun GestureHandler(
     viewModel.hideSeekBar()
   }
   val multipleSpeedGesture by playerPreferences.holdForMultipleSpeed.collectAsState()
-  val showDynamicSpeedOverlay by playerPreferences.showDynamicSpeedOverlay.collectAsState()
+  // 外观与能力分开读：形态决定画什么，swipeAdjust 决定长按后能不能滑动改速。
+  val speedOverlayStyle by playerPreferences.speedOverlayStyle.collectAsState()
+  val speedSwipeAdjust by playerPreferences.speedSwipeAdjust.collectAsState()
   val brightnessGesture by playerPreferences.brightnessGesture.collectAsState()
   val volumeGesture by playerPreferences.volumeGesture.collectAsState()
   val swapVolumeAndBrightness by playerPreferences.swapVolumeAndBrightness.collectAsState()
@@ -333,7 +336,7 @@ fun GestureHandler(
           } while (event.changes.any { it.pressed })
         }
       }
-      .pointerInput(areControlsLocked, multipleSpeedGesture, brightnessGesture, volumeGesture) {
+      .pointerInput(areControlsLocked, multipleSpeedGesture, brightnessGesture, volumeGesture, speedSwipeAdjust, speedOverlayStyle) {
         if ((!brightnessGesture && !volumeGesture && multipleSpeedGesture <= 0f) || areControlsLocked) return@pointerInput
 
         awaitEachGesture {
@@ -389,17 +392,18 @@ fun GestureHandler(
                   if (i < steps) delay(stepDelay)
                 }
 
-                if (showDynamicSpeedOverlay) {
-                  // 起点统一量化到 0.1 / 0.1~10.0，避免偏好里 2.04 这类脏值带进横滑。
-                  val quantizedStart = PlaybackSpeed.quantize(multipleSpeedGesture)
+                // 起点统一量化到 0.1 / 0.1~10.0，避免偏好里 2.04 这类脏值带进横滑。
+                val quantizedStart = PlaybackSpeed.quantize(multipleSpeedGesture)
+                // 调速能力只看 speedSwipeAdjust：浮窗形态只是外观，关掉浮窗不等于关掉调速。
+                if (speedSwipeAdjust) {
                   isDynamicSpeedControlActive = true
                   hasSwipedEnough = false
                   dynamicSpeedStartX = startPosition.x
                   dynamicSpeedStartValue = quantizedStart
                   lastAppliedSpeed = quantizedStart
+                }
+                if (speedOverlayStyle != SpeedOverlayStyle.Off) {
                   viewModel.playerUpdate.update { PlayerUpdates.DynamicSpeedControl(quantizedStart, false) }
-                } else {
-                  viewModel.playerUpdate.update { PlayerUpdates.MultipleSpeed }
                 }
               }
             }
@@ -423,8 +427,8 @@ fun GestureHandler(
                     // Cancel long press if drag started
                     longPressJob.cancel()
 
-                    // Check if we're in long press mode with dynamic speed control
-                    if (isLongPressing && isDynamicSpeedControlActive && showDynamicSpeedOverlay && abs(deltaX) > 10f) {
+                    // 判据只看调速能力，不看浮窗形态：形态为「不显示」时仍可横滑。
+                    if (isLongPressing && isDynamicSpeedControlActive && abs(deltaX) > 10f) {
                       gestureType = "speed_control"
                     } else {
                       gestureType = if (abs(deltaX) > abs(deltaY) * 1.5f) {
@@ -464,7 +468,7 @@ fun GestureHandler(
                   // Handle the appropriate gesture
                   when (gestureType) {
                     "speed_control" -> {
-                      if (!showDynamicSpeedOverlay) return@forEach
+                      if (!speedSwipeAdjust) return@forEach
                       if (isLongPressing && isDynamicSpeedControlActive && paused == false) {
                         change.consume()
 
@@ -474,7 +478,11 @@ fun GestureHandler(
 
                         if (!hasSwipedEnough && abs(deltaX) >= swipeDetectionThreshold) {
                           hasSwipedEnough = true
-                          viewModel.playerUpdate.update { PlayerUpdates.DynamicSpeedControl(lastAppliedSpeed, true) }
+                          if (speedOverlayStyle != SpeedOverlayStyle.Off) {
+                            viewModel.playerUpdate.update {
+                              PlayerUpdates.DynamicSpeedControl(lastAppliedSpeed, true)
+                            }
+                          }
                         }
 
                         if (hasSwipedEnough) {
@@ -494,7 +502,11 @@ fun GestureHandler(
                             }
                             lastAppliedSpeed = newSpeed
                             PlayerLib.setPropertyFloat("speed", newSpeed)
-                            viewModel.playerUpdate.update { PlayerUpdates.DynamicSpeedControl(newSpeed, true) }
+                            if (speedOverlayStyle != SpeedOverlayStyle.Off) {
+                              viewModel.playerUpdate.update {
+                                PlayerUpdates.DynamicSpeedControl(newSpeed, true)
+                              }
+                            }
                           }
                         }
                       }

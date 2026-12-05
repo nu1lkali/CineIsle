@@ -25,7 +25,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.ui.theme.spacing
@@ -79,19 +78,6 @@ fun TextPlayerUpdate(
   }
 }
 
-@Composable
-fun MultipleSpeedPlayerUpdate(
-  currentSpeed: Float,
-  modifier: Modifier = Modifier,
-) {
-  CompactSpeedIndicator(currentSpeed = currentSpeed, modifier = modifier)
-}
-
-@Composable
-@Preview
-private fun PreviewMultipleSpeedPlayerUpdate() {
-  MultipleSpeedPlayerUpdate(currentSpeed = 2f)
-}
 @Composable
 fun SeekPlayerUpdate(
   currentTime: String,

@@ -5,6 +5,7 @@ import app.marlboroadvance.mpvex.preferences.preference.PreferenceStore
 import app.marlboroadvance.mpvex.preferences.preference.getEnum
 import app.marlboroadvance.mpvex.ui.player.PlayerOrientation
 import app.marlboroadvance.mpvex.ui.player.RepeatMode
+import app.marlboroadvance.mpvex.ui.player.SpeedOverlayStyle
 import app.marlboroadvance.mpvex.ui.player.VideoAspect
 
 /** 前进 / 后退步长的默认秒数（沿用改这个功能之前的行为，不让老用户看到变化）。 */
@@ -46,7 +47,29 @@ class PlayerPreferences(
   val orientation = preferenceStore.getEnum("player_orientation", PlayerOrientation.Video)
   val invertDuration = preferenceStore.getBoolean("invert_duration")
   val holdForMultipleSpeed = preferenceStore.getFloat("hold_for_multiple_speed", 2f)
-  val showDynamicSpeedOverlay = preferenceStore.getBoolean("show_dynamic_speed_overlay", true)
+
+  /**
+   * 旧版「动态倍速浮层」开关，**只读不写**，仅用于推导下面两项的默认值。
+   *
+   * 旧实现是一个布尔同时控制「浮窗形态」与「长按后能否横滑调速」：关掉它实际上等于
+   * 降级成小胶囊并且失去横滑微调，界面上无法表达「只关闭浮窗、仍保留调速」。
+   * 拆分后本键不再被任何 UI 写入，保留它只是为了让升级后的老配置行为不变：
+   * `true` → 完整浮窗 + 可横滑；`false` → 仅数值 + 不可横滑。
+   * 用户在新设置里动过任意一项后，新键落盘，此后不再读它。
+   */
+  private val legacySpeedOverlayEnabled =
+    preferenceStore.getBoolean("show_dynamic_speed_overlay", true).get()
+
+  /** 倍速浮窗形态，见 [SpeedOverlayStyle]。 */
+  val speedOverlayStyle =
+    preferenceStore.getEnum(
+      "speed_overlay_style",
+      if (legacySpeedOverlayEnabled) SpeedOverlayStyle.Full else SpeedOverlayStyle.Compact,
+    )
+
+  /** 长按进入倍速后能否横滑微调。与浮窗形态解耦，形态为 [SpeedOverlayStyle.Off] 时仍可开启。 */
+  val speedSwipeAdjust = preferenceStore.getBoolean("speed_swipe_adjust", legacySpeedOverlayEnabled)
+
   val showDoubleTapOvals = preferenceStore.getBoolean("show_double_tap_ovals", true)
   val showSeekTimeWhileSeeking = preferenceStore.getBoolean("show_seek_time_while_seeking", true)
   /**

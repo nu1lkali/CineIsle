@@ -115,11 +115,11 @@ import app.marlboroadvance.mpvex.ui.player.PlayerActivity
 import app.marlboroadvance.mpvex.ui.player.PlayerUpdates
 import app.marlboroadvance.mpvex.ui.player.PlayerViewModel
 import app.marlboroadvance.mpvex.ui.player.Sheets
+import app.marlboroadvance.mpvex.ui.player.SpeedOverlayStyle
 import app.marlboroadvance.mpvex.ui.player.VideoAspect
 import app.marlboroadvance.mpvex.ui.player.controls.components.BrightnessSlider
 import app.marlboroadvance.mpvex.ui.player.controls.components.CompactSpeedIndicator
 import app.marlboroadvance.mpvex.ui.player.controls.components.ControlsButton
-import app.marlboroadvance.mpvex.ui.player.controls.components.MultipleSpeedPlayerUpdate
 import app.marlboroadvance.mpvex.ui.player.controls.components.PlayerControlGlassBorder
 import app.marlboroadvance.mpvex.ui.player.controls.components.PlayerControlGlassFill
 import app.marlboroadvance.mpvex.ui.player.controls.components.PlayerStatusIndicators
@@ -706,15 +706,13 @@ fun PlayerControls(
           )
         }
 
-        val holdForMultipleSpeed by playerPreferences.holdForMultipleSpeed.collectAsState()
         val currentPlayerUpdate by viewModel.playerUpdate.collectAsState()
         val aspectRatio by viewModel.videoAspect.collectAsState()
         val currentAspectRatio by viewModel.currentAspectRatio.collectAsState()
         val videoZoom by viewModel.videoZoom.collectAsState()
 
         LaunchedEffect(currentPlayerUpdate, aspectRatio, videoZoom) {
-          if (currentPlayerUpdate is PlayerUpdates.MultipleSpeed ||
-            currentPlayerUpdate is PlayerUpdates.DynamicSpeedControl ||
+          if (currentPlayerUpdate is PlayerUpdates.DynamicSpeedControl ||
             currentPlayerUpdate is PlayerUpdates.None
           ) {
             return@LaunchedEffect
@@ -742,14 +740,14 @@ fun PlayerControls(
               },
         ) {
           when (currentPlayerUpdate) {
-            is PlayerUpdates.MultipleSpeed -> MultipleSpeedPlayerUpdate(currentSpeed = holdForMultipleSpeed)
             is PlayerUpdates.DynamicSpeedControl -> {
               val speedUpdate = currentPlayerUpdate as PlayerUpdates.DynamicSpeedControl
               val currentSpeed = speedUpdate.speed
-              val showDynamicSpeedOverlay by playerPreferences.showDynamicSpeedOverlay.collectAsState()
+              // 形态只决定画什么：完整形态可以展开成刻度卡片，仅数值/不显示恒定或不画。
+              val overlayStyle by playerPreferences.speedOverlayStyle.collectAsState()
               val shouldShowFull = speedUpdate.showFullOverlay
               var isCollapsed by remember { mutableStateOf(false) }
-              
+
               LaunchedEffect(currentSpeed, shouldShowFull) {
                 if (shouldShowFull) {
                   isCollapsed = false
@@ -759,12 +757,12 @@ fun PlayerControls(
                   isCollapsed = true
                 }
               }
-              
-              if (showDynamicSpeedOverlay) {
-                if (isCollapsed) {
-                  // Simple compact indicator
+
+              when {
+                overlayStyle == SpeedOverlayStyle.Off -> Unit
+                overlayStyle == SpeedOverlayStyle.Compact || isCollapsed ->
                   CompactSpeedIndicator(currentSpeed = currentSpeed)
-                } else {
+                else ->
                   // Full speed control slider —— 0.1 步进的微调
                   SpeedControlSlider(
                     currentSpeed = currentSpeed,
@@ -779,10 +777,6 @@ fun PlayerControls(
                       }
                     },
                   )
-                }
-              } else {
-                // fallback, simple indicator
-                CompactSpeedIndicator(currentSpeed = currentSpeed)
               }
             }
             is PlayerUpdates.AspectRatio -> {

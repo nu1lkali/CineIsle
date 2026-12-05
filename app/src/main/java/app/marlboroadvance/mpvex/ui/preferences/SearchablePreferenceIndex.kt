@@ -626,8 +626,14 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PlayerPreferencesScreen,
     ))
     add(SearchablePreference(
-        title = "动态倍速浮层",
-        summaryRes = R.string.i18n_speed_overlay_hint,
+        titleRes = R.string.pref_speed_overlay_style_title,
+        summaryRes = R.string.pref_speed_overlay_style_full,
+        category = "pref_player_gestures",
+        screen = PlayerPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_speed_swipe_adjust_title,
+        summaryRes = R.string.pref_speed_swipe_adjust_summary_on,
         category = "pref_player_gestures",
         screen = PlayerPreferencesScreen,
     ))

@@ -74,6 +74,7 @@ import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.ui.player.MpvDiskCache
 import app.marlboroadvance.mpvex.ui.player.PlayerOrientation
+import app.marlboroadvance.mpvex.ui.player.SpeedOverlayStyle
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.toFixed
 import app.marlboroadvance.mpvex.ui.player.engine.PlaybackSpeed
 import app.marlboroadvance.mpvex.ui.preferences.components.TickedSlider
@@ -1167,8 +1168,11 @@ object PlayerPreferencesScreen : Screen {
               
               PreferenceDivider()
               
-              val showDynamicSpeedOverlay by preferences.showDynamicSpeedOverlay.collectAsState()
-              SwitchPreference(
+              // 长按多倍速为 0 时整个长按调速不成立，下面两项一并失效。
+              val holdSpeedEnabled = holdForMultipleSpeed > 0f
+
+              val speedOverlayStyle by preferences.speedOverlayStyle.collectAsState()
+              ListPreference(
                 icon = {
                   Icon(
                     Icons.Outlined.Speed,
@@ -1176,15 +1180,46 @@ object PlayerPreferencesScreen : Screen {
                     tint = MaterialTheme.colorScheme.primary,
                   )
                 },
-                value = showDynamicSpeedOverlay,
-                onValueChange = preferences.showDynamicSpeedOverlay::set,
-                modifier = Modifier.settingsAnchor("动态倍速浮层"),
-                title = { Text("动态倍速浮层", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                summary = { 
-                  Text(stringResource(R.string.i18n_speed_overlay_hint),
+                value = speedOverlayStyle,
+                onValueChange = preferences.speedOverlayStyle::set,
+                values = SpeedOverlayStyle.entries,
+                valueToText = { value -> AnnotatedString(stringResource(value.titleRes)) },
+                enabled = holdSpeedEnabled,
+                modifier = Modifier.settingsAnchor(R.string.pref_speed_overlay_style_title),
+                title = { Text(stringResource(R.string.pref_speed_overlay_style_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = stringResource(speedOverlayStyle.titleRes),
                     color = MaterialTheme.colorScheme.outline,
-                  ) 
-                }
+                  )
+                },
+              )
+
+              PreferenceDivider()
+
+              val speedSwipeAdjust by preferences.speedSwipeAdjust.collectAsState()
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.Gesture,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = speedSwipeAdjust,
+                onValueChange = preferences.speedSwipeAdjust::set,
+                enabled = holdSpeedEnabled,
+                modifier = Modifier.settingsAnchor(R.string.pref_speed_swipe_adjust_title),
+                title = { Text(stringResource(R.string.pref_speed_swipe_adjust_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = stringResource(
+                      if (speedSwipeAdjust) R.string.pref_speed_swipe_adjust_summary_on
+                      else R.string.pref_speed_swipe_adjust_summary_off,
+                    ),
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
               )
             }
           }

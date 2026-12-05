@@ -249,9 +249,16 @@ object SearchablePreferences {
                 screen = PlayerPreferencesScreen,
             ))
             add(SearchablePreference(
-                titleRes = R.string.pref_dynamic_speed_overlay_title,
-                summaryRes = R.string.pref_dynamic_speed_overlay_summary,
-                keywords = listOf("dynamic", "speed", "overlay", "control", "hold", "swipe"),
+                titleRes = R.string.pref_speed_overlay_style_title,
+                summaryRes = R.string.pref_speed_overlay_style_full,
+                keywords = listOf("overlay", "speed", "dynamic", "style", "hidden", "compact"),
+                category = "Player",
+                screen = PlayerPreferencesScreen,
+            ))
+            add(SearchablePreference(
+                titleRes = R.string.pref_speed_swipe_adjust_title,
+                summaryRes = R.string.pref_speed_swipe_adjust_summary_on,
+                keywords = listOf("hold", "swipe", "speed", "adjust", "gesture"),
                 category = "Player",
                 screen = PlayerPreferencesScreen,
             ))

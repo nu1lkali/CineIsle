@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -116,37 +117,57 @@ data class EmbyPersonScreen(
     val browserPreferences = koinInject<BrowserPreferences>()
     val gridColumns by browserPreferences.embyLibraryGridColumns.collectAsState()
 
-    var items by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    // ── 返回保位：票据 + 快照 ──
+    // NavDisplay 只组合栈顶 entry，进详情页时本页组合会被销毁。没有这一层，返回后
+    // items 归零 ⇒ 先渲染骨架（网格不组合）⇒ 恢复出来的滚动下标被夹到 0。
+    // 票据用 rememberSaveable：entry 还在返回栈上时同一个票据会被还原，重新进入则是新票据。
+    val ticket = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val restored = remember {
+      // 换服务器后返回栈里可能还挂着上一个服务器的作品页：serverId 对不上就当全新进入。
+      EmbyFacetMemory.take(ticket)?.takeIf { it.matches(serverId = server?.id) }
+    }
+
+    var items by remember { mutableStateOf(restored?.items.orEmpty()) }
+    var isLoading by remember { mutableStateOf(restored == null) }
     var error by remember { mutableStateOf<String?>(null) }
     // 演员本人的条目（含 UserData.IsFavorite）：右上角收藏红心的状态来源。
     // 进页面查一次；收藏/取消收藏成功后本地翻转，不再回查服务器。
     var personItem by remember { mutableStateOf<EmbyItem?>(null) }
     // 是否完成过一次加载：ON_RESUME 刷新只在「已经加载过」时才做，避免首次进入重复拉取
-    var hasLoaded by remember { mutableStateOf(false) }
+    var hasLoaded by remember { mutableStateOf(restored != null) }
+    // 快照已经把作品带回来了：首次组合不再重复拉一遍（首位消费一次）
+    var pendingRestore by remember { mutableStateOf(restored != null) }
 
     // ── 作品聚合 / 筛选（纯本地，切 tab 不发请求）──
     // ⚠️ 用 rememberSaveable：这两个页签是**纯本地切片**，旋转屏幕时本来就有能力恢复，
     // 用 remember 的话转个屏就跳回「全部」，用户会以为作品列表变了。
-    var itemTab by rememberSaveable { mutableStateOf(PersonItemTab.ALL) }
+    // 另外从快照恢复时以快照为准 —— rememberSaveable 能还原转屏，但还原不了
+    // 「进详情页返回」（那种情况下本页是全新组合，只有票据是还原的）。
+    var itemTab by rememberSaveable {
+      mutableStateOf(restored?.itemTab?.toPersonItemTab() ?: PersonItemTab.ALL)
+    }
     // 参与身份筛选：全部 / 演员 / 导演 / 编剧（按条目自带的 People 列表本地筛）
-    var roleFilter by rememberSaveable { mutableStateOf(PersonRoleFilter.ALL) }
+    var roleFilter by rememberSaveable {
+      mutableStateOf(restored?.roleFilter?.toPersonRoleFilter() ?: PersonRoleFilter.ALL)
+    }
 
     // ── 搜索 / 排序（纯本地，不发请求）──
     // 本页作品是**一次性拉全**的，所以本地搜索能覆盖全部作品，搜不到就是真没有。
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf(restored?.query.orEmpty()) }
     // 排序选择与方向都**落盘**：从作品页点进详情页再返回时组合状态会重建，
     // 只放在组合里的话就被打回默认排序（方向悄悄翻转比整体重置更让人困惑）。
     var sort by remember {
       mutableStateOf(
-        PersonSort.entries.firstOrNull { it.name == browserPreferences.embyPersonSort.get() }
+        restored?.sort?.let { name -> PersonSort.entries.firstOrNull { it.name == name } }
+          ?: PersonSort.entries.firstOrNull { it.name == browserPreferences.embyPersonSort.get() }
           ?: PersonSort.NAME,
       )
     }
-    var sortAsc by remember { mutableStateOf(browserPreferences.embyPersonSortAsc.get()) }
+    var sortAsc by remember { mutableStateOf(restored?.sortAsc ?: browserPreferences.embyPersonSortAsc.get()) }
     // ⚠️ 随机**不能每次重组都重洗**：敲一个搜索字、切一次筛选都会触发重组，
     // 直接 shuffled() 的话列表会在手指底下不停跳。种子只在「切到随机 / 再点一次」时变。
-    var randomSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
+    // 返回时也必须用同一个种子，否则刚点过的那张卡会换到别的位置。
+    var randomSeed by rememberSaveable { mutableIntStateOf(restored?.randomSeed ?: Random.nextInt()) }
 
     // 过滤与排序分开两步、各自 remember：敲搜索词不白跑排序，换排序也不白跑过滤。
     val filteredItems = remember(items, itemTab, roleFilter, personId, searchQuery) {
@@ -158,7 +179,11 @@ data class EmbyPersonScreen(
       sort.apply(filteredItems, sortAsc, randomSeed)
     }
 
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyGridState(
+      // 离开时的落点：首帧就带着快照里的数据，这里给的下标才有意义（见 EmbyFacetMemory）
+      initialFirstVisibleItemIndex = restored?.scrollIndex ?: 0,
+      initialFirstVisibleItemScrollOffset = restored?.scrollOffset ?: 0,
+    )
     // 换了排序就回到第一条：翻到第一百部再切排序，视口还停在原处的话看到的完全是
     // 另一批内容，会让人以为「排序没生效」。与媒体库页「排序一变就回顶」同一套行为。
     // ⚠️ 统一走 ScrollToTopOnOrderChange（内部 requestScrollToItem），直接 scrollToItem(0)
@@ -252,11 +277,44 @@ data class EmbyPersonScreen(
       }
 
       // 作品列表放最后：高产人物要翻好几页，别让它挡着红心出状态
-      load()
+      // 快照已经把作品带回来了就不再拉：省掉一次多页请求，也避免数据到达时
+      // 网格二次布局把恢复好的落点顶掉。
+      if (pendingRestore) {
+        pendingRestore = false
+        error = null
+        isLoading = false
+      } else {
+        load()
+      }
+    }
+
+    // 离开本页（进详情页 / 出栈）时把列表与落点记进快照。onDispose 在组合销毁时触发，
+    // 此刻 items / gridState 还是离开前的值。
+    DisposableEffect(ticket) {
+      onDispose {
+        EmbyFacetMemory.attach(
+          ticket,
+          EmbyFacetMemory.Snapshot(
+            items = items,
+            serverId = server?.id,
+            scrollIndex = gridState.firstVisibleItemIndex,
+            scrollOffset = gridState.firstVisibleItemScrollOffset,
+            itemTab = itemTab.name,
+            roleFilter = roleFilter.name,
+            query = searchQuery,
+            sort = sort.name,
+            sortAsc = sortAsc,
+            randomSeed = randomSeed,
+          ),
+        )
+      }
     }
 
     // 回到本页时刷新列表：从「演职员合并」工具页 / 详情页返回时本页只是从返回栈恢复，
     // 上面的 LaunchedEffect 不会重跑 —— 不重拉的话看到的还是离开前的旧数据。
+    // ⚠️ 刷新**不会**打掉恢复好的落点：列表是按 key 锚定的，新数据到达时框架会把
+    // 首屏那条留在原位（这就是「中间插入一条不跳屏」的同一机制）。真正的坑是
+    // 首帧列表为空导致下标被夹到 0，那个由快照解决。
     val personLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(personLifecycleOwner, personId, server) {
       val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -698,6 +756,16 @@ private enum class PersonRoleFilter(val label: String, val apiType: String?) {
     return self.any { it.Type.equals(type, ignoreCase = true) }
   }
 }
+
+/**
+ * 快照里存的是枚举的 [Enum.name]（不依赖本地化文案，改文案不影响恢复），
+ * 这里映射回本文件的枚举；认不出来（旧版本存过、枚举项后来被删）就落回「全部」。
+ */
+private fun String.toPersonItemTab(): PersonItemTab =
+  PersonItemTab.entries.firstOrNull { it.name == this } ?: PersonItemTab.ALL
+
+private fun String.toPersonRoleFilter(): PersonRoleFilter =
+  PersonRoleFilter.entries.firstOrNull { it.name == this } ?: PersonRoleFilter.ALL
 
 /**
  * 作品列表的排序方式（本地排序，不发请求）。

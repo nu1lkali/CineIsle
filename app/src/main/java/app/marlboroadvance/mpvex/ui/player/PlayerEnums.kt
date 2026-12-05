@@ -26,6 +26,26 @@ enum class VideoAspect(
   Stretch(R.string.player_aspect_stretch),
 }
 
+/**
+ * 倍速浮窗的形态。
+ *
+ * 拆自原先单一的 `show_dynamic_speed_overlay`：那个布尔同时决定「长按弹什么」与
+ * 「长按后能否横滑调速」，于是「关闭浮窗」实际等于「降级成胶囊且失去微调」。
+ * 现在本枚举只负责外观，横滑能力由独立偏好 `speed_swipe_adjust` 控制，两者正交。
+ */
+enum class SpeedOverlayStyle(
+  @StringRes val titleRes: Int,
+) {
+  /** 完整浮窗：数值、刻度轨道与加减按钮；横滑时由胶囊展开为完整形态。 */
+  Full(R.string.pref_speed_overlay_style_full),
+
+  /** 仅数值：始终显示小胶囊，只呈现当前倍速。 */
+  Compact(R.string.pref_speed_overlay_style_compact),
+
+  /** 不显示：长按跳档与横滑微调照常生效，但不绘制任何提示。 */
+  Off(R.string.pref_speed_overlay_style_off),
+}
+
 enum class SingleActionGesture(
   @StringRes val titleRes: Int,
 ) {
@@ -265,8 +285,6 @@ enum class Panels {
 
 sealed class PlayerUpdates {
   data object None : PlayerUpdates()
-
-  data object MultipleSpeed : PlayerUpdates()
 
   data class DynamicSpeedControl(
     val speed: Float,

@@ -4732,7 +4732,29 @@ android {
     //    顺带补上：点 ± 立刻回写 `playerUpdate`，数值当场跟手并把收起计时重新顶满
     //    （此前只改了 mpv 的 speed，浮窗数字停着不动，要等下一次手势才刷新）。
     //  · 长按起速的斜坡 5 步 → 8 步：单步跨度变大后一次跳太远，音高滤波器会响。
-    versionCode = 4025
+    // ── v4026（功能轮，versionCode +1，versionName 仍 1.6.99）：倍速浮窗开关拆分 ──
+    //  · 【问题】`show_dynamic_speed_overlay` 一个布尔同时管三件事：①长按后能否横滑微调、
+    //    ②长按弹完整卡片还是小胶囊、③浮窗到底有没有。而且关掉它并不等于「没有浮窗」——
+    //    走的是 `PlayerUpdates.MultipleSpeed`，渲染的仍是 `CompactSpeedIndicator` 胶囊，
+    //    只是顺手砍掉了横滑。所以「只关浮窗、保留调速」在界面上无法表达。
+    //  · 【拆法】外观与能力分开：
+    //    `speed_overlay_style`（enum：Full / Compact / Off）只决定画什么；
+    //    `speed_swipe_adjust`（boolean）只决定长按后能否横滑。
+    //    两者正交，「不显示 + 可横滑」因此成立：长按跳档、松手回 1x、横滑微调全部保留，
+    //    仅不绘制任何提示。`hold_for_multiple_speed = 0` 时两项在设置页一并置灰。
+    //  · 【迁移】旧键只读不写，仅用于推导新键默认值：true → Full + 可横滑；
+    //    false → Compact + 不可横滑（旧版关掉后的真实表现就是胶囊且滑不动，零回归）。
+    //    用户在新设置里动过任意一项后新键落盘，此后不再读旧键；不写迁移脚本、不删旧键。
+    //  · 【附带修正】删除 `PlayerUpdates.MultipleSpeed` 与 `MultipleSpeedPlayerUpdate`：
+    //    它拿偏好值 `hold_for_multiple_speed` 当当前速度显示，长按后被横滑改过速就会显示
+    //    错误数值；现在统一走 `DynamicSpeedControl(speed)`。`player_speed_decrease/increase`
+    //    的文案从 0.05 倍更正为实际步长 0.1 倍。
+    // versionCode 4027（versionName 仍为 1.6.99，修复轮不涨名）：演员作品页 / 类型·标签·
+    //    工作室作品页从详情页返回后丢失滚动位置 —— 这两页在返回栈恢复时组合是新建的，
+    //    列表数据归零导致先渲染骨架、恢复出的下标被夹到 0。现把「已加载条目 + 落点 +
+    //    页面内筛选」存进 `EmbyFacetMemory`，返回首帧即带着数据落回原位；
+    //    列表刷新照旧，落点由 LazyGrid 的 key 锚定保住。
+    versionCode = 4027
     versionName = "1.6.99"
 
     vectorDrawables {

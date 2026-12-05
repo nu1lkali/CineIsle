@@ -24,12 +24,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,12 +103,37 @@ data class EmbyTagItemsScreen(
       else -> "标签"
     }
 
-    var isLoading by remember { mutableStateOf(true) }
+    // ── 返回保位：票据 + 快照 ──
+    // 与演员作品页同一套（见 EmbyFacetMemory）：NavDisplay 只组合栈顶 entry，
+    // 进详情页时本页会被销毁；没有这一层，返回后 page.items 归零 ⇒ 先渲染骨架
+    // ⇒ 恢复出来的滚动下标被夹到 0 ⇒ 用户找不到刚才点的那张卡。
+    // 票据用 rememberSaveable：entry 还在返回栈上就还原同一个票据（命中），
+    // 重新进入同一个类型 / 标签页则是新票据（不命中）。
+    val ticket = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val restored = remember {
+      EmbyFacetMemory.take(ticket)?.takeIf {
+        it.matches(serverId = server?.id, kind = kind, keyword = keyword, filterId = filterId)
+      }
+    }
+
+    var isLoading by remember { mutableStateOf(restored == null) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // 快照已经把首屏带回来了：首次组合不再重复拉第一页（首位消费一次）
+    var pendingRestore by remember { mutableStateOf(restored != null) }
+
     // 分页状态（清单 1.1）：原来一次拉 120 条就结束了，热门类型（科幻 / 动作）远不止
-    val page = remember { PagedList<EmbyItem>(TAG_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }) }
-    val gridState = rememberLazyGridState()
+    val page = remember {
+      PagedList<EmbyItem>(TAG_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }).apply {
+        // 续页游标 / 到底标记一起带回来，否则返回后第一次触底会从第一页重新要
+        restored?.let { seed(it.items, it.totalCount, it.consumedCount, it.hasMore) }
+      }
+    }
+    val gridState = rememberLazyGridState(
+      // 离开时的落点：首帧就带着快照里的条目，这里给的下标才有意义（见 EmbyFacetMemory）
+      initialFirstVisibleItemIndex = restored?.scrollIndex ?: 0,
+      initialFirstVisibleItemScrollOffset = restored?.scrollOffset ?: 0,
+    )
     val gridSource = gridState.pagingSource()
 
     /** 本页的加载器：三个维度只差一个 ViewModel 方法 */
@@ -181,7 +208,39 @@ data class EmbyTagItemsScreen(
       }
     }
 
-    LaunchedEffect(keyword, kind, filterId, server) { load() }
+    LaunchedEffect(keyword, kind, filterId, server) {
+      if (pendingRestore) {
+        // 快照已经把首屏与落点带回来了，这次不再发请求 —— 数据一替换，
+        // 网格会按新列表重新布局，恢复好的位置就没了。
+        pendingRestore = false
+        isLoading = false
+        error = null
+      } else {
+        load()
+      }
+    }
+
+    // 离开本页（进详情页 / 出栈）时把已加载的条目、续页游标与落点记进快照。
+    // onDispose 在组合销毁时触发，此刻 page.items / gridState 还是离开前的值。
+    DisposableEffect(ticket) {
+      onDispose {
+        EmbyFacetMemory.attach(
+          ticket,
+          EmbyFacetMemory.Snapshot(
+            items = page.items,
+            serverId = server?.id,
+            scrollIndex = gridState.firstVisibleItemIndex,
+            scrollOffset = gridState.firstVisibleItemScrollOffset,
+            totalCount = page.total,
+            consumedCount = page.consumedCount,
+            hasMore = page.hasMore,
+            kind = kind,
+            keyword = keyword,
+            filterId = filterId,
+          ),
+        )
+      }
+    }
 
     // 收藏红心所需的条目：工作室用详情页传来的 Id，类型按名字反查，标签无 Id 故为 null。
     // 标签（kind 既不是 genre 也不是 studio）下红心始终隐藏，与 Emby Web 不支持收藏标签一致。

@@ -82,8 +82,13 @@
   <string name="pref_autoplay_next_video_summary">Automatically play next video when current ends</string>
   <string name="pref_auto_pip_title">Auto Picture-in-Picture</string>
   <string name="pref_auto_pip_summary">Automatically enter PIP mode when pressing home or back</string>
-  <string name="pref_dynamic_speed_overlay_title">Dynamic Speed Overlay</string>
-  <string name="pref_dynamic_speed_overlay_summary">Show advance overlay for speed control during long press and swipe</string>
+  <string name="pref_speed_overlay_style_title">Speed overlay</string>
+  <string name="pref_speed_overlay_style_full">Full: value, scale, step buttons</string>
+  <string name="pref_speed_overlay_style_compact">Value only: current speed</string>
+  <string name="pref_speed_overlay_style_off">Hidden: hold and swipe still work</string>
+  <string name="pref_speed_swipe_adjust_title">Swipe to adjust while holding</string>
+  <string name="pref_speed_swipe_adjust_summary_on">Horizontal swipe changes the speed</string>
+  <string name="pref_speed_swipe_adjust_summary_off">Holding only applies the configured speed</string>
   <string name="pref_show_navigation_bar_title">Show navigation bar with controls</string>
   <!-- Gesture Preferences Hardcoded -->
   <string name="pref_double_tap_seek_area_width_title">Double Tap Seek Area Width</string>
@@ -254,8 +259,8 @@
   <string name="player_gif_failed">Couldn\'t record the GIF</string>
   <string name="player_gif_quality">Quality</string>
   <string name="player_gif_quality_px">%1$dP</string>
-  <string name="player_speed_decrease">Decrease speed by 0.05x</string>
-  <string name="player_speed_increase">Increase speed by 0.05x</string>
+  <string name="player_speed_decrease">Decrease speed by 0.1x</string>
+  <string name="player_speed_increase">Increase speed by 0.1x</string>
   <string name="pref_audio_channels">Audio channels</string>
   <string name="pref_audio_channels_auto">Auto</string>
   <string name="pref_audio_channels_auto_safe">Auto Safe</string>
@@ -586,7 +591,6 @@
   <string name="export_complete">Export complete</string>
   <string name="import_complete">Import complete</string>
   <string name="auto_picture_in_picture">Auto picture-in-picture</string>
-  <string name="dynamic_speed_overlay">Dynamic speed overlay</string>
   <string name="show_navigation_bar_with_controls">Show navigation bar with controls</string>
   <string name="enable_lua_scripts">Enable Lua scripts</string>
   <string name="manage_lua_scripts">Manage Lua scripts</string>
@@ -914,7 +918,6 @@
   <string name="i18n_search_videos">Search videos</string>
   <string name="i18n_select_folder">Select Folder</string>
   <string name="i18n_select_subtitle">Select Subtitle</string>
-  <string name="i18n_speed_overlay_hint">Show advance overlay for speed control during long press and swipe</string>
   <string name="i18n_slide_to_unlock">Slide to Unlock</string>
   <string name="i18n_sort_by">Sort by</string>
   <string name="i18n_storage_required">Storage Access Required</string>

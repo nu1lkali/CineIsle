@@ -104,6 +104,34 @@ class PagedList<T>(
   var hasMore: Boolean by mutableStateOf(true)
     private set
 
+  /** 已向服务端消耗的条数（续页游标），供页面在离开时拍快照用。语义见 [consumed]。 */
+  val consumedCount: Int get() = consumed
+
+  /**
+   * 用离开前的快照恢复状态，**不重新请求**。
+   *
+   * 用途：`NavDisplay` 只组合栈顶 entry，进详情页返回后本页是全新组合（见 `EmbyFacetMemory`）。
+   * 没有这一入口就只剩两条路 —— 要么整页重拉（多页请求 + 滚回顶部），
+   * 要么把 `items` 直接赋值（`consumed` / `hasMore` 仍是初始值，续页会从第一页重来）。
+   *
+   * 传进来的值应与离开时读到的 [items] / [total] / [consumedCount] / [hasMore] 一致；
+   * 不做去重与数量推断，恢复就是恢复。
+   */
+  fun seed(
+    items: List<T>,
+    total: Int?,
+    consumed: Int,
+    hasMore: Boolean,
+  ) {
+    this.items = items
+    this.total = total
+    this.consumed = consumed
+    this.hasMore = hasMore
+    this.error = null
+    this.loading = false
+    this.appending = false
+  }
+
   /**
    * 下一页的起始下标（= 服务端 `StartIndex`）。
    *
