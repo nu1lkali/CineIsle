@@ -574,6 +574,7 @@ private fun NavTabsSection(preferences: AppearancePreferences) {
                 tint = MaterialTheme.colorScheme.primary,
             )
         },
+        modifier = Modifier.settingsAnchor(R.string.pref_appearance_nav_default_tab_title),
         title = { Text(stringResource(R.string.pref_appearance_nav_default_tab_title)) },
         summary = {
             Text(

@@ -23,89 +23,10 @@ import app.marlboroadvance.mpvex.R
  */
 internal val generatedSearchablePreferences: List<SearchablePreference> = buildList {
     add(SearchablePreference(
-        titleRes = R.string.pref_appearance_title,
-        summaryRes = R.string.pref_appearance_summary,
-        screenKeywords = listOf("设置", "preferences", "settings"),
-        category = "外观",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_player,
-        summaryRes = R.string.pref_player_summary,
-        category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_layout_title,
-        summaryRes = R.string.pref_layout_summary,
-        category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "视界流工具栏",
-        summary = "按钮位置 · 控件透明度",
-        screenKeywords = listOf("视界流", "feed", "工具栏", "toolbar", "左下角", "透明度", "alpha"),
-        category = "播放与控件",
-        screen = FeedToolbarPreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "左下角横排",
-        summary = "关闭时位于右侧竖排",
-        category = "播放与控件",
-        screen = FeedToolbarPreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "控件透明度",
-        summary = "30%~100%，数值越低越透明",
-        category = "播放与控件",
-        screen = FeedToolbarPreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_gesture,
-        summaryRes = R.string.pref_gesture_summary,
-        category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
         titleRes = R.string.danmaku_title,
         summaryRes = R.string.danmaku_settings_summary,
+        screenKeywords = listOf("设置", "preferences", "settings"),
         category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_gsy_player,
-        summaryRes = R.string.pref_gsy_player_summary,
-        category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_dislike_title,
-        summaryRes = R.string.pref_dislike_summary,
-        category = "播放与控件",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_folders_title,
-        summaryRes = R.string.pref_folders_summary,
-        category = "本地媒体库",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_decoder,
-        summaryRes = R.string.pref_decoder_summary,
-        category = "媒体渲染（解码 / 字幕 / 音频）",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_subtitles,
-        summaryRes = R.string.pref_subtitles_summary,
-        category = "媒体渲染（解码 / 字幕 / 音频）",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_audio,
-        summaryRes = R.string.pref_audio_summary,
-        category = "媒体渲染（解码 / 字幕 / 音频）",
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
@@ -115,14 +36,8 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
-        title = "聚合库",
-        summary = "把多个同类型媒体库合并成一个视图；只在本 App 内生效，不修改服务器",
-        category = "Emby 媒体库与元数据",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "演职员合并",
-        summary = "把重复的演员条目归并成一条（写入服务器，所有客户端生效，可撤销）· 需要管理员",
+        title = "一键刮削前确认",
+        summary = "关闭后点「一键刮削」直接写入，不再弹确认框",
         category = "Emby 媒体库与元数据",
         screen = PreferencesScreen,
     ))
@@ -152,28 +67,26 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         title = "连播列表每行数量",
-        summary = "「猜你喜欢」页「连播列表」每行海报数",
+        summary = "「猜你喜欢」页「连播列表」每行海报数，当前 \$mixColumns 个。",
         category = "Emby 推荐与首页",
         screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "参与随机的媒体库",
-        summary = "首页「媒体库」右侧「随机」按钮从哪些库里抽；默认全部参与",
-        category = "Emby 推荐与首页",
-        screen = PreferencesScreen,
-        keywords = listOf("随机", "抽", "媒体库", "随便", "选择困难", "shuffle"),
     ))
     add(SearchablePreference(
         title = "预解析直链（302）",
-        summary = "播放前取出跳转后的真实地址，适用于网盘 / STRM 等带 302 跳转的源",
+        summary = "播放前取出跳转后的真实地址。适用于网盘 / STRM 等带 302 跳转、",
         category = "Emby 播放与数据同步",
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
         title = "STRM 直链播放",
-        summary = "仅对 .strm 条目生效：优先播放 strm 文件中的远端直链，不经服务器中转",
+        summary = "仅对 .strm 条目生效：优先播放 strm 文件里的远端直链，",
         category = "Emby 播放与数据同步",
-        keywords = listOf("strm", "直链", "direct", "url"),
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "关闭所有直链优化",
+        summary = "一键关闭「STRM 直链播放」和「预解析直链（302）」，恢复服务器默认播放。",
+        category = "Emby 播放与数据同步",
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
@@ -184,6 +97,18 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         titleRes = R.string.pref_media_source_pref_title,
+        category = "Emby 播放与数据同步",
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "多版本自动连播",
+        summary = "播放单部影片时，把同一部影片的其它版本也排进播放队列，",
+        category = "Emby 播放与数据同步",
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "多版本连播顺序",
+        summary = "；当前播放的版本固定在第一位，其余按这个顺序衔接",
         category = "Emby 播放与数据同步",
         screen = PreferencesScreen,
     ))
@@ -201,7 +126,7 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         title = "照片浏览器自动播放幻灯片",
-        summary = "打开照片即按间隔自动翻页，播放中可随时暂停",
+        summary = "打开照片即按间隔自动翻页，播放中可暂停",
         category = "Emby 照片浏览与保存",
         screen = PreferencesScreen,
     ))
@@ -240,20 +165,6 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         summary = "在封面上显示播放进度条 / 作品数等角标；关闭后卡片更干净",
         category = "Emby 卡片外观",
         screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        title = "中文字幕角标按媒体库显示",
-        summary = "只让「中文字幕」丝带在指定媒体库出现；关闭时全部媒体库都显示",
-        category = "Emby 卡片外观",
-        screen = PreferencesScreen,
-        keywords = listOf("中文字幕", "中字", "丝带", "角标", "媒体库", "CHS"),
-    ))
-    add(SearchablePreference(
-        title = "选择显示角标的媒体库",
-        summary = "勾选哪些媒体库显示「中文字幕」丝带",
-        category = "Emby 卡片外观",
-        screen = PreferencesScreen,
-        keywords = listOf("中文字幕", "丝带", "角标", "媒体库", "范围"),
     ))
     add(SearchablePreference(
         title = "文件夹图标使用蓝色",
@@ -304,6 +215,18 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
+        title = "抽卡数量",
+        summary = "当前 \${drawCount.coerceIn(1, 10)} 张 · 可选 1 / 3 / 5 / 10 张，",
+        category = "Emby 随机抽卡",
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "抽卡动画",
+        summary = "当前「\${gachaStyle.label}」 · 仅单抽（1 张）生效；",
+        category = "Emby 随机抽卡",
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
         title = "文件夹封面",
         summary = "文件夹卡片显示封面：优先取目录内有海报的视频，否则取第一张图片；",
         category = "网络浏览",
@@ -322,27 +245,27 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
+        title = "任务视图隐藏内容",
+        summary = "最近任务中不显示页面画面；应用内截图、投屏与画中画不受影响",
+        category = "安全与应用锁",
+        screen = PreferencesScreen,
+    ))
+    add(SearchablePreference(
         titleRes = R.string.app_lock_title,
         summaryRes = R.string.app_lock_summary_on_format,
         category = "安全与应用锁",
         screen = PreferencesScreen,
     ))
     add(SearchablePreference(
-        titleRes = R.string.pref_advanced,
-        summaryRes = R.string.pref_advanced_summary,
-        category = "高级与关于",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
-        titleRes = R.string.pref_about_title,
-        summaryRes = R.string.pref_about_summary,
-        category = "高级与关于",
-        screen = PreferencesScreen,
-    ))
-    add(SearchablePreference(
         titleRes = R.string.pref_appearance_amoled_mode_title,
         summaryRes = R.string.pref_appearance_amoled_mode_summary,
         screenKeywords = listOf("外观", "主题", "theme", "appearance", "深色", "浅色", "amoled", "颜色", "卡片"),
+        category = "外观",
+        screen = AppearancePreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_appearance_hide_nav_labels_title,
+        summaryRes = R.string.pref_appearance_hide_nav_labels_summary,
         category = "外观",
         screen = AppearancePreferencesScreen,
     ))
@@ -371,13 +294,6 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = AppearancePreferencesScreen,
     ))
     add(SearchablePreference(
-        titleRes = R.string.pref_appearance_hide_nav_labels_title,
-        summaryRes = R.string.pref_appearance_hide_nav_labels_summary,
-        screenKeywords = listOf("导航", "底部导航", "标题", "只显示图标", "navigation", "bottom bar", "labels"),
-        category = "外观",
-        screen = AppearancePreferencesScreen,
-    ))
-    add(SearchablePreference(
         titleRes = R.string.pref_appearance_side_scrollbar_title,
         summaryRes = R.string.pref_appearance_side_scrollbar_summary_on,
         category = "外观",
@@ -398,6 +314,11 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     add(SearchablePreference(
         titleRes = R.string.appearance_deep_title,
         summaryRes = R.string.appearance_icon_title,
+        category = "外观",
+        screen = AppearancePreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_appearance_nav_default_tab_title,
         category = "外观",
         screen = AppearancePreferencesScreen,
     ))
@@ -583,7 +504,6 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     add(SearchablePreference(
         titleRes = R.string.pref_show_player_net_speed_title,
         summaryRes = R.string.pref_show_player_net_speed_summary,
-        screenKeywords = listOf("网速", "速度", "网络", "加载", "network", "speed", "bandwidth"),
         category = "pref_player_seeking_title",
         screen = PlayerPreferencesScreen,
     ))
@@ -594,6 +514,12 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         titleRes = R.string.pref_player_gestures_volume,
+        category = "pref_player_gestures",
+        screen = PlayerPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_player_gestures_replay_coach_mark,
+        summaryRes = R.string.pref_player_gestures_replay_coach_mark_summary,
         category = "pref_player_gestures",
         screen = PlayerPreferencesScreen,
     ))
@@ -627,7 +553,6 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         titleRes = R.string.pref_speed_overlay_style_title,
-        summaryRes = R.string.pref_speed_overlay_style_full,
         category = "pref_player_gestures",
         screen = PlayerPreferencesScreen,
     ))
@@ -818,7 +743,7 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         title = "渲染方式",
-        summary = "官方 GSYVideoType.setRenderType（全局，起播前生效）。",
+        summary = "对应 GSYVideoType.setRenderType（全局，起播前生效）。",
         category = "画面",
         screen = GsyPreferencesScreen,
     ))
@@ -1017,6 +942,7 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         titleRes = R.string.pref_decoder_default_title,
+        summaryRes = R.string.pref_decoder_zero_copy_cost,
         category = "pref_decoder",
         screen = DecoderPreferencesScreen,
     ))
@@ -1075,16 +1001,38 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = SubtitlesPreferencesScreen,
     ))
     add(SearchablePreference(
-        titleRes = R.string.pref_subtitles_save_dir,
-        summaryRes = R.string.pref_subtitles_save_dir_summary,
-        screenKeywords = listOf("字幕", "subtitle", "目录", "folder", "保存", "恢复", "备份"),
+        titleRes = R.string.pref_subtitles_emby_auto_title,
+        summaryRes = R.string.pref_subtitles_emby_auto_summary,
+        category = "general",
+        screen = SubtitlesPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_subtitles_online_auto_title,
+        summaryRes = R.string.pref_subtitles_online_auto_summary,
+        category = "general",
+        screen = SubtitlesPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        title = "网络字幕排除媒体库",
+        summary = "未排除任何媒体库",
         category = "general",
         screen = SubtitlesPreferencesScreen,
     ))
     add(SearchablePreference(
         title = "中文字幕版本跳过网络字幕",
         summary = "只影响自动下载，手动搜索不受限",
-        screenKeywords = listOf("中文字幕", "中字", "网络字幕", "跳过", "自动下载", "chinese", "subtitle"),
+        category = "general",
+        screen = SubtitlesPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_subtitles_emby_default_title,
+        summaryRes = R.string.pref_subtitles_emby_default_summary,
+        category = "general",
+        screen = SubtitlesPreferencesScreen,
+    ))
+    add(SearchablePreference(
+        titleRes = R.string.pref_subtitles_emby_allowed_title,
+        summaryRes = R.string.pref_subtitles_emby_allowed_empty,
         category = "general",
         screen = SubtitlesPreferencesScreen,
     ))

@@ -74,6 +74,7 @@ import org.koin.compose.koinInject
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 @Suppress("CyclomaticComplexMethod", "MultipleEmitters")
@@ -835,12 +836,25 @@ fun GestureHandler(
           var gestureType: String? = null
           var hasStartedSeeking = false
           var initialVideoPosition = 0f
+          // ── 目标值的「已生效整秒」（v4033）───────────────────────────
+          // 连续秒数必须先经 `stabilizeSeekTarget` 迟滞量化再下发，否则手指在某个
+          // 整秒边界上轻微抖动就会让目标来回跳，而预览 seek 走关键帧定位 ⇒
+          // 每次跳动都可能落到不同的关键帧（GOP 5 秒时表现为「40 与 45 来回跳」）。
+          // 这里记的既是「上一次生效的值」，也是界面显示的来源。
+          var committedSeekTarget = 0
+          // 上一帧的平滑值（只在本次手势内累积，起手时重置为当前位置）
+          var smoothedSeekTarget = 0f
           // ── 横滑快进的震动计数（issue 反馈新增）─────────────────────
-          // 记「已经震过几个 2 秒档」，而不是「上次震在哪」——
+          // 记「已经震过几格」，而不是「上次震在哪」——
           // 后者在手指抖回来时会立刻再震一次，手感很碎。
-          // 用「已震档数」单向推进，往回滑也不会重复震动，符合直觉：
+          // 用「已震格数」单向推进，往回滑也不会重复震动，符合直觉：
           // 你已经知道「刚才那一段跳了 10 秒」，再滑回去不该重复报。
-          var seekHapticBuckets = 0
+          //
+          // v4032：分格从「按秒」改成「按像素」（一屏 16 格）。
+          // 旧口径是每秒数档（满屏跨度 ÷ 10），2 小时片算出来 90 秒一档 ——
+          // 用户反馈「滑了半天才震一次」，完全失去刻度感。按像素均分后，
+          // 曲线起点细、末端粗，但**每格的手指位移相同**，读起来始终像刻度尺。
+          var seekHapticTicks = 0
           // Use the sensitivity preference instead of hardcoded value
           val seekSensitivity = horizontalSwipeSensitivity
           
@@ -869,6 +883,8 @@ fun GestureHandler(
                     gestureType = "horizontal_seek"
                     hasStartedSeeking = true
                     initialVideoPosition = position?.toFloat() ?: 0f
+                    committedSeekTarget = initialVideoPosition.roundToInt()
+                    smoothedSeekTarget = initialVideoPosition
                     
                     // Pause before seeking to prevent decoder stalls.
                     // ⚠️ 暂停/恢复交给 ViewModel 记账（v179）—— 这里不再自己记
@@ -893,36 +909,47 @@ fun GestureHandler(
                         durationSec = duration ?: 0,
                         sensitivity = seekSensitivity,
                       )
-                    val targetPosition = (initialVideoPosition + seekAmount).coerceAtLeast(0f)
                     val maxDuration = duration?.toFloat() ?: 0f
-                    val clampedPosition = targetPosition.coerceAtMost(maxDuration)
-                    
-                    // Use the same seeking mechanism as seekbar scrubbing
-                    // This will update the seekbar position and provide live preview
-                    // v217：横滑与进度条拖动同口径 —— 走节流版，每帧直发 seek
-                    // 会在网络流上打出一串「掐掉上一条重来」，拖完卡很久。
-                    viewModel.scrubTo(clampedPosition.toInt())
+                    val rawTarget =
+                      (initialVideoPosition + seekAmount)
+                        .coerceAtLeast(0f)
+                        .let { if (maxDuration > 0f) it.coerceAtMost(maxDuration) else it }
+
+                    // v4033：先平滑、再迟滞量化。两者缺一不可 ——
+                    // 平滑把高频颤动压成均值，迟滞则保证「均值没明显移动就不改目标」；
+                    // 只有阈值时，原始值恰好停在四舍五入边界附近会两边都触发。
+                    smoothedSeekTarget =
+                      HorizontalSeekMath.smoothTarget(rawTarget, smoothedSeekTarget)
+                    val stableTarget =
+                      HorizontalSeekMath.stabilizeSeekTarget(smoothedSeekTarget, committedSeekTarget)
+                    if (stableTarget != committedSeekTarget) {
+                      committedSeekTarget = stableTarget
+                      // v217：横滑与进度条拖动同口径 —— 走节流版，每帧直发 seek
+                      // 会在网络流上打出一串「掐掉上一条重来」，拖完卡很久。
+                      viewModel.scrubTo(stableTarget)
+                    }
 
                     // ── 横滑快进的震动反馈（issue 反馈新增）─────────────
                     // v4020：档位间隔随时长伸缩（滑满全屏约震 10 次），
                     // 否则长片满屏跳 900 秒会按固定 2 秒震 450 次，手感嘈杂。
+                    // v4032：改为**按像素**分格（一屏 [HorizontalSeekMath.HAPTIC_TICKS_PER_SCREEN] 格）。
+                    // 按秒分档在长片上会变成 90 秒才震一次（2 小时片），完全没有刻度感；
+                    // 按像素分格则无论曲线哪一段，手指每滑一格都震一次。
                     // 刻意用「相对位移」而不是当前播放位置：
                     // 若按绝对时间，滑到 3 小时位置的电影里就会一路震个不停。
-                    // 算式与下面 `seekDelta` 相同 —— 不能直接用 `seekDelta`，
-                    // 它声明在下方（那是给界面显示用的），这里得自己算。
                     if (hapticFeedbackEnabled) {
-                      val movedSecs = abs(clampedPosition - initialVideoPosition).toInt()
-                      val hapticInterval = HorizontalSeekMath.hapticIntervalSec(duration ?: 0)
-                      val bucket = movedSecs / hapticInterval
-                      if (bucket > seekHapticBuckets) {
-                        seekHapticBuckets = bucket
+                      val tick = HorizontalSeekMath.hapticTickIndex(deltaX, size.width)
+                      if (tick > seekHapticTicks) {
+                        seekHapticTicks = tick
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                       }
                     }
                     
                     // Format and display time position updates
-                    val currentPos = clampedPosition.toInt()
-                    val seekDelta = (clampedPosition - initialVideoPosition).toInt()
+                    // 显示用「已生效的整数秒」而不是原始连续值：数字与真正下发的落点一致，
+                    // 抖动被迟滞吃掉后，这里也就不会再出现 44/45 反复跳。
+                    val currentPos = committedSeekTarget
+                    val seekDelta = currentPos - initialVideoPosition.toInt()
                     
                     val currentTimeStr = formatSeekTime(currentPos)
                     

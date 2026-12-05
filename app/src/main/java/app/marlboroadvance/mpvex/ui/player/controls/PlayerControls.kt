@@ -1279,8 +1279,12 @@ fun PlayerControls(
               else -> rawDuration
             }
 
+          // 拖动 / 横滑期间进度条跟「用户指的位置」，而不是跟 mpv 的读数：
+          // 预览 seek 走关键帧定位，读数是关键帧位置（比目标早 0~一个 GOP），
+          // 直接跟会让条子在相邻关键帧之间来回跳。详见 `PlayerViewModel.scrubTargetSec`。
+          val scrubTarget by viewModel.scrubTargetSec.collectAsState()
           SeekbarWithTimers(
-            position = precisePosition,
+            position = scrubTarget?.toFloat() ?: precisePosition,
             duration = safeDuration,
             onValueChange = {
               // ⚠️ 暂停/恢复**必须交给 ViewModel 记账**（v179），这里不能再自己记

@@ -19,12 +19,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideIn
-import androidx.compose.animation.slideOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,7 +50,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -64,7 +57,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -92,6 +84,13 @@ import app.marlboroadvance.mpvex.ui.preferences.AppIconManager
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.predictiveBackEnter
+import app.marlboroadvance.mpvex.ui.utils.predictiveBackExit
+import app.marlboroadvance.mpvex.ui.utils.rememberSystemAnimationsEnabled
+import app.marlboroadvance.mpvex.ui.utils.screenEnterFromLeft
+import app.marlboroadvance.mpvex.ui.utils.screenEnterFromRight
+import app.marlboroadvance.mpvex.ui.utils.screenExitToLeft
+import app.marlboroadvance.mpvex.ui.utils.screenExitToRight
 import app.marlboroadvance.mpvex.utils.permission.PermissionUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -681,6 +680,10 @@ class MainActivity : ComponentActivity() {
     // 若各处自己订阅，切换风格的瞬间可能出现半秒的混搭。
     val uiStyle by appearancePreferences.uiStyle.collectAsState()
 
+    // 转场统一走 `ui/utils/ScreenTransition.kt`：时长、位移、缓动只有那一处能改。
+    // 系统关闭动画时全部瞬时切换（enabled = false）。
+    val animationsEnabled = rememberSystemAnimationsEnabled()
+
     // Provide both LocalBackStack and the LazyList/Grid states to all screens
     CompositionLocalProvider(
       LocalBackStack provides typedBackstack,
@@ -701,39 +704,13 @@ class MainActivity : ComponentActivity() {
           }
         },
         popTransitionSpec = {
-          (
-            fadeIn(animationSpec = tween(220)) +
-              slideIn(animationSpec = tween(220)) { IntOffset(-it.width / 2, 0) }
-          ) togetherWith (
-              fadeOut(animationSpec = tween(220)) +
-                slideOut(animationSpec = tween(220)) { IntOffset(it.width / 2, 0) }
-          )
+          screenEnterFromLeft(animationsEnabled) togetherWith screenExitToRight(animationsEnabled)
         },
         transitionSpec = {
-          (
-            fadeIn(animationSpec = tween(220)) +
-              slideIn(animationSpec = tween(220)) { IntOffset(it.width / 2, 0) }
-          ) togetherWith (
-              fadeOut(animationSpec = tween(220)) +
-                slideOut(animationSpec = tween(220)) { IntOffset(-it.width / 2, 0) }
-          )
+          screenEnterFromRight(animationsEnabled) togetherWith screenExitToLeft(animationsEnabled)
         },
         predictivePopTransitionSpec = {
-          (
-            fadeIn(animationSpec = tween(220)) +
-              scaleIn(
-                animationSpec = tween(220, delayMillis = 30),
-                initialScale = .9f,
-                TransformOrigin(-1f, .5f),
-              )
-          ) togetherWith (
-              fadeOut(animationSpec = tween(220)) +
-                scaleOut(
-                  animationSpec = tween(220, delayMillis = 30),
-                  targetScale = .9f,
-                  TransformOrigin(-1f, .5f),
-                )
-          )
+          predictiveBackEnter(animationsEnabled) togetherWith predictiveBackExit(animationsEnabled)
         },
       )
 

@@ -332,7 +332,7 @@ class PlayerPreferences(
    * 播放器**震动反馈总开关**，默认**开**。
    *
    * 统一管着三处震动（issue 反馈后新增/调整的都在这里受控）：
-   * 1. 横滑快进每跨一档的轻震（档位间隔见 `HorizontalSeekMath.hapticIntervalSec`）
+   * 1. 横滑快进每跨一格的轻震（分格见 `HorizontalSeekMath.hapticTickIndex`，一屏 16 格）
    * 2. 长按开始播放倍速调节
    * 3. 长按倍速**跨档位**时
    *

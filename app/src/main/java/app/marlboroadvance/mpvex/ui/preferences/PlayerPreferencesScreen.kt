@@ -75,6 +75,7 @@ import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.ui.player.MpvDiskCache
 import app.marlboroadvance.mpvex.ui.player.PlayerOrientation
 import app.marlboroadvance.mpvex.ui.player.SpeedOverlayStyle
+import app.marlboroadvance.mpvex.ui.player.controls.HorizontalSeekMath
 import app.marlboroadvance.mpvex.ui.player.controls.components.sheets.toFixed
 import app.marlboroadvance.mpvex.ui.player.engine.PlaybackSpeed
 import app.marlboroadvance.mpvex.ui.preferences.components.TickedSlider
@@ -1025,6 +1026,7 @@ object PlayerPreferencesScreen : Screen {
                     tint = MaterialTheme.colorScheme.primary,
                   )
                 },
+                modifier = Modifier.settingsAnchor(R.string.pref_player_gestures_replay_coach_mark),
                 title = {
                   Text(
                     stringResource(R.string.pref_player_gestures_replay_coach_mark),
@@ -1097,11 +1099,21 @@ object PlayerPreferencesScreen : Screen {
                 onValueChange = { preferences.horizontalSwipeSensitivity.set(it.toFixed(3)) },
                 modifier = Modifier.settingsAnchor(R.string.pref_player_gestures_horizontal_swipe_sensitivity),
                 title = { Text(stringResource(R.string.pref_player_gestures_horizontal_swipe_sensitivity), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                valueRange = 0.020f..0.1f,
+                // v4032：范围从 0.02..0.1（倍率 0.4~2.0）放大到 0.005..0.15（倍率 0.1~3.0）。
+                // 旧下限 0.4 倍是「拉到最低还是太灵敏」的直接原因 —— 它根本没有留出
+                // 精细控制的余量。基准值仍是 0.05（倍率 1.0），老用户的落点不变。
+                valueRange = HorizontalSeekMath.MIN_SENSITIVITY..HorizontalSeekMath.MAX_SENSITIVITY,
                 summary = {
-                  val sensitivityPercent = (horizontalSwipeSensitivity * 1000).toInt()
+                  // 显示倍率而不是原始小数：0.05、0.0125 这类数字对用户没有意义。
+                  val factor = HorizontalSeekMath.sensitivityFactor(horizontalSwipeSensitivity)
+                  val band =
+                    when {
+                      factor < 0.6f -> "精细"
+                      factor < 1.6f -> "标准"
+                      else -> "快速"
+                    }
                   Text(
-                    "Current: ${sensitivityPercent}/100 (${if (sensitivityPercent < 30) "Low" else if (sensitivityPercent < 55) "Medium" else "High"})",
+                    "×%.2f · %s".format(factor, band),
                     color = MaterialTheme.colorScheme.outline,
                   )
                 },

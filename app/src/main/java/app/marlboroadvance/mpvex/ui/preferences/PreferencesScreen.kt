@@ -1,5 +1,6 @@
 package app.marlboroadvance.mpvex.ui.preferences
 
+import android.app.Activity
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.outlined.Title
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewComfy
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.runtime.Composable
@@ -104,6 +106,8 @@ import app.marlboroadvance.mpvex.preferences.FolderCoverRefreshPolicy
 import app.marlboroadvance.mpvex.preferences.GridTitleLines
 import app.marlboroadvance.mpvex.preferences.PhotoSlideshowInterval
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
+import app.marlboroadvance.mpvex.preferences.PrivacyPreferences
+import app.marlboroadvance.mpvex.privacy.RecentsPrivacy
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.ui.browser.emby.discover.SimilarAlgorithm
@@ -678,6 +682,7 @@ object PreferencesScreen : Screen {
                     tint = MaterialTheme.colorScheme.primary,
                   )
                 },
+                modifier = Modifier.settingsAnchor("关闭所有直链优化"),
                 title = { Text(text = "关闭所有直链优化", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 summary = {
                   Text(
@@ -1590,6 +1595,40 @@ object PreferencesScreen : Screen {
           // Advanced & About Section
           item {
             PreferenceSectionHeader(title = "安全与应用锁")
+          }
+
+          // 任务视图隐私：离开应用后，最近任务里不显示页面画面。
+          // 与下面的应用锁是两件事 —— 那个管「回到前台要不要重新验证凭证」，
+          // 这一项管「别人翻任务视图时能不能看到画面」。
+          item {
+            val privacyPreferences = koinInject<PrivacyPreferences>()
+            val hideInRecents by privacyPreferences.hideInRecents.collectAsState()
+            val context = LocalContext.current
+            PreferenceCard {
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.VisibilityOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = hideInRecents,
+                onValueChange = { enabled ->
+                  privacyPreferences.hideInRecents.set(enabled)
+                  // 立即对当前页面生效：Android 13+ 的系统开关不等下一次 onResume
+                  if (context is Activity) RecentsPrivacy.sync(context, privacyPreferences)
+                },
+                modifier = Modifier.settingsAnchor("任务视图隐藏内容"),
+                title = { Text(text = "任务视图隐藏内容", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = "最近任务中不显示页面画面；应用内截图、投屏与画中画不受影响",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+            }
           }
 
           // 应用锁（b7）：未开启 → 先选方式（数字 PIN / 九宫格图案）再设凭证；

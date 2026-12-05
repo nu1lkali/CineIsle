@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,6 +70,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -222,6 +224,23 @@ class PlayerViewModel(
   // High-precision position and duration for smooth seekbar
   private val _precisePosition = MutableStateFlow(0f)
   val precisePosition = _precisePosition.asStateFlow()
+
+  /**
+   * 拖动 / 横滑期间「用户真正指定的位置」（秒）；`null` = 当前不在拖动。
+   *
+   * ## 为什么需要它（v4033，用户报「进度在 40 与 45 之间反复横跳」）
+   *
+   * 预览 seek 走的是 `absolute+keyframes`（帧精确在网络流上会把「拖一下卡几秒」放大），
+   * 落点会被吸到**目标之前最近的关键帧**。而 [precisePosition] 是 mpv `time-pos` 的
+   * 42ms 轮询 —— 也就是说拖动期间进度条读到的是「关键帧位置」，不是用户指的位置。
+   * 手指一抖目标跨过关键帧边界，条子就在相邻两个关键帧之间来回跳（GOP 5 秒即 40/45）。
+   *
+   * 拖动期间让进度条跟这个值，松手后等真实读数追上再交还（见
+   * [releaseScrubTargetWhenSettled]）—— 用户看到的是「我指哪儿就在哪儿」，
+   * 而底层仍然享受关键帧定位的低延迟。
+   */
+  private val _scrubTargetSec = MutableStateFlow<Int?>(null)
+  val scrubTargetSec: StateFlow<Int?> = _scrubTargetSec.asStateFlow()
 
   /** mpv 自己报的 `duration`（秒）。> 0 才可信，见 [preciseDuration]。 */
   private val _preciseDuration = MutableStateFlow(0f)
@@ -815,6 +834,14 @@ class PlayerViewModel(
      * 比 [SCRUB_PREVIEW_INTERVAL_MS] 略长，避免与常规节流重复下发。
      */
     const val SCRUB_PREVIEW_IDLE_MS = 220L
+
+    /**
+     * 松手后「进度条跟目标值」的最长保留时间。
+     *
+     * 正常情况下读数会在几百毫秒内追上来（见 [releaseScrubTargetWhenSettled]），
+     * 这个上限只用于网络极差 / 关键帧极远的兜底，避免条子长时间停在目标上不动。
+     */
+    const val SCRUB_TARGET_SETTLE_TIMEOUT_MS = 3_000L
 
     /**
      * 「mpv 报的时长超过参照值多少倍就判为离谱」。
@@ -2783,6 +2810,8 @@ class PlayerViewModel(
    */
   fun scrubTo(position: Int) {
     renewSeekPauseSafetyNet()
+    // 进度条跟手：见 [_scrubTargetSec]。放在最前面，第一帧移动就要生效。
+    _scrubTargetSec.value = position
     val firstMove = lastScrubTarget < 0
     lastScrubTarget = position
     if (firstMove) {
@@ -2837,12 +2866,31 @@ class PlayerViewModel(
     lastScrubPreviewTarget = -1
     if (target < 0) {
       lastIssuedScrubTarget = -1
+      _scrubTargetSec.value = null
       return
     }
     val alreadyIssued = target == lastIssuedScrubTarget
     lastIssuedScrubTarget = -1
-    if (alreadyIssued) return
-    dispatchAbsoluteSeek(target)
+    if (!alreadyIssued) dispatchAbsoluteSeek(target)
+    releaseScrubTargetWhenSettled(target)
+  }
+
+  /**
+   * 松手后把进度条的「跟手覆盖」交还给播放器读数。
+   *
+   * 判据是「读数已经跑到目标附近」而不是固定延时：网络流上关键帧定位可能要几百毫秒
+   * 到几秒 —— 固定延时太短，条子会先跳回旧关键帧再弹过去（又是一次可见的抖动）；
+   * 太长则下一段播放开始后条子还钉在旧目标上。最多等
+   * [SCRUB_TARGET_SETTLE_TIMEOUT_MS] 兜底，超时就交还，宁可让读数接管。
+   */
+  private fun releaseScrubTargetWhenSettled(target: Int) {
+    viewModelScope.launch {
+      withTimeoutOrNull(SCRUB_TARGET_SETTLE_TIMEOUT_MS) {
+        precisePosition.first { kotlin.math.abs(it - target.toFloat()) <= 2f }
+      }
+      // 只在「没有被下一次拖动改写」时清除：拖完立刻再拖时，新目标不能被这次收尾清掉。
+      if (_scrubTargetSec.value == target) _scrubTargetSec.value = null
+    }
   }
 
   /**
@@ -2868,6 +2916,7 @@ class PlayerViewModel(
     lastIssuedScrubTarget = -1
     lastScrubPreviewAtMs = 0L
     lastScrubPreviewTarget = -1
+    _scrubTargetSec.value = null
     endSeekPause()
   }
 

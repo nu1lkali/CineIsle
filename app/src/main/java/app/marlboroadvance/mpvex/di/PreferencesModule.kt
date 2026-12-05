@@ -13,6 +13,7 @@ import app.marlboroadvance.mpvex.preferences.FoldersPreferences
 import app.marlboroadvance.mpvex.preferences.GesturePreferences
 import app.marlboroadvance.mpvex.preferences.GsyPreferences
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
+import app.marlboroadvance.mpvex.preferences.PrivacyPreferences
 import app.marlboroadvance.mpvex.preferences.SettingsManager
 import app.marlboroadvance.mpvex.preferences.SubtitlesPreferences
 import app.marlboroadvance.mpvex.preferences.VlcPreferences
@@ -43,6 +44,7 @@ val PreferencesModule =
     singleOf(::GsyPreferences)
     singleOf(::DanmakuPreferences)
     singleOf(::AppLockPreferences)
+    singleOf(::PrivacyPreferences)
     singleOf(::SettingsManager)
     // 批量重命名的规则链记忆（单例，构造只依赖 PreferenceStore）
     singleOf(::RenameRuleStore)

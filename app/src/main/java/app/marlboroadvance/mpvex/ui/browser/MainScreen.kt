@@ -3,13 +3,8 @@ package app.marlboroadvance.mpvex.ui.browser
 import android.annotation.SuppressLint
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
@@ -42,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.marlboroadvance.mpvex.R
@@ -58,6 +52,11 @@ import app.marlboroadvance.mpvex.ui.cine.CineRoot
 import app.marlboroadvance.mpvex.ui.cine.CineTheme
 import app.marlboroadvance.mpvex.ui.cine.LocalUiStyle
 import app.marlboroadvance.mpvex.ui.cine.UiStyle
+import app.marlboroadvance.mpvex.ui.utils.rememberSystemAnimationsEnabled
+import app.marlboroadvance.mpvex.ui.utils.screenEnterFromLeft
+import app.marlboroadvance.mpvex.ui.utils.screenEnterFromRight
+import app.marlboroadvance.mpvex.ui.utils.screenExitToLeft
+import app.marlboroadvance.mpvex.ui.utils.screenExitToRight
 import androidx.compose.runtime.collectAsState
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
@@ -171,8 +170,6 @@ object MainScreen : Screen {
     val tabStateHolder = rememberSaveableStateHolder()
 
     val context = LocalContext.current
-    val density = LocalDensity.current
-
     // Classic 外壳状态：底部导航可见性 / 权限态。页面级持有，不再挂在 MainScreen 单例上。
     val classicChrome = remember { ClassicChromeState() }
 
@@ -228,63 +225,19 @@ object MainScreen : Screen {
         // 而这里收起的是**用户配置的永久隐藏**，两者语义不同，不该共用同一个常数。
         val fabBottomPadding = if (showNavBar) 80.dp else 0.dp
 
+        // 页签切换与「进详情页」共用一套转场参数（`ui/utils/ScreenTransition.kt`）：
+        // 原先这里是 48dp + 250ms 的另一套手感，来回切页签与进出页面能感觉到不一致。
+        val tabAnimationsEnabled = rememberSystemAnimationsEnabled()
         AnimatedContent(
           targetState = selectedTab,
           transitionSpec = {
-            // Material 3 Expressive slide-in-fade animation (like Google Phone app)
-            val slideDistance = with(density) { 48.dp.roundToPx() }
-            val animationDuration = 250
-            
+            // 方向按页签先后决定：往后翻从右侧进，往前翻从左侧进。
             if (targetState > initialState) {
-              // Moving forward: slide in from right with fade
-              (slideInHorizontally(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                ),
-                initialOffsetX = { slideDistance }
-              ) + fadeIn(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                )
-              )) togetherWith (slideOutHorizontally(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                ),
-                targetOffsetX = { -slideDistance }
-              ) + fadeOut(
-                animationSpec = tween(
-                  durationMillis = animationDuration / 2,
-                  easing = FastOutSlowInEasing
-                )
-              ))
+              screenEnterFromRight(tabAnimationsEnabled) togetherWith
+                screenExitToLeft(tabAnimationsEnabled)
             } else {
-              // Moving backward: slide in from left with fade
-              (slideInHorizontally(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                ),
-                initialOffsetX = { -slideDistance }
-              ) + fadeIn(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                )
-              )) togetherWith (slideOutHorizontally(
-                animationSpec = tween(
-                  durationMillis = animationDuration,
-                  easing = FastOutSlowInEasing
-                ),
-                targetOffsetX = { slideDistance }
-              ) + fadeOut(
-                animationSpec = tween(
-                  durationMillis = animationDuration / 2,
-                  easing = FastOutSlowInEasing
-                )
-              ))
+              screenEnterFromLeft(tabAnimationsEnabled) togetherWith
+                screenExitToRight(tabAnimationsEnabled)
             }
           },
           label = "tab_animation"
