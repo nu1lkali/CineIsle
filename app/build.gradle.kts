@@ -4910,7 +4910,14 @@ android {
     //    用 `Box(fillMaxSize)` + `Alignment.CenterStart/CenterEnd` 定位，位置用量换算等价
     //    （原 top=32/bottom=48 双锚居中 ⇒ 居中后上移 8dp）。控件层内不再有滑块节点，
     //    `createRefs()` 里对应的两个 ref 同时删除。
-    versionCode = 4042
+    // versionCode 4043（versionName 仍为 1.6.99，修复轮不涨名）：4042 的滑块轨道变**实心黑**。
+    //    根因：`VerticalSlider` 的未填充轨道用 `colorScheme.background` 作底色 —— 深色/AMOLED 主题下
+    //    该色为深色或纯黑，是不透明实色。此前滑块被控件层压住，未填充区没有完整露出，
+    //    4042 抽成独立浮层后整条轨道完整可见，黑底才暴露。
+    //    改法：未填充轨道改为 `onSurface` 10% 透明的玻璃底 —— 深色主题下是白色低透明度、
+    //    浅色主题下是深色低透明度，两种主题都不会出现实心黑，1dp `outlineVariant` 描边保留，
+    //    「空心」轮廓不丢。已填充段（`tertiary`）与溢出段（`errorContainer`）配色未动。
+    versionCode = 4043
     versionName = "1.6.99"
 
     vectorDrawables {

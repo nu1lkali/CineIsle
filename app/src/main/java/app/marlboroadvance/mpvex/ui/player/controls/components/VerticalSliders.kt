@@ -63,7 +63,7 @@ fun VerticalSlider(
         .height(120.dp)
         .aspectRatio(0.2f)
         .clip(RoundedCornerShape(16.dp))
-        .background(MaterialTheme.colorScheme.background)
+        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
         .border(
           width = 1.dp,
           color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
@@ -108,7 +108,7 @@ fun VerticalSlider(
         .height(120.dp)
         .aspectRatio(0.2f)
         .clip(RoundedCornerShape(16.dp))
-        .background(MaterialTheme.colorScheme.background)
+        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
         .border(
           width = 1.dp,
           color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
