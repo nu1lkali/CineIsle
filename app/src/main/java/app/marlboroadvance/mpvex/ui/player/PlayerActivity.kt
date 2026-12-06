@@ -12,6 +12,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import app.marlboroadvance.mpvex.MainActivity
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.privacy.AppStartupCoordinator
 import app.marlboroadvance.mpvex.ui.player.danmaku.DanmakuOverlay
 import androidx.compose.runtime.collectAsState
@@ -59,6 +60,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.marlboroadvance.mpvex.database.entities.PlaybackStateEntity
 import app.marlboroadvance.mpvex.databinding.PlayerLayoutBinding
@@ -506,6 +508,23 @@ open class PlayerActivity :
   private var startupWatchJob: Job? = null
   private var isUserFinishing = false
   private var isManualBackgroundPlayback = false // Track manual background playback trigger
+
+  /**
+   * 进过小窗、且还没有被判定成「展开回全屏」。
+   *
+   * 用途：区分离开小窗的两种去向。**小窗被关掉**（点了小窗上的叉）必须结束整个播放会话，
+   * 否则画面没了、播放却留在前台服务与媒体通知里，从通知栏还能继续播；**展开回全屏**则是
+   * 正常离开，交还给原有的后台播放逻辑。
+   *
+   * ⚠️ 不能只靠「退出小窗后有没有紧跟一次 `onResume`」来区分：部分 ROM 在关闭小窗的
+   * 过渡动画里也会给一次瞬时 `onResume`，按那条判据会把「关掉」误判成「展开」，
+   * 于是清理逻辑整段不执行（v4038 真机就是这样漏的）。真正稳的判据是**终态**：
+   * 等状态稳定下来，看活动是不是真的回到了前台（`RESUMED`）。见 [settlePipExit]。
+   */
+  private var pipEntered = false
+
+  /** 已收到「退出小窗」，正在等终态判定（防止 [settlePipExit] 重复执行）。 */
+  private var pipExitPending = false
   private var mpvInitialized = false // Track MPV initialization state
   /**
    * 首帧视频尺寸到达后只据此设一次方向；之后切集不再调用 [setOrientation]，
@@ -1165,6 +1184,9 @@ open class PlayerActivity :
 
     // Check if auto PIP is enabled - enter PIP mode instead of finishing
     if (playerPreferences.autoPiPOnNavigation.get() && isReady) {
+      // 返回键的语义是「退出播放页、回上一页」，所以这里**不打**自动回桌面的标记：
+      // 结果是进小窗 + 回到媒体详情页，小窗在详情页上继续播。
+      // 只有画中画键（用户明确要「去做别的」）才接管前台。
       pipHelper.enterPipMode()
       return
     }
@@ -1415,11 +1437,23 @@ open class PlayerActivity :
     if (playerPreferences.autoPiPOnNavigation.get() && isReady && !isFinishing) {
       pipHelper.enterPipMode()
     }
+    // 画面遮挡：这是最早能拿到的「用户要走了」信号，早于 onPause。
+    // 视频画面在 SurfaceView 的独立图层里，走的窗口标志不影响本机显示，小窗照常。
+    AppBackgroundBlurController.onUserLeaveHint(this)
   }
 
   @RequiresApi(Build.VERSION_CODES.P)
   override fun onDestroy() {
     Log.d(TAG, "PlayerActivity onDestroy")
+
+    // 兜底：有的 ROM 关掉小窗时直接把活动销毁，既不给「退出小窗」回调的终态时间，
+    // 也可能跳过后台播放那条判断（手动后台播放标记为真时 `stopService` 本来就不执行）。
+    // 只要「进过小窗 + 现在不在小窗态」，就说明小窗是被关掉的，清理必须在拆 mpv 之前做完 ——
+    // `stop` 之后 `time-pos` 读不到，续播位置就存不下来了。
+    if (pipEntered && !isInPictureInPictureMode) {
+      pipExitPending = true
+      settlePipExit("onDestroy")
+    }
 
     // 播放页退出：把 Window 从 HDR 色彩模式复位，别把系统亮度留在 HDR 区间。
     // 普通 SDR 播放不碰 Window（reset 内部判过 appliedHdr）。
@@ -1715,6 +1749,14 @@ open class PlayerActivity :
 
   override fun onStop() {
     runCatching {
+      // 小窗被「叉」掉：画面没了、活动也没回到前台，但多数 ROM 只走到 onStop（不 finish），
+      // 于是前台账单里还留着一个能继续播的会话。这里只**触发终态判定**，不在回调里直接下结论
+      // —— 关闭小窗的过渡里有的 ROM 还会给一次瞬时 onResume，按「有没有 onResume」判断会误判。
+      if (pipEntered && !isInPictureInPictureMode) {
+        pipExitPending = true
+        settlePipExit("onStop")
+      }
+
       pipHelper.onStop()
       if (!isFinishing && !isUserFinishing) {
         saveVideoPlaybackState(fileName)
@@ -1888,6 +1930,9 @@ open class PlayerActivity :
 
   override fun onResume() {
     super.onResume()
+    // ⚠️ 这里**不能**顺手清小窗标记。关闭小窗的过渡里有的 ROM 也会给一次瞬时 onResume，
+    // 在这条回调里清掉标记，等于把「小窗被关掉」永久判成「展开回全屏」——
+    // v4038 真机就是漏在这里。判定统一交给 [settlePipExit]（看终态，不看这一次回调）。
     updateVolume()
     // 诊断日志跟着「详细日志」开关走：这样用户在设置里改完开关、回到播放页就生效，
     // 不用重启应用。顺带把日志目录写进日志本身，省得还要翻代码找路径。
@@ -5499,7 +5544,21 @@ private fun cancelAutoplayCountdown() {
   ) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
 
+    if (isInPictureInPictureMode) {
+      pipEntered = true
+      pipExitPending = false
+      window?.decorView?.removeCallbacks(pipExitSettle)
+      Log.i(TAG, "pip entered")
+    } else if (pipEntered) {
+      // 退出小窗不在这里下结论：先登记，等状态稳定后再判（见 [settlePipExit]）。
+      pipExitPending = true
+      schedulePipExitSettle()
+    }
+
     pipHelper.onPictureInPictureModeChanged(isInPictureInPictureMode)
+
+    // 主动进小窗时回桌面：系统会把小窗之外的同任务页面（详情页）重新拉到前台
+    PipAutoHome.onPictureInPictureModeChanged(this, isInPictureInPictureMode)
 
     binding.controls.alpha = if (isInPictureInPictureMode) 0f else 1f
 
@@ -5512,6 +5571,79 @@ private fun cancelAutoplayCountdown() {
     }.onFailure { e ->
       Log.e(TAG, "Error handling PiP mode change", e)
     }
+  }
+
+  /**
+   * 退出小窗后的终态判定入口（延时执行）。
+   *
+   * 退出小窗只有两种去向，而回调时序并不可靠：
+   * - **展开回全屏**：最终稳定在 `RESUMED`；
+   * - **关掉小窗**：最终停在 `STOPPED` / `FINISHING`（有的 ROM 中间还会插一次瞬时 `onResume`）。
+   *
+   * 所以判据只能是「延后一段时间看它停在哪儿」，而不是「退出后有没有来过 `onResume`」。
+   */
+  private val pipExitSettle =
+    Runnable {
+      settlePipExit("delayed")
+    }
+
+  private fun schedulePipExitSettle() {
+    val decor = window?.decorView ?: return
+    decor.removeCallbacks(pipExitSettle)
+    decor.postDelayed(pipExitSettle, PIP_EXIT_SETTLE_MS)
+  }
+
+  /**
+   * 判定离开小窗后的去向，必要时结束播放会话。
+   *
+   * @param trigger 触发来源（`delayed` / `onStop` / `onDestroy`），只用于日志定位。
+   */
+  private fun settlePipExit(trigger: String) {
+    if (!pipExitPending) return
+    pipExitPending = false
+
+    // 还在小窗里（息屏、被其他全屏应用盖住）：小窗仍由系统持有，不能动。
+    if (isInPictureInPictureMode) return
+
+    // 活动正在销毁：交给 [onDestroy] 里的同一套判定，这里先不动，
+    // 否则会和 `cleanupMPV()` 抢 mpv 句柄。
+    if (isDestroyed) return
+
+    val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    Log.i(TAG, "pip exit settled: trigger=$trigger resumed=$resumed finishing=$isFinishing")
+
+    if (resumed && !isFinishing) {
+      // 展开回全屏：此后是普通播放页，离开时按原有后台播放逻辑走。
+      pipEntered = false
+      return
+    }
+
+    endPipSession()
+  }
+
+  /**
+   * 结束「因小窗被关掉」而残留的播放会话。
+   *
+   * 四件事缺一，通知栏就会留下一个点一下能继续播的会话：落续播位置 → 停播放 →
+   * 退前台服务（顺带撤通知）→ 撤媒体会话。最后 `finish()` 让播放页一起退出，
+   * 与「用户亲手退出播放页」等价 —— 否则下次从最近任务进来会看到一个停住的播放页。
+   *
+   * ⚠️ 顺序不可调换：`PlayerLib.command("stop")` 之后 `time-pos` 读不到（JNI 返回 null），
+   * 而进小窗时那次 `onPause` 走的是 `isInPictureInPictureMode == true` 分支，本来就跳过保存。
+   */
+  private fun endPipSession() {
+    pipEntered = false
+    pipExitPending = false
+    isUserFinishing = true
+    Log.i(TAG, "pip window closed: ending playback session")
+
+    runCatching { saveVideoPlaybackState(fileName, isSync = true) }
+    runCatching { viewModel.pause() }
+    runCatching { PlayerLib.command("stop") }
+    // 无条件调用：服务可能「已启动但还没绑定完」，按 `serviceBound` 判会把通知留在那儿。
+    runCatching { endBackgroundPlayback() }
+    runCatching { releaseMediaSession() }
+    runCatching { finish() }
   }
 
   /**
@@ -5553,6 +5685,9 @@ private fun cancelAutoplayCountdown() {
 
     binding.controls.alpha = 0f
 
+    // 用户主动点小窗键：进小窗后要回桌面（否则会停在本任务里的详情页）。
+    // 自动小窗（Home / 上划）不打这个标记，见 `PipAutoHome` 的说明。
+    PipAutoHome.markManualEntry(this)
     pipHelper.enterPipMode()
   }
 
@@ -6849,6 +6984,15 @@ private fun cancelAutoplayCountdown() {
      * 又不至于让用户看着「退出应用」明显卡顿。
      */
     private const val SAVE_JOIN_BUDGET_MS = 500L
+
+    /**
+     * 退出小窗后等「终态稳定」的时长（毫秒）。
+     *
+     * 展开回全屏要等系统把活动真正 resume 起来（小窗放大动画 + 配置变更重建），
+     * 关闭小窗则要等过渡动画走完、活动停止。取 700ms：短到用户察觉不到清理延迟，
+     * 又长到足以让上面两种去向停在各自稳定的状态上 —— 判据只看这个终态，不看中间的回调顺序。
+     */
+    private const val PIP_EXIT_SETTLE_MS = 700L
 
     /**
      * 等 mpv 进入 idle 的上限（毫秒）（清单 #20）。

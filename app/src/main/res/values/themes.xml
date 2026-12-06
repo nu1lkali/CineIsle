@@ -1,7 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.mpvex" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
+    <!--
+      状态栏底色恒为透明（沉浸式）。
+
+      为什么写在主题里而不是只靠运行时 `enableEdgeToEdge`：
+      窗口在「从最近任务返回 / Activity 重建 / 清窗口标志」之后会重新走一次属性下发，
+      那一刻系统取的是**主题**里的值。主题里没有这一项时，露出来的就是平台默认色
+      （浅色主题接近主题底色）—— 用户看到的就是「顶部先是一层主题色，然后才变沉浸式」。
+      把透明写进主题之后，任何一次 re-attach 之后的第一帧就是沉浸式。
+    -->
+    <style name="Theme.mpvex" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
 
     <!--
       视界流是全屏黑底页面。用 DayNight 的默认底色时，浅色模式下窗口底色是浅的 ——

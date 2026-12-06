@@ -9,9 +9,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +63,9 @@ import app.marlboroadvance.mpvex.preferences.AppearancePreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
+import app.marlboroadvance.mpvex.ui.utils.enableTransparentSystemBars
+import app.marlboroadvance.mpvex.ui.utils.syncSystemBarIconAppearance
 import app.marlboroadvance.mpvex.utils.media.HttpUtils
 import app.marlboroadvance.mpvex.utils.media.MediaInfoOps
 import kotlinx.coroutines.Dispatchers
@@ -79,21 +79,32 @@ class MediaInfoActivity : ComponentActivity() {
   private val TAG = "MediaInfoActivity"
   private val currentIntent = mutableStateOf<Intent?>(null)
 
+  /**
+   * 用户即将离开（上划 / Home）：这是最早能拿到的离开信号，先盖住再让系统做动画。
+   * 详见 `privacy/AppBackgroundBlurController`。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     currentIntent.value = intent
+
+    // 系统栏口径见 `ui/utils/SystemBars.kt`：底色透明写进主题，运行时只切图标明暗。
+    // 早前这里在组合体里设白色 statusBar 底色，浅色主题下是一条不透明色带 ——
+    // 从最近任务回来时会先露出它，再被内容盖住（用户报的「顶部先闪主题色」）。
+    enableTransparentSystemBars()
 
     setContent {
       val dark by appearancePreferences.darkMode.collectAsState()
       val isSystemInDarkTheme = isSystemInDarkTheme()
       val isDarkMode = dark == DarkMode.Dark || (dark == DarkMode.System && isSystemInDarkTheme)
 
-      enableEdgeToEdge(
-        SystemBarStyle.auto(
-          lightScrim = Color.White.toArgb(),
-          darkScrim = Color.Transparent.toArgb(),
-        ) { isDarkMode },
-      )
+      LaunchedEffect(isDarkMode) {
+        syncSystemBarIconAppearance(isDarkMode)
+      }
 
       MpvexTheme {
         Surface {

@@ -53,6 +53,7 @@ import app.marlboroadvance.mpvex.domain.dislike.DislikeRepository
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
 import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1342,6 +1343,15 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
   }
 
   // ══════════════════ 生命周期 ══════════════════
+
+  /**
+   * 用户即将离开（上划 / Home）：最早的离开信号，先盖住再让系统做动画。
+   * 详见 `privacy/AppBackgroundBlurController`。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
+  }
 
   override fun onPause() {
     super.onPause()

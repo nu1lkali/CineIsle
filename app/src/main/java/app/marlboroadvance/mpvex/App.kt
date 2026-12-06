@@ -11,7 +11,7 @@ import app.marlboroadvance.mpvex.presentation.crash.CrashActivity
 import app.marlboroadvance.mpvex.presentation.crash.CrashReporter
 import app.marlboroadvance.mpvex.presentation.crash.GlobalExceptionHandler
 import app.marlboroadvance.mpvex.privacy.AppStartupCoordinator
-import app.marlboroadvance.mpvex.privacy.RecentsPrivacy
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.utils.media.MediaLibraryEvents
 import `is`.xyz.mpv.FastThumbnails
 import kotlinx.coroutines.CoroutineScope
@@ -114,8 +114,8 @@ class App : Application() {
     // ── 任务视图隐私 ──
     // 只读写本机窗口标志与系统开关，不联网、不读用户文件，因此留在门禁之前。
     // 装成 Application 级生命周期回调，一次覆盖全部 Activity（含图标别名与播放器）。
-    RecentsPrivacy.install(this, privacyPreferences)
-    trace("recents privacy installed")
+    AppBackgroundBlurController.install(this, privacyPreferences)
+    trace("background blur controller installed")
 
     // ── 隐私门禁 ──
     // 从这里往后的一切（崩溃上报、原生库、媒体扫描、凭据升级、字幕迁移…）都

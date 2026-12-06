@@ -107,7 +107,7 @@ import app.marlboroadvance.mpvex.preferences.GridTitleLines
 import app.marlboroadvance.mpvex.preferences.PhotoSlideshowInterval
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.preferences.PrivacyPreferences
-import app.marlboroadvance.mpvex.privacy.RecentsPrivacy
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.ui.browser.emby.discover.SimilarAlgorithm
@@ -1617,13 +1617,13 @@ object PreferencesScreen : Screen {
                 onValueChange = { enabled ->
                   privacyPreferences.hideInRecents.set(enabled)
                   // 立即对当前页面生效：Android 13+ 的系统开关不等下一次 onResume
-                  if (context is Activity) RecentsPrivacy.sync(context, privacyPreferences)
+                  if (context is Activity) AppBackgroundBlurController.sync(context, privacyPreferences)
                 },
                 modifier = Modifier.settingsAnchor("任务视图隐藏内容"),
                 title = { Text(text = "任务视图隐藏内容", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 summary = {
                   Text(
-                    text = "最近任务中不显示页面画面；应用内截图、投屏与画中画不受影响",
+                    text = "离开应用的一瞬间画面即模糊，最近任务里看不到真实内容；不影响应用内截图、画中画与后台播放",
                     color = MaterialTheme.colorScheme.outline,
                   )
                 },

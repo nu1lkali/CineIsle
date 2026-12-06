@@ -53,6 +53,7 @@ import app.marlboroadvance.mpvex.preferences.GsyRenderKind
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.SubtitleJustification
 import app.marlboroadvance.mpvex.preferences.SubtitlesPreferences
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.domain.dislike.DislikeKey
 import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.ui.player.danmaku.DanmakuOverlay
@@ -2080,7 +2081,10 @@ class GsyPlayerActivity : ComponentActivity() {
     player?.setPipMode(true)
     fullscreenPlayer?.takeIf { it !== player }?.setPipMode(true)
 
+    // 用户主动点小窗键：进小窗后要回桌面（否则会停在本任务里的详情页）
+    PipAutoHome.markManualEntry(this)
     if (!helper.enter()) {
+      PipAutoHome.clearManualEntry(this)
       // 进小窗失败（极少数机型）：把控件还原回来，别让页面停在无控件状态
       player?.setPipMode(false)
       fullscreenPlayer?.takeIf { it !== player }?.setPipMode(false)
@@ -2512,9 +2516,20 @@ class GsyPlayerActivity : ComponentActivity() {
   ) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     pipHelper?.onPictureInPictureModeChanged(isInPictureInPictureMode)
+    // 主动进小窗时回桌面：系统会把小窗之外的同任务页面（详情页）重新拉到前台
+    PipAutoHome.onPictureInPictureModeChanged(this, isInPictureInPictureMode)
     // 小窗里只留画面：两棵视图树（竖屏实例 + 全屏克隆实例）都要收控件
     player?.setPipMode(isInPictureInPictureMode)
     fullscreenPlayer?.takeIf { it !== player }?.setPipMode(isInPictureInPictureMode)
+  }
+
+  /**
+   * 用户即将离开（上划 / Home）：最早的离开信号，先盖住再让系统做动画。
+   * 详见 `privacy/AppBackgroundBlurController`。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
   }
 
   override fun onDestroy() {

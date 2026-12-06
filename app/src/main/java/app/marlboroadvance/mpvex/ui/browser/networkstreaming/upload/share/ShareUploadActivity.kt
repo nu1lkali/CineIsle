@@ -5,9 +5,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -64,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,6 +88,9 @@ import app.marlboroadvance.mpvex.ui.browser.networkstreaming.upload.preview.Prev
 import app.marlboroadvance.mpvex.ui.browser.networkstreaming.upload.preview.previewKindOf
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
+import app.marlboroadvance.mpvex.ui.utils.enableTransparentSystemBars
+import app.marlboroadvance.mpvex.ui.utils.syncSystemBarIconAppearance
 import app.marlboroadvance.mpvex.utils.media.MediaFormatUtils
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -131,10 +131,22 @@ class ShareUploadActivity : ComponentActivity(), KoinComponent {
   /** 上传是否在进行中 —— 只用来决定「返回键是退到后台还是关页面」 */
   private val uploadRunning = mutableStateOf(false)
 
+  /**
+   * 用户即将离开（上划 / Home）：最早的离开信号，先盖住再让系统做动画。
+   * 上传本身在后台继续，遮挡只作用于视图层。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    // ⚠️ 立刻解析：见类注释第 1 条
+    // 立即解析：见类注释第 1 条
     sharedMedia.value = SharedUploadIntent.parse(this, intent)
+
+    // 系统栏口径见 `ui/utils/SystemBars.kt`
+    enableTransparentSystemBars()
 
     onBackPressedDispatcher.addCallback(
       this,
@@ -160,12 +172,9 @@ class ShareUploadActivity : ComponentActivity(), KoinComponent {
       val systemDark = isSystemInDarkTheme()
       val isDark = dark == DarkMode.Dark || (dark == DarkMode.System && systemDark)
 
-      enableEdgeToEdge(
-        SystemBarStyle.auto(
-          lightScrim = Color.White.toArgb(),
-          darkScrim = Color.Transparent.toArgb(),
-        ) { isDark },
-      )
+      LaunchedEffect(isDark) {
+        syncSystemBarIconAppearance(isDark)
+      }
 
       MpvexTheme {
         ShareUploadScreen(

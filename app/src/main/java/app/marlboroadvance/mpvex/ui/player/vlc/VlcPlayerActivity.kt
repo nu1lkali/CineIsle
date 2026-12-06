@@ -116,9 +116,11 @@ import app.marlboroadvance.mpvex.preferences.AudioPreferences
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.VlcPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.presentation.components.PlayerSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
 import app.marlboroadvance.mpvex.ui.player.AudioRouteWatcher
+import app.marlboroadvance.mpvex.ui.player.PipAutoHome
 import app.marlboroadvance.mpvex.ui.player.SleepTimerController
 import app.marlboroadvance.mpvex.ui.player.SleepTimerState
 import app.marlboroadvance.mpvex.ui.player.TrackNode
@@ -300,6 +302,15 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
     }
   }
 
+  /**
+   * 用户即将离开（上划 / Home）：最早的离开信号，先盖住再让系统做动画。
+   * 详见 `privacy/AppBackgroundBlurController`。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
+  }
+
   override fun onStop() {
     super.onStop()
     if (pickerOpen) return
@@ -322,6 +333,8 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     enteringPip = isInPictureInPictureMode
     controlsVisible.value = !isInPictureInPictureMode
+    // 主动进小窗时回桌面：系统会把小窗之外的同任务页面（详情页）重新拉到前台
+    PipAutoHome.onPictureInPictureModeChanged(this, isInPictureInPictureMode)
   }
 
   private fun onSurfaceReady(layout: VLCVideoLayout) {
@@ -843,8 +856,13 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
       .setAspectRatio(Rational(16, 9))
       .build()
     enteringPip = true
+    // 用户主动点小窗键：进小窗后要回桌面（否则会停在本任务里的详情页）
+    PipAutoHome.markManualEntry(this)
     val ok = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
-    if (!ok) enteringPip = false
+    if (!ok) {
+      enteringPip = false
+      PipAutoHome.clearManualEntry(this)
+    }
   }
 
   private fun startEmbyReporting(source: Intent) {

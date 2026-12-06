@@ -5,9 +5,7 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -52,7 +50,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -68,6 +65,7 @@ import androidx.navigation3.ui.NavDisplay
 import app.marlboroadvance.mpvex.preferences.AppearancePreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.Screen
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.privacy.AppStartupCoordinator
 import app.marlboroadvance.mpvex.privacy.PrivacyConsentScreen
 import app.marlboroadvance.mpvex.repository.NetworkRepository
@@ -84,6 +82,7 @@ import app.marlboroadvance.mpvex.ui.preferences.AppIconManager
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.enableTransparentSystemBars
 import app.marlboroadvance.mpvex.ui.utils.predictiveBackEnter
 import app.marlboroadvance.mpvex.ui.utils.predictiveBackExit
 import app.marlboroadvance.mpvex.ui.utils.rememberSystemAnimationsEnabled
@@ -91,6 +90,7 @@ import app.marlboroadvance.mpvex.ui.utils.screenEnterFromLeft
 import app.marlboroadvance.mpvex.ui.utils.screenEnterFromRight
 import app.marlboroadvance.mpvex.ui.utils.screenExitToLeft
 import app.marlboroadvance.mpvex.ui.utils.screenExitToRight
+import app.marlboroadvance.mpvex.ui.utils.syncSystemBarIconAppearance
 import app.marlboroadvance.mpvex.utils.permission.PermissionUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -233,7 +233,24 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    
+
+    // ── 边到边 / 系统栏：只做一次，且不做任何着色 ──
+    //
+    // ⚠️ 这段必须在 `setContent` 之前、且**不能**放进组合体里。
+    //
+    // v4033 及之前它写在 `setContent { ... }` 的组合体内，并且把浅色主题的状态栏底色
+    // 设成了白色（`lightScrim = Color.White`）。两个后果叠在一起，就是用户报的
+    // 「从最近任务回来时顶部先显示一层主题色，然后才变成沉浸式」：
+    //
+    // 1. 组合体在每次重排时都会重新调用它 ⇒ 每次都改写窗口的 `statusBarColor`
+    //    并让系统重新走一次外观下发；
+    // 2. 白色本身就是一条**不透明色带**，页面内容顶不到物理边缘；窗口一旦因为
+    //    别的原因（例如清 `FLAG_SECURE`）重新布局，那一帧先露出来的就是这条色带。
+    //
+    // 现在：底色由主题决定（`themes.xml` 里 `android:statusBarColor = transparent`），
+    // 运行时只负责图标明暗（见下方 `LaunchedEffect`）—— 任何时刻都不会出现色块。
+    enableTransparentSystemBars()
+
     PermissionUtils.setMediaAccessLauncher(mediaAccessLauncher)
 
     // Register proxy lifecycle observer for network streaming
@@ -244,12 +261,16 @@ class MainActivity : ComponentActivity() {
       val dark by appearancePreferences.darkMode.collectAsState()
       val isSystemInDarkTheme = isSystemInDarkTheme()
       val isDarkMode = dark == DarkMode.Dark || (dark == DarkMode.System && isSystemInDarkTheme)
-      enableEdgeToEdge(
-        SystemBarStyle.auto(
-          lightScrim = Color.White.toArgb(),
-          darkScrim = Color.Transparent.toArgb(),
-        ) { isDarkMode },
-      )
+
+      // 系统栏**只切图标明暗，不碰颜色**。
+      //
+      // 用应用自己的深浅色而不是系统的：用户可以在设置里把应用单独设成深色，
+      // 而系统仍是浅色 —— 那时白色图标会在浅色页面上消失。
+      // 依赖里只放 `isDarkMode`：回到前台、页面重组都不会重复下发，
+      // 也就不会有多余的窗口外观变更（那是状态栏跳变的另一个来源）。
+      LaunchedEffect(isDarkMode) {
+        syncSystemBarIconAppearance(isDarkMode)
+      }
 
       // 隐私门禁：判定结果在 Application.onCreate 里就已经落定（同步读 prefs），
       // 这里只是订阅它的变化 —— 用户点「同意并继续」或「撤回授权」会切换这个值，
@@ -349,6 +370,15 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  /**
+   * 用户即将离开（上划 / Home）：最早的离开信号，先盖住再让系统做动画。
+   * 详见 `privacy/AppBackgroundBlurController`。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
   }
 
   override fun onDestroy() {

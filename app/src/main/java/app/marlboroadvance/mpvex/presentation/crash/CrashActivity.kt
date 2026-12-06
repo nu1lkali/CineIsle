@@ -7,9 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
@@ -60,9 +57,12 @@ import app.marlboroadvance.mpvex.BuildConfig
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.preferences.AppearancePreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
+import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import app.marlboroadvance.mpvex.ui.theme.spacing
+import app.marlboroadvance.mpvex.ui.utils.enableTransparentSystemBars
+import app.marlboroadvance.mpvex.ui.utils.syncSystemBarIconAppearance
 import `is`.xyz.mpv.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,23 +76,32 @@ class CrashActivity : ComponentActivity() {
   private val clipboardManager by lazy { getSystemService(CLIPBOARD_SERVICE) as ClipboardManager }
   private var logcat: String = ""
 
+  /**
+   * 与其它页面同一口径：用户即将离开时先盖住，再让系统做动画。
+   * 崩溃页内容不敏感，但统一接入才不会留下「新增页面忘记接」的口子。
+   */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    AppBackgroundBlurController.onUserLeaveHint(this)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // 系统栏口径见 `ui/utils/SystemBars.kt`：底色透明由主题负责，运行时只切图标明暗。
+    enableTransparentSystemBars()
     // 收集 logcat 可能在某些 ROM 上抛异常；必须包住，否则 CrashActivity 自身会再崩，
     // 陷入「崩溃→重启 CrashActivity→再崩」的白屏死循环，真正的错误永远看不到。
     lifecycle.coroutineScope.launch {
       logcat = runCatching { collectLogcat() }.getOrDefault("")
     }
     setContent {
-      // 直接在 composable 作用域算出深色布尔值，再传给 SystemBarStyle 的普通 lambda，
+      // 直接在 composable 作用域算出深色布尔值，再据此切图标明暗，
       // 不依赖 Koin 注入的 AppearancePreferences，让崩溃页在最坏情况下也能稳定渲染。
+      // 系统栏口径见 `ui/utils/SystemBars.kt`：底色透明由主题负责，这里只切图标。
       val isDark = isSystemInDarkTheme()
-      enableEdgeToEdge(
-        SystemBarStyle.auto(
-          lightScrim = Color.White.toArgb(),
-          darkScrim = Color.Transparent.toArgb(),
-        ) { isDark },
-      )
+      LaunchedEffect(isDark) {
+        syncSystemBarIconAppearance(isDark)
+      }
       MpvexTheme {
         CrashScreen(intent.getStringExtra("exception") ?: "")
       }

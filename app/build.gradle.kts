@@ -4798,7 +4798,87 @@ android {
     //       读数是关键帧位置（GOP 5 秒时就是「40 与 45 横跳」的主因）。ViewModel 新增
     //       `scrubTargetSec`，scrubTo 写入、commitScrubSeek 后等读数追到目标 ±2 秒再交还
     //       （最多 3 秒兜底）；PlayerControls 用 `scrubTarget ?: precisePosition`。
-    versionCode = 4033
+    // versionCode 4034（versionName 仍为 1.6.99，修复轮不涨名）：任务视图隐私从「事后
+    //    置窗口标志」改成「离开瞬间主动遮挡」，并修掉它带来的状态栏跳变。
+    //    ① 触发点从 `onStop` 提前到 `onPause`：上划动画从应用还是前台时就开始逐帧取
+    //       窗口实时画面，`onStop` 太晚，动画前段一直露着真实内容。
+    //    ② 手段换成视图层：Android 12+ 给 DecorView 上 `RenderEffect` 高斯模糊（26dp）
+    //       再压一层 24% 主题底色；12 以下退回不透明遮挡。两者都不碰窗口标志 ⇒ 回前台
+    //       撤掉它只是「一帧重绘」，不再触发 relayout + 缓冲区重分配（那正是「顶部先闪
+    //       一层主题色再变沉浸式」的来源）。
+    //    ③ 画面在 `SurfaceView` 独立图层里的页面（播放器 / 视界流）应用侧盖不住，
+    //       这一段仍走 `FLAG_SECURE`，但同样提前到 `onPause`，并排除画中画
+    //       （`isInPictureInPictureMode`），小窗与后台播放不受影响。
+    //    ④ 状态栏：`enableEdgeToEdge` 从组合体挪到 `onCreate` 只调一次并用默认的全透明，
+    //       主题里补 `android:statusBarColor = transparent`；图标明暗改由
+    //       `LaunchedEffect(isDarkMode)` 单独下发。窗口任何一次 re-attach 之后的第一帧
+    //       都是沉浸式，不再有色带。
+    // versionCode 4035（versionName 仍为 1.6.99，修复轮不涨名）：4034 的模糊「太慢」——
+    //    用户对比另一个应用：那边划上一点点就糊了，这边要完全划上去才糊。根因是触发点还
+    //    在 `onPause`：上划进最近任务是系统手势，手指落在底部手势区，事件由桌面接管，应用
+    //    一个触摸事件都收不到；而系统在启动上划动画的同一帧才把焦点交给桌面，`onPause`
+    //    则要等松手落位。现在改为**窗口失焦即遮挡**（`ViewTreeObserver` 焦点监听），提前
+    //    整整一个手势，松手回来立刻恢复。为免误伤，失焦要过滤四类：正在销毁 / 转屏重建、
+    //    画中画、分屏自由窗口（焦点跑到另一侧时本窗口仍在屏幕上）、以及「本窗口内刚有
+    //    抬手或按键」——对话框、底部弹层、下拉菜单都是独立窗口，弹出会抢焦点，而它们几乎
+    //    都由刚落下的那一下点击触发，上划手势则不产生本窗口任何输入事件。`onPause` /
+    //    `onStop` 保留为兜底；播放页仍走 `FLAG_SECURE`（SurfaceView 独立图层盖不住），
+    //    按键过滤正是为了音量浮层那一下不来回加/清窗口标志闪黑。
+    // versionCode 4036（versionName 仍为 1.6.99，修复轮不涨名）：4035 的失焦触发在真机上
+    //    仍不够快，重写为独立控制器 `privacy/AppBackgroundBlurController`（状态机
+    //    NORMAL / GESTURE_POSSIBLE / BLUR_ACTIVE / BACKGROUND / RESTORING）。
+    //    ① 新增 `onUserLeaveHint` 作为**最早**触发点：系统在判定「用户要走了」的瞬间下发，
+    //       早于 `onPause`；本项目播放页的自动小窗就挂在这条回调上（小窗动画要跟手势走），
+    //       可作「它落得很早」的旁证。主页 / 三个播放页 / 视界流 / 媒体信息 / 分享上传
+    //       共 7 个入口各加一行转发。该回调只覆盖「用户主动离开」，不覆盖应用内跳转，
+    //       所以不会误伤正常导航。
+    //    ② 焦点改为双路：`ViewTreeObserver` 监听 + `Window.Callback.onWindowFocusChanged`
+    //       转发，任一路在就一定能看见失焦；两条都到也只会动手一次（幂等）。
+    //    ③ 去掉遮挡层的淡入动画：手势里多一帧渐变就是多一帧暴露，触发当帧即满 alpha。
+    //    ④ 遮挡层在 `onResume` 预挂（alpha=0、不可点击、不参与无障碍），触发时只翻 alpha，
+    //       省掉一次 `addView` 的 measure/layout；`hasVideoSurface` 结果按次缓存。
+    //    ⑤ 进小窗时（`onPause` 且 `isInPictureInPictureMode`）改为 `reveal`，小窗不会被糊。
+    //    ⑥ 加 `AppBlur` 打点日志（leaveHint / focusLost / obscure），真机上可用
+    //       `adb logcat -s AppBlur` 直接看出是哪个信号先到。
+    // versionCode 4037（versionName 仍为 1.6.99，修复轮不涨名）：4036 只确认了「重点页面」，
+    //    这一版把最早信号补到全部 Activity —— 清单里共 8 个 Activity（主页 + 播放器三内核 +
+    //    视界流 + 媒体信息 + 分享上传 + 崩溃页），外加 8 个图标别名共用 `MainActivity`，
+    //    因此 8 处 `onUserLeaveHint` 转发即覆盖整个应用（应用内所有页都是 MainActivity 里的
+    //    Compose 目的地，跟着同一个窗口走）。焦点与 `onPause` 两条本来就挂在 Application 上，
+    //    无需逐页接入；漏接的页面只是少了最早那一档，不会没有保护。
+    // versionCode 4038（versionName 仍为 1.6.99，修复轮不涨名）：主动进小窗后自动回桌面。
+    //    用户报「进画中画后除小窗外面还停在媒体详情页，要手动按 Home」。根因是系统的既定
+    //    行为：进小窗时把该 Activity 挪进 pinned 任务，同一任务里它下面的页面（本项目的
+    //    媒体详情页，Compose 目的地都在 MainActivity 里）重新回到前台。
+    //    ① 新增 `ui/player/PipAutoHome`：在 `onPictureInPictureModeChanged(true)` 里把桌面
+    //       拉到前台。用 `ACTION_MAIN` + `CATEGORY_HOME` 而不是 `moveTaskToBack` —— 后者只
+    //       作用于调用者自己那个 pinned 任务，退不掉下面装着详情页的任务。
+    //    ② 只接管**用户主动点画中画键**这一条路径（mpv / GSY / VLC 三处）。系统自动小窗
+    //       （`setAutoEnterEnabled`：按 Home、上划）不打标记 —— 否则「上划看最近任务」会被
+    //       改成「直接跳回桌面」；「开着返回键进小窗」时的返回键同样不打标记，它的语义是
+    //       「退出播放页、回上一页」，进小窗后应当停在媒体详情页。
+    //    ③ 标记带 3 秒寿命并在退出小窗时清除：`enterPictureInPictureMode` 失败不会有回调，
+    //       不能让残留标记落到下一次自动小窗上。
+    //    ④ 延时 200ms 再切桌面：等小窗收缩动画走完，半途切走会让入场闪一下。
+    //    ⑤ 顺手补「关小窗」的会话清理（v4038 实现，**真机未通过**，v4039 重做）。
+    //    只动任务栈、前台窗口与退出路径的清理，播放/进度/遥控键/小窗窗口都不受影响。
+    // versionCode 4039（versionName 仍为 1.6.99，修复轮不涨名）：4038 的关小窗清理没生效。
+    //    现象：叉掉小窗后画面消失，播放会话仍在，状态栏媒体通知可点开继续播。
+    //    根因（顺序判据不可靠）：4038 用「退出小窗后有没有紧跟一次 `onResume`」区分
+    //    「展开回全屏」与「叉掉」，并在 `onResume` 里清标记。真机上关闭小窗的过渡动画
+    //    也会给一次瞬时 `onResume`（此时 `isInPictureInPictureMode` 已是 false），
+    //    标记被提前清掉 ⇒ `onStop` 里的清理条件永远不成立，整段逻辑空转。
+    //    改法：只判**终态**，不判回调顺序。
+    //    ① `pipEntered`：进过小窗就置位，只在「判定为展开」或「会话已结束」时清掉；
+    //    ② 收到退出小窗（或 `onStop` 发现已不在小窗态）时只登记 `pipExitPending`，
+    //       延时 700ms 由 `settlePipExit()` 看活动最终停在哪：`RESUMED` = 展开（放行），
+    //       否则 = 关掉（清理）。瞬时 `onResume` 影响不了这个判定；
+    //    ③ `onDestroy` 兜底再判一次（有的 ROM 直接销毁活动，不给终态时间）；
+    //    ④ `endPipSession()`：落续播位置（`stop` 之后 `time-pos` 读不到）→ 停播放 →
+    //       **无条件** `endBackgroundPlayback()`（按 `serviceBound` 判会漏掉「已启动未绑定」）
+    //       → 撤媒体会话 → `finish()`，等价于用户亲手退出播放页；
+    //    ⑤ 息屏 / 被其他全屏应用盖住时仍在小窗态，判定直接放行，不误杀后台播放。
+    versionCode = 4039
     versionName = "1.6.99"
 
     vectorDrawables {
