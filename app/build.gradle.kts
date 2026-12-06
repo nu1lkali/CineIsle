@@ -4894,7 +4894,15 @@ android {
     //    ③ 两条都为 0 时看 `demuxer-cache-duration`：≥5 秒说明是缓存已满、不需要下载 ⇒
     //       `hold()` 保持读数；缓冲见底才是真的断流，才归零；
     //    ④ seek（位置跳 >3s、缓存末端后退 >1s）那一拍作废并重建基线，负增量不参与计算。
-    versionCode = 4040
+    // versionCode 4041（versionName 仍为 1.6.99，修复轮不涨名）：音量滑块被中央控件遮挡。
+    //    现象：竖滑调音量时滑块浮层只看得见一部分，右侧压在中央那排控件下面，
+    //    连播模式（中央那排更宽）时更明显。
+    //    根因：控件层是 `ConstraintLayout`，**绘制顺序 = 子项声明顺序**；滑块先于中央
+    //    控件声明，两者横向范围在竖屏下重叠 ⇒ 被后声明者覆盖。此版本
+    //    `constraintlayout-compose`（1.1.1）不响应 `Modifier.zIndex`，改层级只能调顺序。
+    //    改法：音量/亮度滑块移到 `ConstraintLayout` 最后一个子项，最后绘制，恒在控件之上。
+    //    约束、位置、进出动画、驻留时长、手势判定全部未动。
+    versionCode = 4041
     versionName = "1.6.99"
 
     vectorDrawables {
