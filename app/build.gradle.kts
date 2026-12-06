@@ -4902,7 +4902,15 @@ android {
     //    `constraintlayout-compose`（1.1.1）不响应 `Modifier.zIndex`，改层级只能调顺序。
     //    改法：音量/亮度滑块移到 `ConstraintLayout` 最后一个子项，最后绘制，恒在控件之上。
     //    约束、位置、进出动画、驻留时长、手势判定全部未动。
-    versionCode = 4041
+    // versionCode 4042（versionName 仍为 1.6.99，修复轮不涨名）：4041 的滑块**完全不显示**。
+    //    根因：滑块被留在控件层（`ConstraintLayout`）内部、只改了声明顺序 —— 该版本控件层
+    //    在运行时不再为这两个后置子项上屏（`performLayout` 虽按 measurables 顺序 place，
+    //    实际结果是不绘制）。方向没错（绘制顺序 = 组合顺序），错在把浮层留在控件层里。
+    //    改法：滑块抽成 `ConstraintLayout` 的**兄弟**浮层 —— 组合在控件层之后、
+    //    用 `Box(fillMaxSize)` + `Alignment.CenterStart/CenterEnd` 定位，位置用量换算等价
+    //    （原 top=32/bottom=48 双锚居中 ⇒ 居中后上移 8dp）。控件层内不再有滑块节点，
+    //    `createRefs()` 里对应的两个 ref 同时删除。
+    versionCode = 4042
     versionName = "1.6.99"
 
     vectorDrawables {

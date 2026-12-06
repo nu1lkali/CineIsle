@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -545,6 +546,16 @@ fun PlayerControls(
         derivedStateOf { configuration.orientation == ORIENTATION_PORTRAIT }
       }
 
+      // 手势滑块的状态在控件层之外也要用：滑块浮层是 ConstraintLayout 的**兄弟**
+      // （见本函数末尾「手势滑块浮层」段），所以在这里取，不在控件层的 lambda 里取。
+      val isBrightnessSliderShown by viewModel.isBrightnessSliderShown.collectAsState()
+      val isVolumeSliderShown by viewModel.isVolumeSliderShown.collectAsState()
+      val brightness by viewModel.currentBrightness.collectAsState()
+      val volume by viewModel.currentVolume.collectAsState()
+      val mpvVolume by PlayerLib.propInt["volume"].collectAsState()
+      val swapVolumeAndBrightness by playerPreferences.swapVolumeAndBrightness.collectAsState()
+      val reduceMotion by playerPreferences.reduceMotion.collectAsState()
+
       ConstraintLayout(
         modifier =
           modifier
@@ -560,7 +571,6 @@ fun PlayerControls(
             ),
       ) {
         val (topLeftControls, topRightControls) = createRefs()
-        val (volumeSlider, brightnessSlider) = createRefs()
         val unlockControlsButton = createRef()
         // 锁屏态下的只读进度条（解锁条上方那一行）
         val lockedProgress = createRef()
@@ -578,14 +588,6 @@ fun PlayerControls(
         // 竖屏：标题放在进度条上方，单独一条约束（横屏不使用）
         val portraitBottomTitle = createRef()
         val (playerUpdates) = createRefs()
-
-        val isBrightnessSliderShown by viewModel.isBrightnessSliderShown.collectAsState()
-        val isVolumeSliderShown by viewModel.isVolumeSliderShown.collectAsState()
-        val brightness by viewModel.currentBrightness.collectAsState()
-        val volume by viewModel.currentVolume.collectAsState()
-        val mpvVolume by PlayerLib.propInt["volume"].collectAsState()
-        val swapVolumeAndBrightness by playerPreferences.swapVolumeAndBrightness.collectAsState()
-        val reduceMotion by playerPreferences.reduceMotion.collectAsState()
 
         val activity = LocalActivity.current as PlayerActivity
         val aspect by viewModel.videoAspect.collectAsState()
@@ -630,9 +632,9 @@ fun PlayerControls(
 
         val areSlidersShown = isBrightnessSliderShown || isVolumeSliderShown
 
-        // ⚠️ 音量 / 亮度滑块不在这里组合 —— 见 ConstraintLayout 末尾的「手势滑块」段。
-        //    ConstraintLayout 按子项声明顺序绘制，滑块的层级必须高于中央控件那一排，
-        //    因此必须放在最后一个子项的位置，不能挪回这里。
+        // ⚠️ 滑块本身不在这里组合 —— 见本函数末尾「手势滑块浮层」段。
+        //    它们必须是 ConstraintLayout 的**兄弟**，才能画在中央控件之上。
+        //    两个 ref 仍保留给那个段使用（`createRefs()` 已在上方分配）。
 
         val currentPlayerUpdate by viewModel.playerUpdate.collectAsState()
         val aspectRatio by viewModel.videoAspect.collectAsState()
@@ -1676,92 +1678,96 @@ fun PlayerControls(
               onDislikeRemarkRequest = onDislikeRemarkRequest,
             )
           }
-
-          // ── 手势滑块（音量 / 亮度）──
-          // ⚠️ 位置有语义，**不要挪回上方声明区**：ConstraintLayout 按子项声明顺序绘制，
-          //    而这一版 constraintlayout-compose 不认 `Modifier.zIndex`（ExoPlayer 时代的
-          //    Box 习惯在这里不成立）。中央控件那一排（上一集 / 播放 / 下一集 / 快退 / 快进）
-          //    宽约 224dp、开连播模式接近屏宽，竖屏下与贴左缘的滑块横向重叠 ——
-          //    滑块若先声明就会被它压在下面，调整音量时只看得见半个滑块。
-          //    放在最后一个子项 = 最后绘制 = 永远压在控件之上。
-          AnimatedVisibility(
-            isBrightnessSliderShown,
-            enter =
-              if (!reduceMotion) {
-                slideInHorizontally(playerControlsEnterAnimationSpec()) {
-                  if (swapVolumeAndBrightness) -it else it
-                } + fadeIn(playerControlsEnterAnimationSpec())
-              } else {
-                fadeIn(playerControlsEnterAnimationSpec())
-              },
-            exit =
-              if (!reduceMotion) {
-                slideOutHorizontally(playerControlsExitAnimationSpec()) {
-                  if (swapVolumeAndBrightness) -it else it
-                } + fadeOut(playerControlsExitAnimationSpec())
-              } else {
-                fadeOut(playerControlsExitAnimationSpec())
-              },
-            modifier =
-              Modifier.constrainAs(brightnessSlider) {
-                if (swapVolumeAndBrightness) {
-                  start.linkTo(parent.start, if (isPortrait) spacing.large else spacing.extraLarge)
-                } else {
-                  end.linkTo(parent.end, if (isPortrait) spacing.large else spacing.extraLarge)
-                }
-                top.linkTo(parent.top, spacing.larger)
-                bottom.linkTo(parent.bottom, spacing.extraLarge)
-              },
-          ) { BrightnessSlider(brightness, 0f..1f) }
-
-          AnimatedVisibility(
-            isVolumeSliderShown,
-            enter =
-              if (!reduceMotion) {
-                slideInHorizontally(playerControlsEnterAnimationSpec()) {
-                  if (swapVolumeAndBrightness) it else -it
-                } + fadeIn(playerControlsEnterAnimationSpec())
-              } else {
-                fadeIn(playerControlsEnterAnimationSpec())
-              },
-            exit =
-              if (!reduceMotion) {
-                slideOutHorizontally(playerControlsExitAnimationSpec()) {
-                  if (swapVolumeAndBrightness) it else -it
-                } + fadeOut(playerControlsExitAnimationSpec())
-              } else {
-                fadeOut(playerControlsExitAnimationSpec())
-              },
-            modifier =
-              Modifier.constrainAs(volumeSlider) {
-                if (swapVolumeAndBrightness) {
-                  end.linkTo(parent.end, if (isPortrait) spacing.large else spacing.extraLarge)
-                } else {
-                  start.linkTo(parent.start, if (isPortrait) spacing.large else spacing.extraLarge)
-                }
-                top.linkTo(parent.top, spacing.larger)
-                bottom.linkTo(parent.bottom, spacing.extraLarge)
-              },
-          ) {
-            val boostCap by audioPreferences.volumeBoostCap.collectAsState()
-            val displayVolumeAsPercentage by playerPreferences.displayVolumeAsPercentage.collectAsState()
-
-            // Show if boost is allowed (boostCap > 0) OR if we are currently boosted (> 100)
-            val currentBoost = (mpvVolume ?: 100) - 100
-            val showBoost = boostCap > 0 || currentBoost > 0
-            val effBoostCap = maxOf(boostCap, currentBoost)
-
-            VolumeSlider(
-              volume,
-              mpvVolume = mpvVolume ?: 100,
-              range = 0..viewModel.maxVolume,
-              boostRange = if (showBoost) 0..effBoostCap else null,
-              displayAsPercentage = displayVolumeAsPercentage,
-            )
-          }
         }
 
       }
+
+      // ── 手势滑块浮层（音量 / 亮度）──
+      // ⚠️ 必须留在 ConstraintLayout **之外**，作为它的兄弟：
+      //    · Compose 的绘制顺序 = 组合顺序（constraintlayout-compose 的 `performLayout`
+      //      按 measurables 顺序逐个 place，也不响应 `Modifier.zIndex`）；
+      //    · 中央控件那一排（上一集 / 播放 / 下一集 / 快退 / 快进）居中、连播模式下接近屏宽，
+      //      竖屏下与贴边的滑块横向重叠 ⇒ 滑块若先组合就会被压住。
+      //    放进控件层内部（哪怕挪到最后）实测不显示，别再试。
+      // ⚠️ 宿主必须是**层叠容器**：调用方 `PlayerActivity` 用 `Box` 承载本函数，
+      //    这里的 `Box(fillMaxSize)` 直接铺在它上面；若将来被放进 Column，浮层会另起一行。
+      val sliderEdgePadding = if (isPortrait) spacing.large else spacing.extraLarge
+      // 原约束为 top=32dp / bottom=48dp 的双锚居中 ⇒ 居中后再上移 (48-32)/2 = 8dp 才等价
+      val sliderVerticalNudge = -(spacing.extraLarge - spacing.larger) / 2f
+      Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+          isBrightnessSliderShown,
+          enter =
+            if (!reduceMotion) {
+              slideInHorizontally(playerControlsEnterAnimationSpec()) {
+                if (swapVolumeAndBrightness) -it else it
+              } + fadeIn(playerControlsEnterAnimationSpec())
+            } else {
+              fadeIn(playerControlsEnterAnimationSpec())
+            },
+          exit =
+            if (!reduceMotion) {
+              slideOutHorizontally(playerControlsExitAnimationSpec()) {
+                if (swapVolumeAndBrightness) -it else it
+              } + fadeOut(playerControlsExitAnimationSpec())
+            } else {
+              fadeOut(playerControlsExitAnimationSpec())
+            },
+          modifier =
+            Modifier
+              .align(if (swapVolumeAndBrightness) Alignment.CenterStart else Alignment.CenterEnd)
+              .offset(y = sliderVerticalNudge)
+              .padding(
+                start = if (swapVolumeAndBrightness) sliderEdgePadding else 0.dp,
+                end = if (swapVolumeAndBrightness) 0.dp else sliderEdgePadding,
+              ),
+        ) { BrightnessSlider(brightness, 0f..1f) }
+
+        AnimatedVisibility(
+          isVolumeSliderShown,
+          enter =
+            if (!reduceMotion) {
+              slideInHorizontally(playerControlsEnterAnimationSpec()) {
+                if (swapVolumeAndBrightness) it else -it
+              } + fadeIn(playerControlsEnterAnimationSpec())
+            } else {
+              fadeIn(playerControlsEnterAnimationSpec())
+            },
+          exit =
+            if (!reduceMotion) {
+              slideOutHorizontally(playerControlsExitAnimationSpec()) {
+                if (swapVolumeAndBrightness) it else -it
+              } + fadeOut(playerControlsExitAnimationSpec())
+            } else {
+              fadeOut(playerControlsExitAnimationSpec())
+            },
+          modifier =
+            Modifier
+              .align(if (swapVolumeAndBrightness) Alignment.CenterEnd else Alignment.CenterStart)
+              .offset(y = sliderVerticalNudge)
+              .padding(
+                start = if (swapVolumeAndBrightness) 0.dp else sliderEdgePadding,
+                end = if (swapVolumeAndBrightness) sliderEdgePadding else 0.dp,
+              ),
+        ) {
+          val boostCap by audioPreferences.volumeBoostCap.collectAsState()
+          val displayVolumeAsPercentage by playerPreferences.displayVolumeAsPercentage.collectAsState()
+
+          // Show if boost is allowed (boostCap > 0) OR if we are currently boosted (> 100)
+          val currentBoost = (mpvVolume ?: 100) - 100
+          val showBoost = boostCap > 0 || currentBoost > 0
+          val effBoostCap = maxOf(boostCap, currentBoost)
+
+          VolumeSlider(
+            volume,
+            mpvVolume = mpvVolume ?: 100,
+            range = 0..viewModel.maxVolume,
+            boostRange = if (showBoost) 0..effBoostCap else null,
+            displayAsPercentage = displayVolumeAsPercentage,
+          )
+        }
+      }
+
       // ── 首次进入播放器的手势引导 ──
       // 触发条件三条：第一帧已上屏、从没看过、用户没把对应手势关掉。
       // 等首帧是为了不把遮罩盖在「正在加载」的黑屏上 —— 文案读完了画面还没出来，
