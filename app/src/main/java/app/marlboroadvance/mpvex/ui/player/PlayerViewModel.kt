@@ -2680,6 +2680,23 @@ class PlayerViewModel(
   }
 
   /**
+   * 收起片尾的两张「下一集」卡片（悬停卡 + 倒计时胶囊）。
+   *
+   * 只动展示态：不取消连播、不置 `autoplayCancelled`、不切集 ——
+   * 真正切集只发生在播完那一刻（`onPlaybackEndedAutoplay`）。
+   */
+  fun hideAutoplayCards() {
+    if (nextUpVisible.value) {
+      nextUpVisible.value = false
+      nextUpTitle.value = null
+    }
+    if (autoplayCountdown.value > 0) {
+      autoplayCountdown.value = 0
+      autoplayNextTitle.value = null
+    }
+  }
+
+  /**
    * 给安全阀续期。拖动期间 [seekTo] 每帧都会调，所以只要手还在屏幕上就不会到期。
    */
   private fun armSeekPauseSafetyNet() {
@@ -2820,6 +2837,11 @@ class PlayerViewModel(
     lastScrubTarget = position
     if (firstMove) {
       lastIssuedScrubTarget = -1
+      // 手刚碰到进度条就把片尾的两张「下一集」卡片收掉（下一集悬停卡 / 「下一个视频 N」胶囊）。
+      // 拖动期间 mpv 的 `time-pos` 只是预览关键帧的位置，拿它算「距片尾还剩几秒」必然
+      // 失真 —— 手滑到结尾就会在拖动过程中弹出「下一个视频 5」。片尾盯梢是 500ms 一拍，
+      // 等它收太慢，卡片已经当着用户的面淡入过一次了，所以在这里先手收一次。
+      hideAutoplayCards()
       issueScrubPreview(position)
       return
     }

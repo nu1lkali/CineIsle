@@ -4917,7 +4917,15 @@ android {
     //    改法：未填充轨道改为 `onSurface` 10% 透明的玻璃底 —— 深色主题下是白色低透明度、
     //    浅色主题下是深色低透明度，两种主题都不会出现实心黑，1dp `outlineVariant` 描边保留，
     //    「空心」轮廓不丢。已填充段（`tertiary`）与溢出段（`errorContainer`）配色未动。
-    versionCode = 4043
+    // versionCode 4044（versionName 仍为 1.6.99，修复轮不涨名）：拖动进度条会弹出片尾「下一集」卡片。
+    //    根因：片尾盯梢协程每 500ms 拿 mpv 的 `time-pos` 算「距片尾还剩几秒」，而拖动期间
+    //    `time-pos` 只是**预览关键帧**的位置（节流下发的 seek 落点）—— 手一滑到结尾就被判成
+    //    「马上播完」，于是「下一集」悬停卡与「下一个视频 N」胶囊在拖动过程中淡入/滑入。
+    //    改法：盯梢这一拍先看 `scrubTargetSec`（拖动跟手覆盖，松手后到落点交还播放器读数为止
+    //    都为非空）；非空即视为「读数不可信」，收起两张卡片并跳过这一拍，不取消连播、不置
+    //    `autoplayCancelled`。另在 `scrubTo` 的 firstMove 先手收一次，避免等下一拍（≤500ms）
+    //    才收导致卡片闪一下。卡片自身动画、出现时长、切集时机均未改动。
+    versionCode = 4044
     versionName = "1.6.99"
 
     vectorDrawables {

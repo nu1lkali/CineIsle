@@ -3141,6 +3141,14 @@ open class PlayerActivity :
       if (playlistIndex != startIndex || isFinishing || autoplayCancelled) break
       val nextIdx = peekNextIndex()
       if (nextIdx == null && !viewModel.shouldRepeatPlaylist()) break // 没有下一集
+      // 拖动进度条期间、以及松手后落点还没交还给播放器读数的这几拍，一律不作数。
+      // 拖动期间 `time-pos` 只在预览关键帧之间跳，拿它算「距片尾还剩几秒」必然失真：
+      // 手一滑到结尾就会被误判成「马上播完」，「下一个视频 N」在拖动过程中淡入。
+      // 只收起卡片，不取消连播、不置 autoplayCancelled。
+      if (viewModel.scrubTargetSec.value != null) {
+        viewModel.hideAutoplayCards()
+        continue
+      }
       val left = wallClockSecondsToEnd() ?: continue
       // 预热：进入提前量窗口就打一次小流量 Range（每个会话只打一次）
       if (!prefetched && prefetchLead > 0 && left in 0.1..prefetchLead.toDouble()) {
