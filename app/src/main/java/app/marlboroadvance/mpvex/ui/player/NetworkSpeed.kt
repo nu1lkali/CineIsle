@@ -1,90 +1,58 @@
 package app.marlboroadvance.mpvex.ui.player
 
 import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
-
-/**
- * 播放器「网络加载速度」显示的共享工具：格式化、平滑、mpv 采样。
- *
- * mpv 与 GSY 两个内核的数据来源不同（见各自的采样实现），但「单位自适应的文案」
- * 和「消除离谱波动的平滑」是同一套逻辑，收在这里。
- */
-
-/**
- * 把字节/秒格式化成「1.2 MB/s / 850 KB/s / 964 B/s」这类单位自适应的文案。
- *
- * 与 GSY 自带的 `getNetSpeedText()` 保持同一口径（KB 一位小数、MB 两位小数），
- * 但独立实现：mpv 侧拿不到 GSY 的 Converter，两边共用这一个函数显示才一致。
- */
-fun formatNetworkSpeed(bytesPerSec: Long): String {
-  if (bytesPerSec < 0) return "0 KB/s"
-  val kb = 1024L
-  val mb = kb * 1024
-  val gb = mb * 1024
-  return when {
-    bytesPerSec < kb -> "$bytesPerSec B/s"
-    bytesPerSec < mb -> String.format(java.util.Locale.US, "%.1f KB/s", bytesPerSec.toDouble() / kb)
-    bytesPerSec < gb -> String.format(java.util.Locale.US, "%.2f MB/s", bytesPerSec.toDouble() / mb)
-    else -> String.format(java.util.Locale.US, "%.2f GB/s", bytesPerSec.toDouble() / gb)
-  }
-}
-
-/**
- * 瞬时速度的平滑器。
- *
- * 底层速度（mpv 的 cache-speed / GSY 的 TcpSpeed）是按「最近一次读到的字节数」算的，
- * 网络稍有抖动就会在 0 和峰值之间跳——直接显示会一秒一个数，观感很糟。两层处理：
- *
- * 1. **尖峰钳制**：单次采样超过当前均值 4 倍 + 2MB/s 时，按「均值 × 2」参与计算，
- *    不让一次突发把显示顶上天（真正的持续高带宽会在后续几秒被均值追上）；
- * 2. **指数滑动平均（EMA，α=0.35）**：新值占 35%、历史占 65%，等效约 3 秒的惯性，
- *    既压平毛刺，又能让「真的断流」在一两秒内明显掉下来。
- */
-class NetworkSpeedSmoother {
-  private var ema = 0L
-  private var hasValue = false
-
-  /** 喂入一个瞬时采样（字节/秒），返回应显示的平滑值 */
-  fun smooth(sampleBytesPerSec: Long): Long {
-    var sample = sampleBytesPerSec
-    if (sample < 0) sample = 0
-    var accepted = sample
-    if (hasValue && accepted > ema * 4 + 2L * 1024 * 1024) {
-      accepted = ema * 2
-    }
-    ema = if (!hasValue) {
-      hasValue = true
-      accepted
-    } else {
-      (accepted * EMA_ALPHA + ema * (1.0 - EMA_ALPHA)).toLong()
-    }
-    return ema
-  }
-
-  /** 换片 / 停止时重置：上一条的残留速度不应带进下一条 */
-  fun reset() {
-    ema = 0L
-    hasValue = false
-  }
-
-  companion object {
-    private const val EMA_ALPHA = 0.35
-  }
-}
+import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * mpv 内核的网速采样器。
  *
- * 数据源优先级（见 PlayerViewModel 里的轮询循环）：
- * 1. `cache-speed`（int64，字节/秒）：mpv 官方属性，「demuxer 正在从网络读数据的速度」，
- *    缓存满了停止下载时为 0 —— 语义与「当前网络加载速度」完全一致；
- * 2. 兜底 `demuxer-cache-state`（node）：个别 mpv 构建不带 cache-speed，
- *    退回「1 秒内向前缓冲区字节数（fw-bytes）的增量」自己算瞬时速度。
+ * 格式化与平滑在 [NetworkSpeedMath] 那个文件里（纯算术，可脱离 Android 单测）。
  *
- * 两个都拿不到（本地文件上 cache-speed 恒为 0 是正常值，不算拿不到）返回 0。
+ * ## 读数为什么必须这样算
+ *
+ * `cache-speed` 是 mpv 自己给的「缓存与下层（网络）之间的 I/O 读取速度」，语义是对的，
+ * 但它只反映**当前是否还在读**：本工程把缓存预算开到 `demuxer-max-bytes` 数百 MB，
+ * 起播几十秒后就填满，此后 mpv 只在播放消耗掉一点时补一点 —— 于是这个读数会长期
+ * 停在「视频码率」量级（1~2 MB/s），甚至整秒为 0。用户拿它对比自己的 10 MB/s 带宽，
+ * 自然觉得「完全不对」。
+ *
+ * 所以这里的口径是：**显示最近一次实测到的下载速度**，而不是「这一秒读了多少」：
+ *
+ * 1. 主数据源仍是 `cache-speed`（mpv 内部的 1 秒窗口均值，最准）；
+ * 2. 同时用「缓存末端推进的秒数 × 每秒字节数」独立算一条：`demuxer-cache-time` 是
+ *    **绝对**缓存终点，它推进多少秒，就说明从网络新进来了多少媒体内容 —— 这是用户
+ *    直觉里的「根据已缓存数据推算」，也不受 mpv 那个属性刷新时序的影响，两条取大值；
+ * 3. 两条都是 0 时先看缓冲：`demuxer-cache-duration`（播放头之后已缓存秒数）够长，
+ *    说明是「不需要下载」而不是「下载不到」，**保持上一次读数**；只有缓冲见底才是真的 0。
+ *
+ * ## 两条各自容易踩的坑
+ *
+ * - `cache-speed` 在缓存满了之后可能长时间停在 0（mpv 只在实际有 I/O 时才刷新它），
+ *   不能拿它单独作判据，否则读数跟着变成 0；
+ * - 按缓存推进换算要用「媒体每秒多少字节」（`file-size / duration`）。用播放头差值不行：
+ *   缓存末端是绝对的，播放头往前走并不会让末端变小。
+ *
+ * seek 会同时打乱两者（末端可能后退、位置可能跳走），所以位置或末端跳变的那一拍
+ * 直接作废、重建基线，不参与计算。
  */
 object MpvNetSpeedSampler {
-  private var lastFwBytes = -1L
-  private var lastTimestampMs = 0L
+  /** 位置跳动超过这么多秒 ⇒ 认定是 seek，本拍作废 */
+  private const val SEEK_JUMP_SEC = 3.0
+
+  /** 缓存末端比上一拍还后退超过这么多秒 ⇒ 同上（seek / 换源重建） */
+  private const val CACHE_END_REGRESS_SEC = 1.0
+
+  /** 播放头之后缓存超过这么多秒 ⇒ 认为「不需要下载」，读数保持不变 */
+  private const val HOLD_AHEAD_SEC = 5.0
+
+  /** 上限：超过 2 GB/s 的读数只可能是估算链路上出了错，不当真 */
+  private const val MAX_PLAUSIBLE_BYTES_PER_SEC = 2.0 * 1024.0 * 1024.0 * 1024.0
+
+  private var lastCacheEndSec = Double.NaN
+  private var lastPositionSec = Double.NaN
+  private var lastSampleAtMs = 0L
+  private var cachedMediaBytesPerSec: Double? = null
   private val smoother = NetworkSpeedSmoother()
 
   /**
@@ -99,59 +67,118 @@ object MpvNetSpeedSampler {
 
     // 只对网络流显示：本地文件 / 本地内容 Uri 上这个指示器没有意义，恒隐藏。
     // `stream-open-filename` 是 mpv 实际打开的原始地址（Emby 直连、strm 解析后都是它）。
-    val path = PlayerLib.getPropertyString("stream-open-filename")
-      ?: PlayerLib.getPropertyString("path")
-    if (path == null || !(path.startsWith("http://") || path.startsWith("https://"))) {
-      return null
-    }
+    if (!isNetworkStream()) return null
 
-    // 暂停：显示归零（策略见 PlayerViewModel 注释），采样基线也重置，
-    // 避免恢复播放的第一秒把暂停期间攒下的读取量算成瞬时速度
+    // 暂停：直接归零并清基线，避免恢复播放的第一秒把暂停期间攒下的读取量算成瞬时速度
     if (isPaused) {
-      resetBaseline()
-      return smoother.smooth(0)
+      reset()
+      return 0L
     }
 
-    // 主路径：cache-speed 直接给字节/秒
-    val cacheSpeed = PlayerLib.getPropertyInt("cache-speed")
-    val raw = if (cacheSpeed != null && cacheSpeed >= 0) {
-      cacheSpeed.toLong()
-    } else {
-      // 兜底：fw-bytes（向前缓冲字节数）的 1 秒增量 ÷ 实际间隔。
-      // seek 会把缓冲区整段换掉（fw-bytes 骤降/跳变），负增量跳过不计。
-      sampleFromCacheState()
+    val now = android.os.SystemClock.elapsedRealtime()
+    val position = doubleProp("time-pos")
+    val cacheEnd = doubleProp("demuxer-cache-time")
+    val ahead = doubleProp("demuxer-cache-duration")
+
+    if (isDiscontinuity(position, cacheEnd)) {
+      rebase(now, position, cacheEnd)
+      return smoother.hold()
     }
-    return smoother.smooth(raw)
+
+    val dtMs = if (lastSampleAtMs == 0L) 0L else now - lastSampleAtMs
+    val direct = PlayerLib.getPropertyInt("cache-speed")?.toLong()?.takeIf { it > 0 }
+    val byProgress = estimateFromCacheProgress(cacheEnd, dtMs)
+    rebase(now, position, cacheEnd)
+
+    val raw = max(direct ?: 0L, byProgress ?: 0L)
+    if (raw > 0L) return smoother.smooth(raw)
+
+    // 这一拍没读到数据：缓冲够厚说明是「缓存已满、mpv 主动停手」，保持读数；
+    // 缓冲见底才是真的断流，才归零。
+    return if ((ahead ?: 0.0) >= HOLD_AHEAD_SEC) smoother.hold() else smoother.smooth(0)
   }
 
   /** 换片时调用：清掉上一条流的采样基线与平滑历史 */
   fun reset() {
-    resetBaseline()
+    lastCacheEndSec = Double.NaN
+    lastPositionSec = Double.NaN
+    lastSampleAtMs = 0L
+    cachedMediaBytesPerSec = null
     smoother.reset()
   }
 
-  private fun resetBaseline() {
-    lastFwBytes = -1L
-    lastTimestampMs = 0L
+  private fun rebase(
+    nowMs: Long,
+    position: Double?,
+    cacheEnd: Double?,
+  ) {
+    lastSampleAtMs = nowMs
+    if (position != null) lastPositionSec = position
+    if (cacheEnd != null) lastCacheEndSec = cacheEnd
   }
 
-  private fun sampleFromCacheState(): Long {
-    val node = runCatching { PlayerLib.getPropertyNode("demuxer-cache-state") }.getOrNull()
-      ?: return 0
-    val fwBytes = runCatching {
-      node.asMap()?.get("fw-bytes")?.asInt() ?: 0L
-    }.getOrDefault(0L)
-
-    val now = android.os.SystemClock.elapsedRealtime()
-    val prevBytes = lastFwBytes
-    val prevTs = lastTimestampMs
-    lastFwBytes = fwBytes
-    lastTimestampMs = now
-
-    if (prevBytes < 0 || prevTs == 0L) return 0
-    val delta = fwBytes - prevBytes
-    if (delta <= 0) return 0
-    val dt = (now - prevTs).coerceAtLeast(1L)
-    return delta * 1000 / dt
+  private fun isDiscontinuity(
+    position: Double?,
+    cacheEnd: Double?,
+  ): Boolean {
+    if (position != null && lastPositionSec.isFinite() && abs(position - lastPositionSec) > SEEK_JUMP_SEC) {
+      return true
+    }
+    return cacheEnd != null && lastCacheEndSec.isFinite() &&
+      cacheEnd < lastCacheEndSec - CACHE_END_REGRESS_SEC
   }
+
+  /**
+   * 用「缓存末端推进了多少秒」换算下载速率。
+   *
+   * `cache-end` 是绝对的媒体时间轴位置，播放头前进不会让它变小；只有真的从网络读到
+   * 新内容它才前进。所以 `Δ cache-end × 媒体每秒字节数` 就是这段时间真正进来的字节。
+   */
+  private fun estimateFromCacheProgress(
+    cacheEnd: Double?,
+    dtMs: Long,
+  ): Long? {
+    if (cacheEnd == null || dtMs <= 0L) return null
+    val previous = lastCacheEndSec
+    if (!previous.isFinite()) return null
+
+    val advancedSec = cacheEnd - previous
+    if (advancedSec <= 0.0) return null
+
+    val bytesPerSec = mediaBytesPerSec() ?: return null
+    val bytes = advancedSec * bytesPerSec
+    val rate = bytes * 1000.0 / dtMs
+    // 明显不合理的值（seek 残留 / duration 还没就绪）直接丢掉，宁可这一拍不更新
+    if (!rate.isFinite() || rate <= 0.0 || rate > MAX_PLAUSIBLE_BYTES_PER_SEC) return null
+    return rate.toLong()
+  }
+
+  /**
+   * 媒体本身每秒占多少字节：`file-size / duration`。
+   *
+   * 两个属性都由 mpv 从容器 / HTTP `Content-Length` 得到，Emby 直连与 strm 解析后都有。
+   * 缺一个就返回 null（这一拍退回只信 `cache-speed`），不做「按码率猜」那类估算。
+   *
+   * 同一部片里这两个值不会变，算出来就留着 —— 每秒已经在打五六次 JNI 了，
+   * 没必要再多打两次（`duration` 未就绪时这两个属性会一直是 0）。
+   */
+  private fun mediaBytesPerSec(): Double? {
+    cachedMediaBytesPerSec?.let { return it }
+    val size = doubleProp("file-size") ?: return null
+    val duration = doubleProp("duration") ?: return null
+    if (size <= 0.0 || duration <= 1.0) return null
+    return (size / duration).also { cachedMediaBytesPerSec = it }
+  }
+
+  private fun isNetworkStream(): Boolean {
+    val path =
+      PlayerLib.getPropertyString("stream-open-filename")
+        ?: PlayerLib.getPropertyString("path")
+    if (path.isNullOrBlank()) return true
+    return path.startsWith("http://", ignoreCase = true) ||
+      path.startsWith("https://", ignoreCase = true)
+  }
+
+  private fun doubleProp(name: String): Double? =
+    runCatching { PlayerLib.getPropertyDouble(name) }.getOrNull()?.takeIf { it.isFinite() }
 }

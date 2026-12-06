@@ -25,7 +25,8 @@ import app.marlboroadvance.mpvex.ui.theme.controlColor
  * 用同一档字号、同一档透明度、同一套等宽数字 —— 一眼能读、但不抢戏。
  *
  * @param speedBytesPerSec 当前速度（字节/秒）；null = 非网络流等「不适用」情形，不渲染。
- *                         0 显示成 `↓ 0 KB/s`（暂停 / 缓存已满时的真实读数，见 `MpvNetSpeedSampler`）。
+ *                         0 只在「暂停」与「缓冲见底、确实读不到数据」时出现 ——
+ *                         缓存已满、mpv 主动不再下载时保持上一次读数（见 `MpvNetSpeedSampler`）。
  */
 @Composable
 fun NetworkSpeedLabel(
