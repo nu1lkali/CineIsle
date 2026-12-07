@@ -601,6 +601,17 @@ fun EmbyFavoritesScreen() {
    * `appliedLibraryId` 初值就等于当前值 ⇒ 首次组合不触发，进页面不会连发两次请求。
    */
   var appliedLibraryId by remember { mutableStateOf(favoriteLibraryId) }
+  /**
+   * 换库回顶信号：**只能在 [loadMovies] 落地之后 +1**。
+   *
+   * 不能直接把 `favoriteLibraryId` 塞进 `ScrollToTopOnOrderChange` 的 key —— 那样回顶
+   * 发在点选那一帧、作用在**旧列表**上；随后 `reload()` 的异步回填会按 item key 把视口
+   * 锚回原位置，结果就是「切了库却还停在中段」。见 `ui/utils/ScrollToTop.kt` 的时序说明。
+   *
+   * 用单调递增的 tick 而不是布尔标记：连续换库时每次落地都会 +1，回顶不会被合并掉。
+   * 初值 0 且用 `remember`（非 rememberSaveable）⇒ 首次进页面 / 从详情页返回都不回顶。
+   */
+  var libraryScrollTick by remember { mutableIntStateOf(0) }
   LaunchedEffect(favoriteLibraryId, tab, server?.id) {
     if (appliedLibraryId == favoriteLibraryId) return@LaunchedEffect
     appliedLibraryId = favoriteLibraryId
@@ -609,6 +620,8 @@ fun EmbyFavoritesScreen() {
     isLoading = true
     loadMovies(current, force = true)
     isLoading = false
+    // 此刻新一页已经写进 moviePage.items，回顶才不会被回填的锚点抵掉
+    libraryScrollTick++
   }
 
   // 换排序（换项 / 反转 / 随机换一批）就回顶：视口停在原处会看到完全另一批内容，
@@ -616,8 +629,9 @@ fun EmbyFavoritesScreen() {
   // ⚠️ 统一走 ScrollToTopOnOrderChange（内部 requestScrollToItem），直接 scrollToItem(0)
   //    会被 LazyGrid 的 key 锚定抵掉、停在列表中间 —— 见 ui/utils/ScrollToTop.kt。
   ScrollToTopOnOrderChange(
-    // 换媒体库也要回顶：否则停在原处看到的是另一个库的中间位置
-    key = listOf(sort, sortAsc, randomSeed, favoriteLibraryId),
+    // 换库回顶走 `libraryScrollTick`（新数据落地后才 +1），不是直接放 favoriteLibraryId：
+    // 后者会在点选那一帧就回顶，被随后异步回填的锚点抵掉（见上面 tick 的注释）。
+    key = listOf(sort, sortAsc, randomSeed, libraryScrollTick),
     gridState = gridState,
   )
 
