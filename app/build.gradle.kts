@@ -4966,7 +4966,11 @@ android {
     //       `Range` 与 `Content-Range` 原样转发，否则能播不能拖。STRM 直链分支不变。
     //    5) 收藏页影片 tab 增加媒体库筛选条：条件下推服务端 `ParentId`（不做本地过滤，
     //       否则分页切分与总数都不对）；换库时按新口径重拉首页并回顶。
-    versionCode = 4047
+    // versionCode 4048（versionName 仍为 1.7.0，修复轮不涨名）：收藏页切库回顶修复。
+    //    换库回顶信号原来直接挂在 favoriteLibraryId 上，点选那一帧就发出、作用在旧列表；
+    //    随后 loadMovies(force=true) 异步回填，LazyGrid 按 item key 把视口锚回原位置，
+    //    表现为「切了库却停在中段」。改成数据落地后才 +1 的 libraryScrollTick。
+    versionCode = 4048
     versionName = "1.7.0"
 
     vectorDrawables {
