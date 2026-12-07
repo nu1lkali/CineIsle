@@ -2895,9 +2895,12 @@ class PlayerViewModel(
       _scrubTargetSec.value = null
       return
     }
-    val alreadyIssued = target == lastIssuedScrubTarget
+    // 松手是用户明确指定的落点，一律帧精确定位：预览 seek 走 absolute+keyframes，
+    // 落点会吸附到目标之前的关键帧。若把「预览已发过同一目标」当成收尾完成，画面
+    // 就停在关键帧上，而 scrubTargetSec 等不到读数追上，超时清空时进度条跳回旧位置。
+    // exact 只在松手这一次触发，不会放大网络流上拖动预览的 seek 代价。
     lastIssuedScrubTarget = -1
-    if (!alreadyIssued) dispatchAbsoluteSeek(target)
+    dispatchAbsoluteSeek(target, exact = true)
     releaseScrubTargetWhenSettled(target)
   }
 

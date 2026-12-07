@@ -882,7 +882,16 @@ fun GestureHandler(
                     
                     gestureType = "horizontal_seek"
                     hasStartedSeeking = true
-                    initialVideoPosition = position?.toFloat() ?: 0f
+                    // 起手基准必须是「用户看到的进度」，不能取 mpv 的 time-pos：
+                    // 预览 seek 走关键帧定位，松手后 time-pos 可能停在目标之前的关键帧上。
+                    // 直接拿它当起点，第二次从同一屏幕位置拖就会算回旧位置，画面先跳回
+                    // 再追到目标。scrubTargetSec 是上一次拖动真正指定的落点，最可信；
+                    // 它已被收尾清掉时说明读数追上了，改用 42ms 主动轮询的高精度位置。
+                    initialVideoPosition =
+                      viewModel.scrubTargetSec.value?.toFloat()
+                        ?: viewModel.precisePosition.value.takeIf { it > 0f }
+                        ?: position?.toFloat()
+                        ?: 0f
                     committedSeekTarget = initialVideoPosition.roundToInt()
                     smoothedSeekTarget = initialVideoPosition
                     
