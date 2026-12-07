@@ -4974,7 +4974,17 @@ android {
     //    徽章档位原来取 hwdec-current（协商后的实际生效值），它没有 auto 档，导致 Auto
     //    与零拷贝 HW+ 一按下就弹回 HW，循环退化成 HW↔SW。改取 hwdec（用户设置值，
     //    四档齐全，且与 DecoderSwitcher.apply 写入同一属性）。
-    versionCode = 4049
+    // versionCode 4050（versionName 仍为 1.7.0，修复轮不涨名）：拖动松手落点与退场竞态。
+    //    1) 松手落点：预览 seek 走 absolute+keyframes，落点吸在目标之前的关键帧；旧逻辑
+    //       把「预览已发过同一目标」当成收尾完成，画面停在关键帧上，scrubTargetSec 等不到
+    //       读数追上，超时清空时进度条跳回旧位置。改为松手一律 exact 帧精确寻帧；起手
+    //       基准改取 scrubTargetSec → precisePosition → time-pos，同一位置连续拖动不再
+    //       算回旧位置。
+    //    2) 退场竞态：切 tab / 切页 / 页面弹出瞬间 scope.launch 抛出的
+    //       LeftCompositionCancellationException 会直达崩溃页。ComposeCoroutineGuard 按
+    //       类名+文案沿 cause 链判定后当取消吞掉（其他异常照旧抛），收藏页批量操作与
+    //       刷新改经 launchGuarded 就地兜底。
+    versionCode = 4050
     versionName = "1.7.0"
 
     vectorDrawables {
