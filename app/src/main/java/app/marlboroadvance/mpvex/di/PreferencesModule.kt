@@ -17,6 +17,7 @@ import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.PrivacyPreferences
 import app.marlboroadvance.mpvex.preferences.SettingsManager
 import app.marlboroadvance.mpvex.preferences.SubtitlesPreferences
+import app.marlboroadvance.mpvex.preferences.UaPreferences
 import app.marlboroadvance.mpvex.preferences.VlcPreferences
 import app.marlboroadvance.mpvex.preferences.preference.AndroidPreferenceStore
 import app.marlboroadvance.mpvex.preferences.preference.PreferenceStore
@@ -41,6 +42,8 @@ val PreferencesModule =
     singleOf(::VlcPreferences)
     singleOf(::AdvancedPreferences)
     singleOf(::NetworkPreferences)
+    // 客户端身份（UA）伪装：与网络协议分开，前者每次请求现取、即改即生效
+    singleOf(::UaPreferences)
     single { BrowserPreferences(get(), androidContext()) }
     singleOf(::FoldersPreferences)
     singleOf(::GsyPreferences)

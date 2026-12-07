@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -44,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.emby.EmbyBatchResult
@@ -183,6 +186,21 @@ fun EmbyFavoritesScreen() {
 
   /** 收藏影片的分页状态，滚到底自动续拉。 */
   val moviePage = remember { PagedList<EmbyItem>(MOVIE_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }) }
+
+  // ── 按媒体库筛选（只作用于影片 tab）──
+  // 条件下推服务端的 `ParentId`，不做本地过滤：收藏列表是分页的，本地筛只能筛
+  // 「已加载的那几页」，总数与「滚到底」都会错。演员 / 类型 / 工作室不是 `/Items`
+  // 返回的条目，那条端点认不了 ParentId，所以这三档不提供筛选。
+  var libraryOptions by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+  var favoriteLibraryId by rememberSaveable { mutableStateOf<String?>(null) }
+  // 库清单跟着服务器走；顺手把已经失效的选中项清掉（换了服务器，旧 Id 一定对不上）
+  LaunchedEffect(server?.id) {
+    val current = server ?: return@LaunchedEffect
+    libraryOptions = viewModel.favoriteLibraries(current)
+    if (favoriteLibraryId != null && libraryOptions.none { it.Id == favoriteLibraryId }) {
+      favoriteLibraryId = null
+    }
+  }
 
   /** 展示列表 = 当前 tab 对应的那一份 */
   val items: List<EmbyItem> = when (tab) {
@@ -313,6 +331,8 @@ fun EmbyFavoritesScreen() {
       limit = limit,
       sortBy = sort.serverSortBy,
       sortOrder = if (sort.hasDirection) (if (sortAsc) "Ascending" else "Descending") else null,
+      // 按库筛选：下推 parentId，分页与总数都按这个口径切
+      parentId = favoriteLibraryId,
     )
     // 网格 key = Id ?: Name：服务端可能重复返回同一条目，重复 key 会撞崩 LazyVerticalGrid
     PagedResult(
@@ -572,12 +592,32 @@ fun EmbyFavoritesScreen() {
   val isRefreshing = remember { mutableStateOf(false) }
   val gridState = rememberLazyGridState()
 
+  /**
+   * 换媒体库 → **按新口径重拉首页**。
+   *
+   * 与换排序是同一个理由：分页是按服务端口径切的（这里是 `ParentId`），只清本地列表
+   * 不重拉的话，屏幕上会继续挂着上一个库的内容，而「总数 / 是否还有下一页」也还是旧值。
+   *
+   * `appliedLibraryId` 初值就等于当前值 ⇒ 首次组合不触发，进页面不会连发两次请求。
+   */
+  var appliedLibraryId by remember { mutableStateOf(favoriteLibraryId) }
+  LaunchedEffect(favoriteLibraryId, tab, server?.id) {
+    if (appliedLibraryId == favoriteLibraryId) return@LaunchedEffect
+    appliedLibraryId = favoriteLibraryId
+    val current = server ?: return@LaunchedEffect
+    if (tab != FavoriteTab.MOVIE) return@LaunchedEffect
+    isLoading = true
+    loadMovies(current, force = true)
+    isLoading = false
+  }
+
   // 换排序（换项 / 反转 / 随机换一批）就回顶：视口停在原处会看到完全另一批内容，
   // 让人以为排序没生效。与媒体库页行为一致。
   // ⚠️ 统一走 ScrollToTopOnOrderChange（内部 requestScrollToItem），直接 scrollToItem(0)
   //    会被 LazyGrid 的 key 锚定抵掉、停在列表中间 —— 见 ui/utils/ScrollToTop.kt。
   ScrollToTopOnOrderChange(
-    key = Triple(sort, sortAsc, randomSeed),
+    // 换媒体库也要回顶：否则停在原处看到的是另一个库的中间位置
+    key = listOf(sort, sortAsc, randomSeed, favoriteLibraryId),
     gridState = gridState,
   )
 
@@ -682,6 +722,14 @@ fun EmbyFavoritesScreen() {
         },
         onReshuffle = { randomSeed = Random.nextInt() },
       )
+      // 按媒体库筛选：只在影片 tab、且确实有多个库时出现（单库时选不选都一样）
+      if (tab == FavoriteTab.MOVIE && libraryOptions.size > 1) {
+        FavoriteLibraryFilterRow(
+          libraries = libraryOptions,
+          selectedId = favoriteLibraryId,
+          onSelect = { favoriteLibraryId = it },
+        )
+      }
       PullRefreshGridBox(
         isRefreshing = isRefreshing,
         onRefresh = { load(force = true) },
@@ -711,11 +759,12 @@ fun EmbyFavoritesScreen() {
         )
 
         items.isEmpty() -> EmbyEmptyState(
-          message = when (tab) {
-            FavoriteTab.MOVIE -> "还没有收藏任何媒体"
-            FavoriteTab.ACTOR -> "还没有收藏任何演员"
-            FavoriteTab.GENRE -> "还没有收藏任何类型"
-            FavoriteTab.STUDIO -> "还没有收藏任何工作室"
+          message = when {
+            tab == FavoriteTab.MOVIE && favoriteLibraryId != null -> "这个媒体库里还没有收藏"
+            tab == FavoriteTab.MOVIE -> "还没有收藏任何媒体"
+            tab == FavoriteTab.ACTOR -> "还没有收藏任何演员"
+            tab == FavoriteTab.GENRE -> "还没有收藏任何类型"
+            else -> "还没有收藏任何工作室"
           },
           buttonText = "刷新",
           onAction = { scope.launch { load(force = true) } },
@@ -1129,6 +1178,55 @@ private inline fun <T : Comparable<T>> sortByKey(
   // sortedWith 是稳定排序：键值相同的条目保持原相对顺序
   val sorted = if (asc) withKey.sortedWith(comparator) else withKey.sortedWith(comparator.reversed())
   return sorted + withoutKey
+}
+
+/**
+ * 收藏页的「按媒体库筛选」条：一排横向可滚的 chip，首项固定是「全部媒体库」。
+ *
+ * 用 chip 而不是下拉菜单：库一般就几个，摊开来能直接看出「现在筛的是哪个库」，
+ * 还少一次点击；库多了横向滚，也不会去挤上面那行搜索框。
+ *
+ * 筛选是**服务端条件**（见调用处的 `parentId`），选完要等一次重新拉取，
+ * 所以这里只负责把选择抛出去，不做任何本地过滤。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FavoriteLibraryFilterRow(
+  libraries: List<EmbyItem>,
+  selectedId: String?,
+  onSelect: (String?) -> Unit,
+) {
+  LazyRow(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(bottom = 4.dp),
+    contentPadding = PaddingValues(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    item(key = "all") {
+      FilterChip(
+        selected = selectedId == null,
+        onClick = { onSelect(null) },
+        label = { Text("全部媒体库") },
+      )
+    }
+    // 用 count 重载而不是 items(list)：本文件已经导入了 grid 的 items，
+    // 再导入 lazy 的同名扩展会让调用点产生歧义
+    items(count = libraries.size, key = { libraries[it].Id ?: it.toString() }) { index ->
+      val library = libraries[index]
+      FilterChip(
+        selected = selectedId == library.Id,
+        onClick = { onSelect(library.Id) },
+        label = {
+          Text(
+            text = library.Name.orEmpty(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+      )
+    }
+  }
 }
 
 /**

@@ -4950,8 +4950,24 @@ android {
     //    热重建既不彻底也会泄漏线程池 ⇒ 改为「改完重启生效」。
     //    另加协议读数（`resp.protocol` → StateFlow），设置页显示最近一次 API 请求实际用的协议；
     //    没有这个读数时用户在内网开「自动」看不出任何变化。播放链路不受影响（native 走 curl，无 h2）。
-    versionCode = 4046
-    versionName = "1.6.99"
+    // versionCode 4047（versionName 涨到 1.7.0，功能轮）：五项。
+    //    1) 剪贴板加服：从分享文本解析地址 / 端口 / 账号 / 密码（标签优先、支持多线路），
+    //       **先弹确认框**摆出解析结果并可编辑，用户点「登录并添加」才请求服务器；
+    //       识别不到地址时只提示、不写库。备用线路在登录成功后登记为备用入口。
+    //    2) 客户端身份：`EmbyUserAgent` 统一提供 User-Agent 与 `X-Emby-Authorization` 的
+    //       Client / Version（两处必须同源），预设含网页端与常见播放器名，也可填整段自定义
+    //       （支持 `[MODEL]` / `[SDK]` 占位符）。`STREAM_USER_AGENT` 改为动态读取，
+    //       探测与拉流自动同源；改完下一次请求即生效，不需要重启。
+    //    3) 解码器徽章单击在「自动 → HW+ → HW → SW」之间循环并即时下发到 mpv，
+    //       `HW+` 同步 `vo=mediacodec_embed`（只改 hwdec 会静默退化成回拷）；
+    //       长按仍打开完整面板（循环未收录 `AutoCopy` 等档位）。老用户的控件 CSV 一次性补入徽章。
+    //    4) 外挂播放器不再直接拿到带 `api_key` 的直链：改由本机回环服务发放一次性票据
+    //       （`http://127.0.0.1:<port>/s/<token>/<文件名>`，6 小时过期），鉴权头与 UA 由代理补；
+    //       `Range` 与 `Content-Range` 原样转发，否则能播不能拖。STRM 直链分支不变。
+    //    5) 收藏页影片 tab 增加媒体库筛选条：条件下推服务端 `ParentId`（不做本地过滤，
+    //       否则分页切分与总数都不对）；换库时按新口径重拉首页并回顶。
+    versionCode = 4047
+    versionName = "1.7.0"
 
     vectorDrawables {
       useSupportLibrary = true

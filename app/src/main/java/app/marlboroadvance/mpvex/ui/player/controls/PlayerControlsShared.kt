@@ -368,6 +368,8 @@ fun RenderPlayerButton(
     }
 
     PlayerButton.DECODER -> {
+      val decoderPreferences =
+        koinInject<app.marlboroadvance.mpvex.preferences.DecoderPreferences>()
       Surface(
         shape = CircleShape,
         color =
@@ -391,10 +393,20 @@ fun RenderPlayerButton(
         modifier = Modifier
           .height(buttonSize)
           .clip(CircleShape)
-          .clickable(
+          .combinedClickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = ripple(bounded = true),
+            // 单击即换档：排障时最常动的就是这一项，先开面板再选一步太慢。
+            // 顺序为 自动 → HW+ → HW → SW → 自动（见 DecoderSwitcher.CYCLE）。
             onClick = {
+              clickEvent()
+              app.marlboroadvance.mpvex.ui.player.DecoderSwitcher.apply(
+                app.marlboroadvance.mpvex.ui.player.DecoderSwitcher.next(decoder),
+                decoderPreferences,
+              )
+            },
+            // 长按保留完整面板：循环里没收录 AutoCopy 等取值，需要时仍要能进去选。
+            onLongClick = {
               clickEvent()
               onOpenSheet(Sheets.Decoders)
             },

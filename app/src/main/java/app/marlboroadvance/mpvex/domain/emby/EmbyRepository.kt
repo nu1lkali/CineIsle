@@ -718,6 +718,8 @@ class EmbyRepository(
     limit: Int = 100,
     sortBy: String? = null,
     sortOrder: String? = null,
+    /** 限定在某个媒体库内（收藏页按库筛选）；null = 全服 */
+    parentId: String? = null,
   ): EmbyItemsResult = withContext(Dispatchers.IO) {
     EmbyClient.getFavoriteItems(
       server = server,
@@ -725,6 +727,7 @@ class EmbyRepository(
       limit = limit,
       sortBy = sortBy,
       sortOrder = sortOrder,
+      parentId = parentId,
     )
   }
 

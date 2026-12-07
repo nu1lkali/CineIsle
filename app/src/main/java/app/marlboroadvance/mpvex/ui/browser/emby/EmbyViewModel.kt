@@ -758,10 +758,35 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
     limit: Int = 100,
     sortBy: String? = null,
     sortOrder: String? = null,
+    /** 限定在某个媒体库内（收藏页按库筛选）；null = 全服 */
+    parentId: String? = null,
   ): EmbyItemsPage {
-    val result = repository.getFavoriteItems(server, startIndex, limit, sortBy, sortOrder)
+    val result =
+      repository.getFavoriteItems(
+        server = server,
+        startIndex = startIndex,
+        limit = limit,
+        sortBy = sortBy,
+        sortOrder = sortOrder,
+        parentId = parentId,
+      )
     return EmbyItemsPage(result.Items, result.TotalRecordCount)
   }
+
+  /**
+   * 收藏页「按媒体库筛选」用的库清单。
+   *
+   * 取的是 `/Users/{uid}/Views` 这一层：只有它是「库」，条目自带的 `ParentId`
+   * 指向的是上层文件夹，拿它当筛选条件会把同一个库拆成一堆目录。
+   *
+   * 筛选必须下推服务端（`ParentId` 参数）而不是本地过筛：收藏列表是分页的，
+   * 本地筛只会筛「已加载的那几页」，总数与「滚到底」全都不对。
+   * 这里失败就返回空表 —— 筛选条整体不显示，收藏页仍照常可用。
+   */
+  suspend fun favoriteLibraries(server: EmbyServer): List<EmbyItem> =
+    runCatching { repository.getVirtualFolders(server) }
+      .getOrDefault(emptyList())
+      .filter { it.Id != null }
 
   /**
    * 本机账本里记过的「收藏时刻」（itemId → epoch millis）。
@@ -1910,7 +1935,13 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
         headers = StrmDirectLink.headerArray(direct.requiredHeaders, EmbyClient.STREAM_USER_AGENT),
       )
     } else {
-      ExternalPlaybackTarget(uri = externalStreamUri(server, itemId, mediaSourceId), headers = null)
+      // 直链的查询串里有 `api_key`，原样交给第三方播放器，等于把服务器凭据写进
+      // 对方的播放历史 / 剪贴板 / 日志里。改成先登记票据，只把 `127.0.0.1` 上的
+      // 一次性地址递出去；鉴权头与 UA 由本机代理补齐。代理没起来才退回原地址。
+      val realUrl =
+        repository.videoStreamUrl(server, itemId, static = true, mediaSourceId = mediaSourceId)
+      val ticketUrl = EmbyStreamProxy.getInstance().publish(realUrl, "video/mp4", displayTitle(item))
+      ExternalPlaybackTarget(uri = Uri.parse(ticketUrl ?: realUrl), headers = null)
     }
   }
 

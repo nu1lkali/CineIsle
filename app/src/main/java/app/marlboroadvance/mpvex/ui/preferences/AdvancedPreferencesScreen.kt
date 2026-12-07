@@ -67,8 +67,13 @@ import app.marlboroadvance.mpvex.preferences.AdvancedPreferences
 import app.marlboroadvance.mpvex.preferences.ApiProtocol
 import app.marlboroadvance.mpvex.preferences.NetworkPreferences
 import app.marlboroadvance.mpvex.preferences.SettingsManager
+import app.marlboroadvance.mpvex.preferences.UaPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
+import app.marlboroadvance.mpvex.domain.emby.EmbyUaPreset
+import app.marlboroadvance.mpvex.domain.emby.EmbyUserAgent
+import androidx.compose.material3.TextField
 import me.zhanghai.compose.preference.ListPreference
+import me.zhanghai.compose.preference.TextFieldPreference
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.presentation.crash.CrashActivity
@@ -98,6 +103,7 @@ object AdvancedPreferencesScreen : Screen {
     val backStack = LocalBackStack.current
     val preferences = koinInject<AdvancedPreferences>()
     val networkPreferences = koinInject<NetworkPreferences>()
+    val uaPreferences = koinInject<UaPreferences>()
     val settingsManager = koinInject<SettingsManager>()
     val scope = rememberCoroutineScope()
     var showImportDialog by remember { mutableStateOf(false) }
@@ -407,6 +413,61 @@ object AdvancedPreferencesScreen : Screen {
                         stringResource(R.string.pref_advanced_protocol_state_last_plain, snapshot.protocol)
                     }
                   Text(text, color = MaterialTheme.colorScheme.outline)
+                },
+              )
+            }
+          }
+
+          // 客户端身份（UA）：与上面的协议策略同属「和服务器怎么说话」，
+          // 但两者生效时机不同 —— UA 下一次请求就换，协议要冷启动重建连接。
+          item {
+            PreferenceCard {
+              val uaPreset by uaPreferences.preset.collectAsState()
+              val customUa by uaPreferences.custom.collectAsState()
+              ListPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = uaPreset,
+                onValueChange = { uaPreferences.preset.set(it) },
+                values = EmbyUaPreset.entries,
+                valueToText = { AnnotatedString(it.label) },
+                title = { Text("客户端身份", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = "当前 UA：${EmbyUserAgent.resolve(uaPreset, customUa).userAgent}",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+              if (uaPreset == EmbyUaPreset.Custom) {
+                PreferenceDivider()
+                TextFieldPreference(
+                  value = customUa,
+                  onValueChange = { uaPreferences.custom.set(it) },
+                  textToValue = { it },
+                  title = { Text("自定义 UA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  summary = {
+                    Text(
+                      text = "支持 [MODEL] 与 [SDK] 占位符；留空则回到默认身份",
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+              }
+              PreferenceDivider()
+              Preference(
+                title = { Text("说明", maxLines = 1) },
+                summary = {
+                  Text(
+                    text = "部分服务器只放行白名单客户端。换身份后下一次请求即生效，" +
+                      "直链探测与播放器拉流会用同一个 UA，不需要重启。",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
                 },
               )
             }

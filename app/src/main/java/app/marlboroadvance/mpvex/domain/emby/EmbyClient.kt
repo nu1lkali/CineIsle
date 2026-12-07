@@ -169,8 +169,11 @@ object EmbyClient {
    * 「预解析直链（302）」探测与播放器真正拉流**必须用同一个 UA**：
    * 网盘直链的签名常把 UA 算进校验，两边不一致时探测能过、播放被 403。
    * 播放器侧通过 intent extra `headers` 收到同一个值（见 EmbyViewModel 的播放入口）。
+   *
+   * 取值来自 [EmbyUserAgent]（设置里可换预设或自定义），**不是常量** ——
+   * 每次读取都反映当前设置，所以不要在别处把它缓存进 `val` 字段。
    */
-  const val STREAM_USER_AGENT = "mpvex/1.0"
+  val STREAM_USER_AGENT: String get() = EmbyUserAgent.current()
 
   /** 视频类媒体（用于把音乐、图片从影视列表中过滤掉）。取流/查询侧也要用，故为 internal */
   internal const val VIDEO_MEDIA_TYPE = "Video"
@@ -251,13 +254,17 @@ object EmbyClient {
    * 用用户名密码登录。返回的 AccessToken 写回 [EmbyServer.apiToken]。
    *
    * Emby 要求 X-Emby-Authorization header，格式：
-   *   MediaBrowser Client="mpvEx", Device="Android", DeviceId="<uuid>", Version="1.0"
+   *   MediaBrowser Client="…", Device="…", DeviceId="<uuid>", Version="…"
+   *
+   * Client / Version **必须与 [STREAM_USER_AGENT] 同源**（都取 [EmbyUserAgent]）：
+   * 服务端把 UA 与鉴权头对不上时，容易把请求当成伪造客户端直接拒绝。
    */
   fun authenticateByName(server: EmbyServer, username: String, password: String): EmbyAuthResult {
     val body = """{"Username":"$username","Pw":"$password"}"""
     val deviceId = androidDeviceId(server.host)
-    val authHeader =
-      """MediaBrowser Client="mpvEx", Device="Android", DeviceId="$deviceId", Version="1.0.0""""
+    val authHeader = "MediaBrowser Client=\"${EmbyUserAgent.client()}\", " +
+      "Device=\"${EmbyUserAgent.deviceName()}\", " +
+      "DeviceId=\"$deviceId\", Version=\"${EmbyUserAgent.version()}\""
     val req = EmbyHttpCore.unauthRequest(server, EmbyPaths.AUTHENTICATE_BY_NAME)
       .header("X-Emby-Authorization", authHeader)
       .post(body.toRequestBody(jsonMedia))
@@ -741,8 +748,11 @@ object EmbyClient {
     mediaTypes: List<String>? = listOf(VIDEO_MEDIA_TYPE),
     sortBy: String? = null,
     sortOrder: String? = null,
+    /** 限定在某个媒体库内（收藏页按库筛选）；null = 全服 */
+    parentId: String? = null,
   ): EmbyItemsResult = EmbyItemsApi.getFavoriteItems(
     server = server,
+    parentId = parentId,
     startIndex = startIndex,
     limit = limit,
     mediaTypes = mediaTypes,

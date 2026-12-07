@@ -1,6 +1,8 @@
 package app.marlboroadvance.mpvex.ui.browser.emby
 
 import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
@@ -66,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.emby.EmbyEndpoint
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
+import app.marlboroadvance.mpvex.domain.emby.ClipboardServerDraft
+import app.marlboroadvance.mpvex.domain.emby.EmbyClipboardImport
 import app.marlboroadvance.mpvex.domain.emby.EmbyFailoverController
 import app.marlboroadvance.mpvex.domain.emby.EmbyServer
 import app.marlboroadvance.mpvex.domain.emby.EmbySpeedTestResult
@@ -129,6 +134,10 @@ object EmbyServerManageScreen : Screen {
     // 测速：同一时刻只测一台；结果按 serverId 保留在本页，切页/重进后重新测
     var speedTesting by remember { mutableStateOf<Long?>(null) }
     var speedResults by remember { mutableStateOf<Map<Long, EmbySpeedTestResult>>(emptyMap()) }
+    // 剪贴板导入：读到内容先解析成草稿，由确认框决定是否真的落库
+    var clipboardDraft by remember { mutableStateOf<ClipboardServerDraft?>(null) }
+    // 剪贴板没识别出地址时的提示（和「识别成功」共用一条交互路径，不再另开 Toast）
+    var clipboardEmpty by remember { mutableStateOf(false) }
 
     Scaffold(
       topBar = {
@@ -151,6 +160,21 @@ object EmbyServerManageScreen : Screen {
           navigationIcon = {
             IconButton(onClick = { backStack.removeLastOrNull() }) {
               Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
+          },
+          actions = {
+            // 从剪贴板导入：只读一次剪贴板并解析，真正的写入交给确认框
+            IconButton(
+              onClick = {
+                val draft = EmbyClipboardImport.parse(readClipboardText(context))
+                if (draft == null) {
+                  clipboardEmpty = true
+                } else {
+                  clipboardDraft = draft
+                }
+              },
+            ) {
+              Icon(Icons.Default.ContentPaste, contentDescription = "从剪贴板导入")
             }
           },
         )
@@ -338,7 +362,195 @@ object EmbyServerManageScreen : Screen {
         },
       )
     }
+
+    // 剪贴板导入确认框：解析结果先摆出来，用户点「登录并添加」才真正请求服务器
+    clipboardDraft?.let { draft ->
+      ClipboardImportDialog(
+        draft = draft,
+        onDismiss = { clipboardDraft = null },
+        onAdded = { clipboardDraft = null },
+      )
+    }
+
+    if (clipboardEmpty) {
+      AlertDialog(
+        onDismissRequest = { clipboardEmpty = false },
+        title = { Text("未识别到服务器信息") },
+        text = {
+          Text(
+            "剪贴板里没有找到可用的服务器地址。分享文本中至少要有一行 " +
+              "http(s):// 地址，或明确写出「地址 / 端口」。",
+          )
+        },
+        confirmButton = {
+          TextButton(onClick = { clipboardEmpty = false }) { Text("知道了") }
+        },
+      )
+    }
   }
+}
+
+/**
+ * 剪贴板导入确认框。
+ *
+ * 交互上分两步：解析结果先原样摆出来（地址、备用线路、账号密码都可编辑），
+ * 用户点「登录并添加」才真的向服务器发请求 —— 剪贴板内容来源不明，
+ * 直接落库等于让一段不确定的文本替用户改了连接列表。
+ */
+@Composable
+private fun ClipboardImportDialog(
+  draft: ClipboardServerDraft,
+  onDismiss: () -> Unit,
+  onAdded: () -> Unit,
+) {
+  val context = LocalContext.current
+  val viewModel: EmbyViewModel = viewModel(
+    factory = EmbyViewModel.factory(context.applicationContext as Application),
+  )
+  val scope = rememberCoroutineScope()
+
+  var name by remember { mutableStateOf(draft.name) }
+  var username by remember { mutableStateOf(draft.username) }
+  var password by remember { mutableStateOf(draft.password) }
+  var isConnecting by remember { mutableStateOf(false) }
+  var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = { if (!isConnecting) onDismiss() },
+    title = { Text("从剪贴板添加服务器") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 地址只读展示：用户要确认的是「加哪台」，不是「改成哪台」
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = draft.main.baseUrl,
+              style = MaterialTheme.typography.bodyMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (draft.alternates.isNotEmpty()) {
+              Text(
+                text = "另有 ${draft.alternates.size} 条备用线路：" +
+                  draft.alternates.joinToString("、") { it.display() },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+        OutlinedTextField(
+          value = name,
+          onValueChange = { name = it },
+          label = { Text("名称") },
+          singleLine = true,
+        )
+        OutlinedTextField(
+          value = username,
+          onValueChange = { username = it },
+          label = { Text("用户名") },
+          singleLine = true,
+        )
+        OutlinedTextField(
+          value = password,
+          onValueChange = { password = it },
+          label = { Text("密码") },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+        )
+        Text(
+          text = if (draft.username.isEmpty() && draft.password.isEmpty()) {
+            "这段文本里没有账号密码，请手动填写后再添加。"
+          } else {
+            "识别到的地址与账号已填好，确认无误再登录；登录成功才会保存。"
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        errorMessage?.let {
+          Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = it,
+              style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          if (isConnecting) return@Button
+          val host = draft.main.host
+          if (username.isBlank()) {
+            errorMessage = "请填写用户名"
+            return@Button
+          }
+          isConnecting = true
+          errorMessage = null
+          scope.launch {
+            val saved = viewModel.loginAndSave(
+              name = name.ifBlank { host },
+              host = host,
+              port = draft.main.port,
+              useHttps = draft.main.useHttps,
+              username = username.trim(),
+              password = password,
+            )
+            isConnecting = false
+            if (saved != null) {
+              // 文本里若还给了别的线路，顺手登记成备用入口：分享文本通常同一套账号
+              // 配多条线路，只存一条的话用户还得自己再进一次「备用线路」去补。
+              draft.alternates.firstOrNull()?.let { alt ->
+                viewModel.setAltEndpoint(
+                  saved.id,
+                  EmbyEndpoint(alt.host, alt.port, alt.useHttps),
+                )
+              }
+              onAdded()
+            } else {
+              errorMessage = viewModel.error.value ?: "登录失败，请检查地址与账号密码"
+            }
+          }
+        },
+      ) {
+        if (isConnecting) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(modifier = Modifier.padding(start = 8.dp), text = "连接中…")
+          }
+        } else {
+          Text("登录并添加")
+        }
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isConnecting) { Text("取消") }
+    },
+  )
+}
+
+/** 读一次系统剪贴板文本；为空或无权限时返回 null。 */
+private fun readClipboardText(context: Context): String? {
+  val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+  val clip = manager.primaryClip ?: return null
+  if (clip.itemCount == 0) return null
+  return clip.getItemAt(0).coerceToText(context)?.toString()
 }
 
 // 第二地址对话框的实现见 AltEndpointDialog.kt（Classic 与 Cine 两套管理页共用）

@@ -55,8 +55,11 @@ object EmbyHttp {
    * ⚠️ **拉流必须与 [EmbyClient.STREAM_USER_AGENT] 保持一致**：网盘直链的签名常把UA
    * 算进校验，探测与真正拉流两边不一致时会「探测能过、播放被 403」
    * （这个坑踩过，见 player.md）。
+   *
+   * 这里不缓存具体字符串，而是每次请求现取 [EmbyUserAgent] —— 用户在设置里
+   * 换了身份后，下一次请求就会带上新 UA，不必重启进程。
    */
-  private const val USER_AGENT = EmbyClient.STREAM_USER_AGENT
+  private val USER_AGENT: String get() = EmbyUserAgent.current()
 
   /**
    * 401 自动重登回调。
@@ -210,7 +213,7 @@ object EmbyHttp {
     return builder
   }
 
-  /** 统一 UA。 */
+  /** 统一 UA（每次请求现取，身份预设改了即时生效）。 */
   private val userAgentInterceptor =
     Interceptor { chain ->
       val req = chain.request()

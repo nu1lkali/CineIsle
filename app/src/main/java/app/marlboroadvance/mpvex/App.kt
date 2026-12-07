@@ -38,6 +38,7 @@ class App : Application() {
   private val appearancePreferences: app.marlboroadvance.mpvex.preferences.AppearancePreferences by inject()
   private val privacyPreferences: app.marlboroadvance.mpvex.preferences.PrivacyPreferences by inject()
   private val networkPreferences: app.marlboroadvance.mpvex.preferences.NetworkPreferences by inject()
+  private val uaPreferences: app.marlboroadvance.mpvex.preferences.UaPreferences by inject()
   private val subtitlesPreferences: app.marlboroadvance.mpvex.preferences.SubtitlesPreferences by inject()
 
   companion object {
@@ -117,6 +118,13 @@ class App : Application() {
       networkPreferences.apiProtocol.get()
     }
     trace("emby protocol source installed")
+
+    // ── 客户端身份（UA）──
+    // 同样只塞一个取值函数：每次请求现读，设置里换完下一次请求即生效。
+    app.marlboroadvance.mpvex.domain.emby.EmbyUserAgent.install {
+      uaPreferences.resolve()
+    }
+    trace("emby user agent source installed")
 
     Thread.setDefaultUncaughtExceptionHandler(GlobalExceptionHandler(applicationContext, CrashActivity::class.java))
     trace("uncaught handler set")
@@ -287,6 +295,9 @@ class App : Application() {
       // 同批播种：「定时关闭」按钮，只补一次（见方法注释）。
       runCatching { seedSleepTimerButton() }
         .onFailure { trace("sleep timer seed failed: ${it.stackTraceToString()}") }
+      // 同批播种：「解码器」徽章，只补一次（见方法注释）。
+      runCatching { seedDecoderBadge() }
+        .onFailure { trace("decoder badge seed failed: ${it.stackTraceToString()}") }
     }
 
     // Trigger media scan on app launch to detect new videos
@@ -432,10 +443,35 @@ class App : Application() {
   }
 
   /**
+   * 把「解码器」徽章补进已有布局（**只补一次**）。
+   *
+   * 徽章现在支持「一点即切」，前提是它真的出现在顶栏上。控件 CSV 一旦落盘，
+   * 改默认值只对全新用户生效；老用户升级后看不到徽章，会觉得功能没做。
+   *
+   * 补两处出厂位置，都**插在开头**（不动其它按钮的相对顺序）：
+   *  · 横屏顶栏右侧 —— 与「更多」同一带，属于常驻状态显示；
+   *  · 竖屏控件列表 —— 渲染时会被 `PORTRAIT_TOP_SHORTCUTS` 分到竖屏顶栏那排。
+   *
+   * 用户后来把它删掉是明确的布局决定，置标记后永不重复播种。
+   */
+  private fun seedDecoderBadge() {
+    if (appearancePreferences.decoderBadgeSeeded.get()) return
+    val target = app.marlboroadvance.mpvex.preferences.PlayerButton.DECODER.name
+    listOf(
+      appearancePreferences.topRightControls,
+      appearancePreferences.portraitBottomControls,
+    ).forEach { pref ->
+      val csv = pref.get()
+      val present = csv.split(',').any { it.trim().equals(target, ignoreCase = true) }
+      if (!present) pref.set(if (csv.isBlank()) target else "$target,$csv")
+    }
+    appearancePreferences.decoderBadgeSeeded.set(true)
+  }
+
+  /**
    * Trigger a media scan on app launch to ensure MediaStore is up-to-date
    * This helps detect videos added by external apps while the app was closed
-   */
-  private fun triggerMediaScanOnLaunch() {
+   */  private fun triggerMediaScanOnLaunch() {
     try {
       val externalStorage = android.os.Environment.getExternalStorageDirectory()
 

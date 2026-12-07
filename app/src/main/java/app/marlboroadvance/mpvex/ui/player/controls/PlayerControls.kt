@@ -461,7 +461,8 @@ fun PlayerControls(
   // 直出模式（vo=mediacodec_embed）没有滤镜链：画面旋转在这里也做不了，
   // 与 `EngineFeature` 的过滤同一语义 —— 不支持就不渲染按钮。
   // 读一次偏好即可，切换解码器会重建播放页。
-  val directOutput = koinInject<app.marlboroadvance.mpvex.preferences.DecoderPreferences>().isDirectOutput()
+  val decoderPreferences = koinInject<app.marlboroadvance.mpvex.preferences.DecoderPreferences>()
+  val directOutput = decoderPreferences.isDirectOutput()
   val supportedHere: (app.marlboroadvance.mpvex.preferences.PlayerButton) -> Boolean = { button ->
     engineKind.supportsButton(button) &&
       !(button == app.marlboroadvance.mpvex.preferences.PlayerButton.VIDEO_ROTATE && directOutput)
@@ -1863,7 +1864,10 @@ fun PlayerControls(
         viewModel.unpause()
       },
       decoder = decoder,
-      onUpdateDecoder = { PlayerLib.setPropertyString("hwdec", it.value) },
+      // 面板里选了 HW+ 也必须同步切 vo，否则零拷贝静默失效（见 DecoderSwitcher）
+      onUpdateDecoder = {
+        app.marlboroadvance.mpvex.ui.player.DecoderSwitcher.apply(it, decoderPreferences)
+      },
       speed = playbackSpeed ?: playerPreferences.defaultSpeed.get(),
       onSpeedChange = {
         PlayerLib.setPropertyFloat("speed", it.toFixed(2))

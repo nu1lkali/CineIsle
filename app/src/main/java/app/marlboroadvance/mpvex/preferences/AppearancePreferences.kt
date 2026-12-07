@@ -124,7 +124,7 @@ class AppearancePreferences(
   val topRightControls =
     preferenceStore.getString(
       "top_right_controls",
-      "CURRENT_CHAPTER,EMBY_FAVORITE,CAST,MORE_OPTIONS,DISLIKE,SUBTITLE_TIMELINE",
+      "DECODER,CURRENT_CHAPTER,EMBY_FAVORITE,CAST,MORE_OPTIONS,DISLIKE,SUBTITLE_TIMELINE",
     )
 
   /**
@@ -174,7 +174,7 @@ class AppearancePreferences(
   val portraitBottomControls =
     preferenceStore.getString(
       "portrait_bottom_controls_v3",
-      "PREVIOUS,NEXT,EMBY_FAVORITE,DISLIKE,REPEAT_MODE,LOCK_CONTROLS," +
+      "DECODER,PREVIOUS,NEXT,EMBY_FAVORITE,DISLIKE,REPEAT_MODE,LOCK_CONTROLS," +
         "PICTURE_IN_PICTURE,SCREEN_ROTATION,CAST,MORE_OPTIONS,SUBTITLE_TIMELINE,SLEEP_TIMER",
     )
 
@@ -197,6 +197,16 @@ class AppearancePreferences(
    */
   val sleepTimerButtonSeeded =
     preferenceStore.getBoolean("sleep_timer_btn_seeded", false)
+
+  /**
+   * 「解码器」徽章是否已经补进老用户的控件布局（一次性播种标记）。
+   *
+   * 与 [topRightControls] / [portraitBottomControls] 的默认值配套：徽章改成
+   * 「一点即切」后要能被看见才有意义，而控件 CSV 一旦落盘改默认值就只对全新用户生效，
+   * 所以由 `App.seedDecoderBadge()` 给老用户补一次。
+   */
+  val decoderBadgeSeeded =
+    preferenceStore.getBoolean("decoder_badge_seeded", false)
 
   fun parseButtons(
     csv: String,

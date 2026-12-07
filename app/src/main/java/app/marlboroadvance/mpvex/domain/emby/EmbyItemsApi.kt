@@ -757,6 +757,8 @@ object EmbyItemsApi {
    */
   fun getFavoriteItems(
     server: EmbyServer,
+    /** 限定在某个媒体库内（收藏页的「按媒体库筛选」）；null = 全服 */
+    parentId: String? = null,
     startIndex: Int = 0,
     limit: Int = 100,
     mediaTypes: List<String>? = listOf(EmbyClient.VIDEO_MEDIA_TYPE),
@@ -764,6 +766,7 @@ object EmbyItemsApi {
     sortOrder: String? = null,
   ): EmbyItemsResult = getItems(
     server,
+    parentId = parentId,
     sortBy = sortBy ?: "SortName",
     sortOrder = sortOrder ?: "Ascending",
     filters = listOf("IsFavorite"),
