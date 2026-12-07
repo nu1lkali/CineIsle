@@ -376,7 +376,12 @@ fun PlayerControls(
   var resetControlsTimestamp by remember { mutableStateOf(0L) }
   val seekText by viewModel.seekText.collectAsState()
   val currentChapter by PlayerLib.propInt["chapter"].collectAsState()
-  val mpvDecoder by PlayerLib.propString["hwdec-current"].collectAsState()
+  // 徽章档位取 `hwdec`（用户设置值），不取 `hwdec-current`（实际生效值）。
+  // hwdec-current 只会是 no / mediacodec / mediacodec-copy —— mpv 协商完永远不返回
+  // auto，拿它当循环状态会让 Auto 与零拷贝 HW+ 两档一按下就弹回 HW，循环退化成
+  // HW↔SW。hwdec 是单击 / 面板真正写入的属性（见 DecoderSwitcher.apply），
+  // 四档值都在其中，且换片时由 initOptions 重置为默认偏好，符合「只改当前会话」。
+  val mpvDecoder by PlayerLib.propString["hwdec"].collectAsState()
   val decoder by remember { derivedStateOf { getDecoderFromValue(mpvDecoder ?: "auto") } }
   val isSpeedNonOne by remember(playbackSpeed) {
     derivedStateOf { abs((playbackSpeed ?: 1f) - 1f) > 0.001f }
