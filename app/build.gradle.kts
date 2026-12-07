@@ -4970,7 +4970,11 @@ android {
     //    换库回顶信号原来直接挂在 favoriteLibraryId 上，点选那一帧就发出、作用在旧列表；
     //    随后 loadMovies(force=true) 异步回填，LazyGrid 按 item key 把视口锚回原位置，
     //    表现为「切了库却停在中段」。改成数据落地后才 +1 的 libraryScrollTick。
-    versionCode = 4048
+    // versionCode 4049（versionName 仍为 1.7.0，修复轮不涨名）：解码徽章四档循环修复。
+    //    徽章档位原来取 hwdec-current（协商后的实际生效值），它没有 auto 档，导致 Auto
+    //    与零拷贝 HW+ 一按下就弹回 HW，循环退化成 HW↔SW。改取 hwdec（用户设置值，
+    //    四档齐全，且与 DecoderSwitcher.apply 写入同一属性）。
+    versionCode = 4049
     versionName = "1.7.0"
 
     vectorDrawables {
