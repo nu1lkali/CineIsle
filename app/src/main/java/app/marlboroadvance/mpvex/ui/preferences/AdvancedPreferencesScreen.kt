@@ -57,12 +57,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastJoinToString
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.runtime.collectAsState
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.database.MpvExDatabase
+import app.marlboroadvance.mpvex.domain.emby.EmbyHttp
 import app.marlboroadvance.mpvex.domain.thumbnail.ThumbnailRepository
 import app.marlboroadvance.mpvex.preferences.AdvancedPreferences
+import app.marlboroadvance.mpvex.preferences.ApiProtocol
+import app.marlboroadvance.mpvex.preferences.NetworkPreferences
 import app.marlboroadvance.mpvex.preferences.SettingsManager
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
+import me.zhanghai.compose.preference.ListPreference
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.presentation.crash.CrashActivity
@@ -91,6 +97,7 @@ object AdvancedPreferencesScreen : Screen {
     val context = LocalContext.current
     val backStack = LocalBackStack.current
     val preferences = koinInject<AdvancedPreferences>()
+    val networkPreferences = koinInject<NetworkPreferences>()
     val settingsManager = koinInject<SettingsManager>()
     val scope = rememberCoroutineScope()
     var showImportDialog by remember { mutableStateOf(false) }
@@ -342,6 +349,69 @@ object AdvancedPreferencesScreen : Screen {
             }
           }
           
+          // 网络 Section
+          item {
+            PreferenceSectionHeader(title = stringResource(R.string.pref_advanced_network_section))
+          }
+
+          item {
+            PreferenceCard {
+              val protocolMode by networkPreferences.apiProtocol.collectAsState()
+              val negotiated by EmbyHttp.lastProtocol.collectAsState()
+              ListPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = protocolMode,
+                onValueChange = {
+                  networkPreferences.apiProtocol.set(it)
+                  // 五档 OkHttp 客户端都是进程级 lazy 单例，改完必须重启才重建连接，
+                  // 所以这里只提示、不做热切换（见 NetworkPreferences 的说明）。
+                  Toast.makeText(
+                    context,
+                    R.string.pref_advanced_protocol_restart_toast,
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                },
+                values = ApiProtocol.entries,
+                valueToText = { value ->
+                  AnnotatedString(
+                    stringResource(
+                      when (value) {
+                        ApiProtocol.Auto -> R.string.pref_advanced_protocol_auto
+                        ApiProtocol.Http1Only -> R.string.pref_advanced_protocol_http1
+                      },
+                    ),
+                  )
+                },
+                modifier = Modifier.settingsAnchor(R.string.pref_advanced_protocol_title),
+                title = {
+                  Text(
+                    stringResource(R.string.pref_advanced_protocol_title),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                summary = {
+                  val snapshot = negotiated
+                  val text =
+                    when {
+                      snapshot == null -> stringResource(R.string.pref_advanced_protocol_state_none)
+                      snapshot.isHttps ->
+                        stringResource(R.string.pref_advanced_protocol_state_last, snapshot.protocol)
+                      else ->
+                        stringResource(R.string.pref_advanced_protocol_state_last_plain, snapshot.protocol)
+                    }
+                  Text(text, color = MaterialTheme.colorScheme.outline)
+                },
+              )
+            }
+          }
+
           // MPV Configuration Section
           item {
             PreferenceSectionHeader(title = "MPV 配置")

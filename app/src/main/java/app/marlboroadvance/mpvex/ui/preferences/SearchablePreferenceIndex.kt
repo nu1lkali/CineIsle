@@ -1160,6 +1160,12 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = AdvancedPreferencesScreen,
     ))
     add(SearchablePreference(
+        titleRes = R.string.pref_advanced_protocol_title,
+        summaryRes = R.string.pref_advanced_protocol_summary,
+        category = "网络",
+        screen = AdvancedPreferencesScreen,
+    ))
+    add(SearchablePreference(
         titleRes = R.string.pref_advanced_dump_logs_title,
         summaryRes = R.string.pref_advanced_dump_logs_summary,
         category = "日志",

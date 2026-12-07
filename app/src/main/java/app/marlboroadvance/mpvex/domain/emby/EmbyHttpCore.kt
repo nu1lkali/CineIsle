@@ -180,6 +180,9 @@ object EmbyHttpCore {
     val startedAt = System.nanoTime()
     try {
       httpClient.newCall(request).execute().use { resp ->
+        // 协议读数：设置页「网络协议」那一项显示的就是这里的结果。
+        // 不限于 2xx —— 4xx/5xx 走的是同一次协商，同样能说明这条链路到底用了什么协议。
+        EmbyHttp.recordProtocol(resp.protocol, request.url.isHttps)
         val body = resp.body.string()
         if (!resp.isSuccessful) {
           throw EmbyApiException(resp.code, body.ifEmpty { resp.message })

@@ -12,6 +12,7 @@ import app.marlboroadvance.mpvex.preferences.DecoderPreferences
 import app.marlboroadvance.mpvex.preferences.FoldersPreferences
 import app.marlboroadvance.mpvex.preferences.GesturePreferences
 import app.marlboroadvance.mpvex.preferences.GsyPreferences
+import app.marlboroadvance.mpvex.preferences.NetworkPreferences
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.PrivacyPreferences
 import app.marlboroadvance.mpvex.preferences.SettingsManager
@@ -39,6 +40,7 @@ val PreferencesModule =
     singleOf(::AudioPreferences)
     singleOf(::VlcPreferences)
     singleOf(::AdvancedPreferences)
+    singleOf(::NetworkPreferences)
     single { BrowserPreferences(get(), androidContext()) }
     singleOf(::FoldersPreferences)
     singleOf(::GsyPreferences)

@@ -37,6 +37,7 @@ class App : Application() {
   private val browserPreferences: app.marlboroadvance.mpvex.preferences.BrowserPreferences by inject()
   private val appearancePreferences: app.marlboroadvance.mpvex.preferences.AppearancePreferences by inject()
   private val privacyPreferences: app.marlboroadvance.mpvex.preferences.PrivacyPreferences by inject()
+  private val networkPreferences: app.marlboroadvance.mpvex.preferences.NetworkPreferences by inject()
   private val subtitlesPreferences: app.marlboroadvance.mpvex.preferences.SubtitlesPreferences by inject()
 
   companion object {
@@ -108,6 +109,14 @@ class App : Application() {
       trace("startKoin FAILED: ${e.stackTraceToString()}")
       throw e
     }
+
+    // ── Emby API 的协议策略 ──
+    // 只往 EmbyHttp 里塞一个「现在用哪种协议」的取值函数：不读偏好、不建客户端，
+    // 真正的偏好读取发生在五档客户端第一次 lazy 初始化时。因此留在门禁之前也无妨。
+    app.marlboroadvance.mpvex.domain.emby.EmbyHttp.installProtocolSource {
+      networkPreferences.apiProtocol.get()
+    }
+    trace("emby protocol source installed")
 
     Thread.setDefaultUncaughtExceptionHandler(GlobalExceptionHandler(applicationContext, CrashActivity::class.java))
     trace("uncaught handler set")

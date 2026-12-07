@@ -4939,7 +4939,18 @@ android {
     //    其余异常原样抛出，崩溃页与上报语义不变。另把演员页两处直通的
     //    `loadPersonFavoriteState` / `loadPersonById` 自己接住（读不到红心只该灰着）。
     //    网络层重试次数、超时、UI 文案与任何业务逻辑均未改动。
-    versionCode = 4045
+    // versionCode 4046（versionName 仍为 1.6.99，功能轮但不动名）：Emby API 的协议策略可在设置里切换。
+    //    Emby 默认入口是 `http://`（`EmbyServer.useHttps=false`），ALPN 只在 TLS 握手发生，
+    //    所以明文永远不会协商 h2 —— 这一项的实际覆盖面是「HTTPS 反向代理 + 支持 h2 的服务端」。
+    //    两档：自动（显式 `[HTTP_2, HTTP_1_1]`，与 OkHttp 默认一致）/ 仅 HTTP/1.1（排障用）。
+    //    不提供 `H2_PRIOR_KNOWLEDGE`：它不能与 `HTTP_1_1` 并列，且要求服务端支持 h2c，
+    //    服务端不支持时整条链路直接连不上。
+    //    生效方式：五档客户端是进程级 lazy 单例，且被 `EmbyHttpCore.httpClient` /
+    //    `EmbyImageLoader.client` / `EmbyDownloadManager.client` 三处字段固定持有，
+    //    热重建既不彻底也会泄漏线程池 ⇒ 改为「改完重启生效」。
+    //    另加协议读数（`resp.protocol` → StateFlow），设置页显示最近一次 API 请求实际用的协议；
+    //    没有这个读数时用户在内网开「自动」看不出任何变化。播放链路不受影响（native 走 curl，无 h2）。
+    versionCode = 4046
     versionName = "1.6.99"
 
     vectorDrawables {

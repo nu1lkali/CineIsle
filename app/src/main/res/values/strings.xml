@@ -287,6 +287,15 @@
   <string name="pref_advanced_cleared_fonts_cache">Cleared cached fonts</string>
   <string name="pref_advanced_enable_recently_played_title">Recently Played</string>
   <string name="pref_advanced_enable_recently_played_summary">Track and display recently played videos and playlists</string>
+  <string name="pref_advanced_network_section">Network</string>
+  <string name="pref_advanced_protocol_title">Network protocol</string>
+  <string name="pref_advanced_protocol_summary">HTTP/2 is negotiated over HTTPS only; changes take effect after restarting the app</string>
+  <string name="pref_advanced_protocol_auto">Auto (prefer HTTP/2)</string>
+  <string name="pref_advanced_protocol_http1">HTTP/1.1 only</string>
+  <string name="pref_advanced_protocol_state_none">No API request yet</string>
+  <string name="pref_advanced_protocol_state_last">Last API request: %1$s</string>
+  <string name="pref_advanced_protocol_state_last_plain">Last API request: %1$s (cleartext, no ALPN)</string>
+  <string name="pref_advanced_protocol_restart_toast">Saved. Restart the app to apply.</string>
   <string name="pref_advanced_features_tooltip">Enable experimental or advanced features such as stats page and Anime4K upscaling</string>
   <string name="pref_anime4k_title">Anime4K upscaling (Experimental)</string>
   <string name="pref_anime4k_summary">Enable Anime4K upscaling filter</string>

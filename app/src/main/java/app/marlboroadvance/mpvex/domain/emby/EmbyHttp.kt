@@ -3,8 +3,13 @@ package app.marlboroadvance.mpvex.domain.emby
 import android.os.Looper
 import android.util.Log
 import app.marlboroadvance.mpvex.BuildConfig
+import app.marlboroadvance.mpvex.preferences.ApiProtocol
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
@@ -131,6 +136,57 @@ object EmbyHttp {
   var onTransientFailure: ((host: String, port: Int) -> Unit)? = null
 
   /**
+   * 协议策略来源（由 [app.marlboroadvance.mpvex.App] 建好容器之后注入）。
+   *
+   * 与 [installTokenSource] 同一个理由：本对象是 `object`，不参与 Koin 注入，直接
+   * `get<NetworkPreferences>()` 会引入初始化顺序耦合。这里只存一个 lambda ——
+   * **不读偏好、不建客户端**，所以只要注入早于第一次请求即可，不会拖慢启动。
+   *
+   * 默认 [ApiProtocol.Auto]：与 OkHttp 默认行为一致，即使没人注入也不会改变现状。
+   */
+  @Volatile
+  private var protocolSource: () -> ApiProtocol = { ApiProtocol.Auto }
+
+  /** [app.marlboroadvance.mpvex.App] 注入：当前该用哪种协议策略。 */
+  fun installProtocolSource(source: () -> ApiProtocol) {
+    protocolSource = source
+  }
+
+  /**
+   * 最近一次 Emby API 响应实际协商到的协议。
+   *
+   * 存在的理由：协议有没有生效**在设置页上看不出来** —— 内网 `http://` 入口永远只会是
+   * HTTP/1.1（ALPN 只在 TLS 握手里发生），用户打开「自动」后若没有读数，会以为开关坏了。
+   * 这里留一份读数，设置页直接显示。
+   */
+  private val _lastProtocol = MutableStateFlow<ApiProtocolSnapshot?>(null)
+  val lastProtocol: StateFlow<ApiProtocolSnapshot?> = _lastProtocol.asStateFlow()
+
+  /**
+   * 记录一次成功响应的协议（由 [EmbyHttpCore.execString] 调用）。
+   *
+   * 值没变就不发射：这是每个 API 请求都会走的热路径。
+   */
+  fun recordProtocol(protocol: Protocol, isHttps: Boolean) {
+    val name = protocol.toString()
+    val current = _lastProtocol.value
+    if (current != null && current.protocol == name && current.isHttps == isHttps) return
+    _lastProtocol.value = ApiProtocolSnapshot(name, isHttps)
+  }
+
+  /**
+   * 当前策略对应的 OkHttp 协议列表。
+   *
+   * 两个模式都不会出现「列表里只剩 `HTTP_2`」的写法 —— 明文连接选不中 h2，会退回
+   * `HTTP_1_1`；而 `H2_PRIOR_KNOWLEDGE` 不能与其他协议并列，索性不提供。
+   */
+  private fun protocolsByPreference(): List<Protocol> =
+    when (runCatching { protocolSource() }.getOrDefault(ApiProtocol.Auto)) {
+      ApiProtocol.Auto -> listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
+      ApiProtocol.Http1Only -> listOf(Protocol.HTTP_1_1)
+    }
+
+  /**
    * 三个档位共同的 builder。
    *
    * ⚠️ 顺序有意义：重试拦截器放在**最后** add，才是最外层 ——
@@ -142,6 +198,9 @@ object EmbyHttp {
     val builder =
       OkHttpClient.Builder()
         .connectionPool(connectionPool)
+        // 协议策略在这里落地：只影响**新建连接**，已存在的连接不会重新协商。
+        // 五档客户端都是进程级 lazy 单例，所以改偏好后要重启才生效（见 NetworkPreferences）。
+        .protocols(protocolsByPreference())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -311,3 +370,11 @@ object EmbyHttp {
 
   private fun currentToken(): String = tokenHolder()
 }
+
+/**
+ * 一次 Emby API 响应实际协商到的协议快照（设置页展示用）。
+ *
+ * [protocol] 取 OkHttp 的 `Protocol.toString()`，即 `h2` / `http/1.1` 这类小写形式；
+ * [isHttps] 用来解释「为什么是 h1」—— 明文入口本来就不参与 ALPN 协商。
+ */
+data class ApiProtocolSnapshot(val protocol: String, val isHttps: Boolean)
