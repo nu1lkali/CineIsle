@@ -4984,7 +4984,14 @@ android {
     //       LeftCompositionCancellationException 会直达崩溃页。ComposeCoroutineGuard 按
     //       类名+文案沿 cause 链判定后当取消吞掉（其他异常照旧抛），收藏页批量操作与
     //       刷新改经 launchGuarded 就地兜底。
-    versionCode = 4050
+    // versionCode 4051（versionName 仍为 1.7.0，重构轮不涨名）：设置页内核入口整理。
+    //    1) 删除主设置页独立的「GSY 播放器」入口，GSY 配置改从「播放内核设置」页
+    //       的 GSY 卡片进入；播放器设置页里的 GSY 跳转项保留。
+    //    2) 「默认播放内核」从 GSY 设置页移到「播放内核设置」页顶部卡片下方，
+    //       搜索索引落点同步改到该页。
+    //    3) 三张内核卡片等高：「默认」一行改为始终占位、未选中用透明色。
+    //    4) README 重写为工程化结构，突出核心优势，功能清单按代码核对补全。
+    versionCode = 4051
     versionName = "1.7.0"
 
     vectorDrawables {
