@@ -7,6 +7,7 @@ import app.marlboroadvance.mpvex.di.DatabaseModule
 import app.marlboroadvance.mpvex.di.FileManagerModule
 import app.marlboroadvance.mpvex.di.PreferencesModule
 import app.marlboroadvance.mpvex.domain.network.FOLDER_COVER_CACHE_VERSION
+import app.marlboroadvance.mpvex.presentation.crash.ComposeCoroutineGuard
 import app.marlboroadvance.mpvex.presentation.crash.CrashActivity
 import app.marlboroadvance.mpvex.presentation.crash.CrashReporter
 import app.marlboroadvance.mpvex.presentation.crash.GlobalExceptionHandler
@@ -110,6 +111,16 @@ class App : Application() {
 
     Thread.setDefaultUncaughtExceptionHandler(GlobalExceptionHandler(applicationContext, CrashActivity::class.java))
     trace("uncaught handler set")
+
+    // ── 组合作用域的协程兜底 ──
+    // 界面上「LaunchedEffect / rememberCoroutineScope().launch → await Emby」这条链
+    // 只要没人 catch，网络失败就会一路走到上面的全局处理器，变成「崩溃 + 重启进程」。
+    // 这一层在 Recomposer 的上下文里挂一个只吞「远端/环境类失败」的处理器：
+    // 服务器连不上不再杀进程，代码 bug 仍然照旧弹崩溃页、照旧上报。
+    // ⚠️ 必须赶在任何 setContent 之前装上（下面会拉起界面），所以留在门禁之前 ——
+    //    它只是往进程内的协程上下文里塞一个回调，不碰网络、不碰用户数据。
+    val coroutineGuardInstalled = ComposeCoroutineGuard.install()
+    trace("compose coroutine guard installed=$coroutineGuardInstalled")
 
     // ── 任务视图隐私 ──
     // 只读写本机窗口标志与系统开关，不联网、不读用户文件，因此留在门禁之前。

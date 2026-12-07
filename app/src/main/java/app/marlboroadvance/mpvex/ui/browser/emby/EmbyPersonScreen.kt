@@ -267,9 +267,17 @@ data class EmbyPersonScreen(
       // 兼容服务端上对演员会全部失败（/Persons?Ids 不被支持、/Users/{uid}/Items/{id}
       // 可能 500），一旦提前 return，唯一可靠的收藏列表法一次都不会执行，红心永远灰。
       // 列表法打头，条目读取降级为兜底。
-      val fav = viewModel.loadPersonFavoriteState(current, personId)
+      // ⚠️ 两步都要自己接住异常：这两个是 ViewModel 里**没有**内部 runCatching 的直通方法，
+      //    服务器长时间不可达时会把 IOException 抛进组合作用域 —— 红心状态读不到只是「灰着」，
+      //    不该因此中断整页（更不该把异常交给全局崩溃处理）。
+      val fav = runCatching { viewModel.loadPersonFavoriteState(current, personId) }.getOrNull()
       // 列表法也给不出结论时，才退回按 Id 读条目（它可能自带 UserData）
-      val loaded = if (fav == null) viewModel.loadPersonById(current, personId) else null
+      val loaded =
+        if (fav == null) {
+          runCatching { viewModel.loadPersonById(current, personId) }.getOrNull()
+        } else {
+          null
+        }
       val base = loaded ?: EmbyItem(Id = personId, Name = personName, Type = "Person")
       personItem = when (fav) {
         null -> base

@@ -4925,7 +4925,21 @@ android {
     //    都为非空）；非空即视为「读数不可信」，收起两张卡片并跳过这一拍，不取消连播、不置
     //    `autoplayCancelled`。另在 `scrubTo` 的 firstMove 先手收一次，避免等下一拍（≤500ms）
     //    才收导致卡片闪一下。卡片自身动画、出现时长、切集时机均未改动。
-    versionCode = 4044
+    // versionCode 4045（versionName 仍为 1.6.99，修复轮不涨名）：Emby 长时间连不上会**崩进程**。
+    //    现场：`SocketTimeoutException ... after 15000ms`（`EmbyHttp` 重试 3 次、总耗时 82s）
+    //    → 0.4s 后 `System.exit called, status: 0` → 系统重启进程。
+    //    根因：抛异常的是**组合作用域**的协程（现场堆栈的 suppressed 上下文为
+    //    `MotionDurationScaleImpl + BroadcastFrameClock + StandaloneCoroutine + AndroidUiDispatcher`，
+    //    且带 kotlinx 的 `DiagnosticCoroutineContextException` —— 该标记只在「上下文里没有
+    //    `CoroutineExceptionHandler`、只能上报给全局」时追加）。这类协程挂在 Recomposer 的效果作业下，
+    //    没人 catch 就一路走到 `GlobalExceptionHandler` → 崩溃页 + `exitProcess(0)`。
+    //    全工程「事件回调 / LaunchedEffect 里直接 await Emby」而未接异常的点有 20 余处，
+    //    逐个补必然漏、新代码还会再写出来，所以在**构造 Recomposer 时**注入一个处理器：
+    //    只吞 `IOException` 一族与 `EmbyApiException`（服务器应答了但状态码不对），
+    //    其余异常原样抛出，崩溃页与上报语义不变。另把演员页两处直通的
+    //    `loadPersonFavoriteState` / `loadPersonById` 自己接住（读不到红心只该灰着）。
+    //    网络层重试次数、超时、UI 文案与任何业务逻辑均未改动。
+    versionCode = 4045
     versionName = "1.6.99"
 
     vectorDrawables {

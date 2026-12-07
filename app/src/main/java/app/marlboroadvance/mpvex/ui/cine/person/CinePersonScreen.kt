@@ -184,8 +184,16 @@ fun CinePersonScreen(
     // 红心不等网络：先用最小条目顶上
     personItem = EmbyItem(Id = personId, Name = personName, Type = "Person")
     val current = server ?: return@LaunchedEffect
-    val favorite = viewModel.loadPersonFavoriteState(current, personId)
-    val loaded = if (favorite == null) viewModel.loadPersonById(current, personId) else null
+    // 与 Classic 演员页同一口径：这两个 ViewModel 方法内部没有 runCatching，
+    // 服务器长时间不可达时会把 IOException 抛进组合作用域。读不到红心状态只是「灰着」，
+    // 不该中断这一页，更不该升级成一次进程崩溃。
+    val favorite = runCatching { viewModel.loadPersonFavoriteState(current, personId) }.getOrNull()
+    val loaded =
+      if (favorite == null) {
+        runCatching { viewModel.loadPersonById(current, personId) }.getOrNull()
+      } else {
+        null
+      }
     val base = loaded ?: EmbyItem(Id = personId, Name = personName, Type = "Person")
     personItem = when (favorite) {
       null -> base
