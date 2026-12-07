@@ -124,17 +124,6 @@ internal object SettingsRegistry {
       keywords = listOf("gesture", "brightness", "volume", "seek"),
     )
 
-  val gsy =
-    SettingsDestination(
-      id = "gsy",
-      section = "播放与控件",
-      titleRes = R.string.pref_gsy_player,
-      summaryRes = R.string.pref_gsy_player_summary,
-      icon = Icons.Outlined.PlayCircle,
-      screen = GsyPreferencesScreen,
-      keywords = listOf("gsy", "exo", "ijk", "kernel"),
-    )
-
   val playerEngine =
     SettingsDestination(
       id = "player_engine",
@@ -309,7 +298,6 @@ internal object SettingsRegistry {
       layout,
       feedToolbar,
       gesture,
-      gsy,
       playerEngine,
       dislike,
       folders,

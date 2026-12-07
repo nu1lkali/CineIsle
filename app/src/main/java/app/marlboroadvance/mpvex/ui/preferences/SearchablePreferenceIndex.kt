@@ -706,10 +706,10 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
     ))
     add(SearchablePreference(
         title = "默认播放内核",
-        summary = "GSY",
+        summary = "MPV / GSY / VLC",
         screenKeywords = listOf("GSY", "播放器", "内核", "渲染", "gsy", "player"),
         category = "入口与内核",
-        screen = GsyPreferencesScreen,
+        screen = PlayerEngineSettingsScreen,
     ))
     add(SearchablePreference(
         title = "长按用另一个内核播放",

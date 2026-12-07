@@ -272,13 +272,8 @@ object PreferencesScreen : Screen {
 
               PreferenceDivider()
 
-              // GSY 播放器是**独立的一套播放页**（内核 / 渲染 / 手势都跟 mpv 不共用），
-              // 所以它的配置单开一页：这一页改什么都不影响 mpv，反之亦然。
-              SettingsDestinationRow(SettingsRegistry.gsy) { backstack.add(it) }
-
-              PreferenceDivider()
-
               // 三内核总入口：MPV / GSY / VLC 各自的设置页从同一处切换。
+              // GSY 的独立配置页也从这里进，不再在主设置页单列一个重复入口。
               SettingsDestinationRow(SettingsRegistry.playerEngine) { backstack.add(it) }
 
               PreferenceDivider()

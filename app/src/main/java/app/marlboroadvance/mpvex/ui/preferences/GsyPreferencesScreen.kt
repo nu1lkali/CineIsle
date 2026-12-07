@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -145,50 +144,9 @@ object GsyPreferencesScreen : Screen {
 
           item {
             PreferenceCard {
-              // 这两项原本在 mpv 的「播放器」设置页里，已整块搬过来 ——
-              // 「长按用哪个内核播」说的就是「长按进不进 GSY 播放页」。
+              // 「默认播放内核」已移到「播放内核设置」页，这里只留长按反选。
+              // 反选要据此决定切到哪个内核，所以仍读同一个 playbackEngine 值。
               val playbackEngine by playerPrefs.playbackEngine.collectAsState()
-              ListPreference(
-                icon = {
-                  Icon(
-                    Icons.Outlined.Memory,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                  )
-                },
-                value = playbackEngine,
-                onValueChange = { playerPrefs.playbackEngine.set(it) },
-                modifier = Modifier.settingsAnchor("默认播放内核"),
-                title = { Text("默认播放内核", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                values = listOf("MPV", "GSY", "VLC"),
-                valueToText = { value ->
-                  AnnotatedString(
-                    when (value) {
-                      "GSY" -> "GSYVideoPlayer"
-                      "VLC" -> "VLC"
-                      else -> "mpv"
-                    },
-                  )
-                },
-                summary = {
-                  Text(
-                    text = when (playbackEngine) {
-                      "GSY" ->
-                        "默认使用 GSY 播放页。GSY 是独立播放页，配置见本页；" +
-                          "mpv 播放页的滤镜 / 字幕排版 / 解码器切换 / 章节在 GSY 下不可用"
-                      "VLC" ->
-                        "默认用 VLC 播放页。VLC 是独立内核，配置见 VLC 设置；" +
-                          "外挂字幕文件选择 / 投屏 / 后台播放仍在补齐"
-                      else ->
-                        "默认使用 mpv 播放页（功能最全）；详情页长按播放可临时选择 GSY / VLC"
-                    },
-                    color = MaterialTheme.colorScheme.outline,
-                  )
-                },
-              )
-
-              PreferenceDivider()
-
               val longPressReverse by playerPrefs.longPressReverseEngine.collectAsState()
               SwitchPreference(
                 icon = {
