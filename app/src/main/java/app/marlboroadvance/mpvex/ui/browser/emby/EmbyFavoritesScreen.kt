@@ -89,6 +89,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyTicks
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.components.pullrefresh.PullRefreshGridBox
+import app.marlboroadvance.mpvex.presentation.crash.ComposeCoroutineGuard.isCompositionLifecycleRace
 import app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyCardStyle
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMaintainButton
@@ -152,6 +153,18 @@ fun EmbyFavoritesScreen() {
   )
   val server by viewModel.currentServer.collectAsState()
   val scope = rememberCoroutineScope()
+
+  // 组合作用域退场竞态兜底：切 tab / 切筛选 / 页面弹出时旧 scope 可能已离开 composition，
+  // 此时 scope.launch 会**同步**抛 LeftCompositionCancellationException。该异常不走
+  // CoroutineExceptionHandler，会直接冒泡到全局崩溃页。在这里就地吞掉它；真正的代码 bug
+  // 仍照常抛出，不被掩盖。
+  fun launchGuarded(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    try {
+      scope.launch(block = block)
+    } catch (t: Throwable) {
+      if (!t.isCompositionLifecycleRace()) throw t
+    }
+  }
 
   // 当前 tab 落盘到偏好而非 rememberSaveable：需要跨冷启动恢复（重启后还停在上次选的 tab），
   // 而 saveable 只防旋转。两者同时维护会双写同一状态，出现不一致时更难排查。
@@ -474,7 +487,7 @@ fun EmbyFavoritesScreen() {
   ) {
     selectionMode = false
     selectedIds.clear()
-    scope.launch {
+    launchGuarded {
       val res = snackbarHostState.showSnackbar(
         message = batchResultText(actionLabel, result),
         actionLabel = if (undo != null) "撤销" else null,
@@ -500,7 +513,7 @@ fun EmbyFavoritesScreen() {
     when (action) {
       BatchAction.MARK_PLAYED ->
         if (current != null && ids.isNotEmpty()) {
-          scope.launch {
+          launchGuarded {
             val r = viewModel.setPlayedBatch(current, ids, true)
             finishBatch("标为已看", r) { viewModel.setPlayedBatch(current, ids, false) }
           }
@@ -508,7 +521,7 @@ fun EmbyFavoritesScreen() {
 
       BatchAction.MARK_UNPLAYED ->
         if (current != null && ids.isNotEmpty()) {
-          scope.launch {
+          launchGuarded {
             val r = viewModel.setPlayedBatch(current, ids, false)
             finishBatch("标为未看", r) { viewModel.setPlayedBatch(current, ids, true) }
           }
@@ -516,7 +529,7 @@ fun EmbyFavoritesScreen() {
 
       BatchAction.UNFAVORITE ->
         if (current != null && picked.isNotEmpty()) {
-          scope.launch {
+          launchGuarded {
             val r = viewModel.setFavoriteBatch(current, picked, false)
             // 取消收藏后这批已不在收藏页，重拉让列表同步
             load(force = true)
@@ -700,7 +713,7 @@ fun EmbyFavoritesScreen() {
               browserPreferences.embyFavoritesTab.set(it.name)
             }
           },
-          onRefresh = { scope.launch { load(force = true) } },
+          onRefresh = { launchGuarded { load(force = true) } },
         )
       }
     },
@@ -767,7 +780,7 @@ fun EmbyFavoritesScreen() {
         error != null -> EmbyEmptyState(
           message = error ?: "加载失败",
           buttonText = "重试",
-          onAction = { scope.launch { load(force = true) } },
+          onAction = { launchGuarded { load(force = true) } },
           isError = true,
           modifier = Modifier.align(Alignment.Center),
         )
@@ -781,7 +794,7 @@ fun EmbyFavoritesScreen() {
             else -> "还没有收藏任何工作室"
           },
           buttonText = "刷新",
-          onAction = { scope.launch { load(force = true) } },
+          onAction = { launchGuarded { load(force = true) } },
           modifier = Modifier.align(Alignment.Center),
         )
 
@@ -832,7 +845,7 @@ fun EmbyFavoritesScreen() {
               error = moviePage.error,
               loadedCount = moviePage.items.size,
               endText = moviePage.total?.let { "已显示全部 ${moviePage.items.size} / $it 项" },
-              onRetry = { scope.launch { server?.let { loadMoreMovies(it) } } },
+              onRetry = { launchGuarded { server?.let { loadMoreMovies(it) } } },
             )
           }
         }

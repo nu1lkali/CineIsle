@@ -104,6 +104,14 @@ internal object ComposeCoroutineGuard {
       // 取消不是失败：组合体被销毁时正常会有，别记也别拦。
       if (throwable is CancellationException) return@CoroutineExceptionHandler
 
+      // 组合作用域退场竞态：切 tab / 切筛选 / 页面弹出时，旧作用域刚被取消、
+      // 新作用域还没建立，中间一次 launch 抛 LeftCompositionCancellationException。
+      // 它的语义就是「这次 UI 副作用已经没人要了」，与取消同类，不该弹崩溃页。
+      if (throwable.isCompositionLifecycleRace()) {
+        Log.d(TAG, "已忽略组合作用域退场竞态：${throwable.javaClass.simpleName}")
+        return@CoroutineExceptionHandler
+      }
+
       if (!throwable.isRemoteOrEnvironmentFailure()) {
         // 真 bug：抛出去，交给系统 → GlobalExceptionHandler，崩溃页与上报保持不变。
         throw throwable
@@ -115,6 +123,29 @@ internal object ComposeCoroutineGuard {
           throwable.stackTraceToString().take(MAX_STACK_CHARS),
       )
     }
+
+  /**
+   * 是否为「组合作用域已经离开」的生命周期竞态。
+   *
+   * 不直接引用异常类型：该类在不同 Compose 版本里可见性变过，改成按类名 + 固定文案判定，
+   * 并且只认这一个特定异常，其他 `IllegalStateException` 仍照常抛给崩溃页。
+   */
+  internal fun Throwable.isCompositionLifecycleRace(): Boolean {
+    var current: Throwable? = this
+    var depth = 0
+    while (current != null && depth < 8) {
+      val name = current.javaClass.name
+      if (name == "androidx.compose.runtime.LeftCompositionCancellationException" ||
+        name.endsWith(".LeftCompositionCancellationException")
+      ) return true
+      if (current is IllegalStateException &&
+        current.message?.contains("coroutine scope left the composition", ignoreCase = true) == true
+      ) return true
+      current = current.cause
+      depth++
+    }
+    return false
+  }
 
   /**
    * 这次失败是不是「服务器/网络环境导致、重试也无解」的那一类。
