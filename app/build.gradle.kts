@@ -4996,7 +4996,7 @@ android {
     //    350ms 内」的失焦，长按被误判成任务切换，整个画布被 RenderEffect 高斯模糊。
     //    给 Session 加 pressing，触摸按下/抬起/取消维护；失焦判定中「手指仍按在本
     //    窗口且非底部手势区」直接忽略。真实切后台仍走生命周期与手势区判定，不受影响。
-    versionCode = 4052
+    versionCode = 4053
     versionName = "1.7.0"
 
     vectorDrawables {
