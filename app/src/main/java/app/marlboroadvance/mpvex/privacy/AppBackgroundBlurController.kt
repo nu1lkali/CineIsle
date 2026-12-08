@@ -332,6 +332,11 @@ object AppBackgroundBlurController {
     ) {
       return false
     }
+    // 长按：onLongPress 在抬手前就把菜单窗口摆出来抢焦点，此时 lastTouchUpAt 还是
+    // 上一次点击的时刻（已超出 350ms 窗口），会被当成任务切换把整个页面糊掉。
+    // 手指仍按在本窗口 ⇒ 这次失焦来自应用自己的菜单，不该遮挡。底部手势区例外，
+    // 那边仍由 systemTookOverAt 判定放行，真实切后台不受影响。
+    if (session.pressing && !session.bottomArmed) return true
     // 刚在本窗口内抬过手 ⇒ 大概率是应用自己的对话框 / 弹层 / 菜单抢的焦点
     if (now - session.lastTouchUpAt < SUPPRESS_AFTER_TOUCH_MS) return true
     // 刚按过键 ⇒ 可能是音量浮层，让位给 onPause
@@ -558,6 +563,8 @@ object AppBackgroundBlurController {
     var systemTookOverAt = 0L
     var lastTouchUpAt = 0L
     var lastKeyAt = 0L
+    /** 手指正按在本窗口上（含长按）：用于识别「按住时菜单抢焦点」而非任务切换。 */
+    var pressing = false
   }
 
   /**
@@ -573,13 +580,20 @@ object AppBackgroundBlurController {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
       when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> onDown(event.y)
+        MotionEvent.ACTION_DOWN -> {
+          session.pressing = true
+          onDown(event.y)
+        }
         MotionEvent.ACTION_UP -> {
+          session.pressing = false
           session.lastTouchUpAt = SystemClock.uptimeMillis()
           session.bottomArmed = false
           if (session.state == State.GESTURE_POSSIBLE) session.state = State.NORMAL
         }
-        MotionEvent.ACTION_CANCEL -> onCancel()
+        MotionEvent.ACTION_CANCEL -> {
+          session.pressing = false
+          onCancel()
+        }
       }
       return delegate.dispatchTouchEvent(event)
     }
