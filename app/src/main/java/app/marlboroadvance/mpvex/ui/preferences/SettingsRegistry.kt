@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.marlboroadvance.mpvex.R
@@ -72,6 +73,26 @@ internal object SettingsRegistry {
       icon = Icons.Outlined.Palette,
       screen = AppearancePreferencesScreen,
       keywords = listOf("theme", "dark", "light", "amoled", "color"),
+    )
+
+  /**
+   * 应用字体。
+   *
+   * 单独一页而不是塞进「外观」：字体是**要下载文件、占几十 MB、可单独删除**的一类资源，
+   * 混在主题配色里会让人以为点一下立刻生效；而且下载要讲体积与授权，需要整页的说明位。
+   */
+  val appFont =
+    SettingsDestination(
+      id = "app_font",
+      section = "外观",
+      titleText = "字体",
+      summaryText = "系统默认 · 思源黑体（简/日）· MiSans · OPPO Sans，选中后按需下载",
+      icon = Icons.Outlined.TextFields,
+      screen = AppFontScreen,
+      keywords =
+        listOf(
+          "font", "typeface", "字体", "字型", "思源", "黑体", "misans", "oppo", "日文", "japanese",
+        ),
     )
 
   val player =
@@ -294,6 +315,7 @@ internal object SettingsRegistry {
   val all: List<SettingsDestination> =
     listOf(
       appearance,
+      appFont,
       player,
       layout,
       feedToolbar,

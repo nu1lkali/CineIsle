@@ -104,6 +104,24 @@ class AppearancePreferences(
    */
   val loadingAnimationScale = preferenceStore.getFloat("loading_animation_scale", 1.1f)
 
+  /**
+   * 应用字体（`AppFont.key`，见 `ui/theme/AppFont.kt`）。
+   *
+   * 存字符串而不是 enum：字体清单里加一款、删一款都不该影响老用户的取值，
+   * 未知值由 `AppFont.fromKey` 统一回退成 `system`。
+   * ⚠️ **发布后不可改这些 key 字符串**，否则用户的选择会静默失效。
+   */
+  val appFont = preferenceStore.getString("app_font", "system")
+
+  /**
+   * 字体下载地址前缀（可选）。
+   *
+   * 默认空 ⇒ 用项目 release 的 `fonts` 标签。留这个口子是因为国内直连 GitHub 经常失败，
+   * 用户可以把同一批文件放到自己的镜像 / 网盘直链上，填前缀即可，不需要等发版。
+   * 非空时按 `前缀 + 文件名` 拼接，所以前缀要**以 / 结尾**。
+   */
+  val appFontMirror = preferenceStore.getString("app_font_mirror", "")
+
   val topLeftControls =
     preferenceStore.getString(
       "top_left_controls",

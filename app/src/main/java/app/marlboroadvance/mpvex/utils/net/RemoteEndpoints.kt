@@ -50,6 +50,41 @@ object RemoteEndpoints {
     return "$GITHUB_API_BASE/repos/${segs[0]}/${segs[1]}/releases/latest"
   }
 
+  /**
+   * 字体包（**可选字体**，不随安装包分发）在项目 release 里的下载地址。
+   *
+   * ## 为什么不把字体打进 APK
+   *
+   * 一款中文全字库字体动辄 8~17 MB，四款就是 40 MB 以上 —— 用户可能一款都不用。
+   * 所以字体按需下载，release 里挂一个 `fonts` 标签专门放这些文件，
+   * 后面想换字体版本也不需要发版（换资产即可，文件名不变）。
+   *
+   * @param repoUrl `R.string.github_repo_url`（`https://github.com/owner/repo`）
+   * @param tag 放字体的 release 标签，见 [FONT_RELEASE_TAG]
+   * @param assetName 资产文件名（与 `AppFont` 清单里的 `assetName` 一一对应）
+   * @return null = 仓库地址不合法，调用方按「下载失败」提示，不要抛异常
+   */
+  fun githubReleaseAsset(
+    repoUrl: String,
+    tag: String,
+    assetName: String,
+  ): String? {
+    val segs =
+      runCatching { URI(repoUrl.trim()).path }.getOrNull()
+        ?.trim('/')?.split('/')?.filter { it.isNotBlank() }
+        ?: return null
+    if (segs.size < 2) return null
+    return "https://github.com/${segs[0]}/${segs[1]}/releases/download/$tag/$assetName"
+  }
+
+  /**
+   * 存放可选字体资产的 release 标签。
+   *
+   * ⚠️ 与版本发布用的标签（`1.7.0` 之类）刻意分开：字体资产要在多个版本之间长期复用，
+   * 而版本 release 的资产每次出包都会被整批替换。
+   */
+  const val FONT_RELEASE_TAG: String = "fonts"
+
   // ══════════════════════════════════════════════════════════════════════
   // 在线字幕来源
   // ══════════════════════════════════════════════════════════════════════

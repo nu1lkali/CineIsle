@@ -4996,8 +4996,21 @@ android {
     //    350ms 内」的失焦，长按被误判成任务切换，整个画布被 RenderEffect 高斯模糊。
     //    给 Session 加 pressing，触摸按下/抬起/取消维护；失焦判定中「手指仍按在本
     //    窗口且非底部手势区」直接忽略。真实切后台仍走生命周期与手势区判定，不受影响。
-    versionCode = 4053
-    versionName = "1.7.0"
+    // versionCode 4053（versionName 仍为 1.7.0，修复轮不涨名）：
+    //    1) mpv 网速误算：demuxer-cache-time 是**绝对媒体时间**，seek 后整段前移，
+    //       按「Δ缓存末端 × 码率 / Δt」换算会把重填缓存算成几百 MB/s。改为拖动与
+    //       松手静默期内只 rebase + 保持读数，并用「位置漂移 vs 经过时间」识别 seek；
+    //       换算通道再加一道最大重填倍率上限，异常样本直接丢弃。
+    //    2) 切集后「不喜欢」红心滞留：mpv 侧原来只靠播放进度 10s 轮询去绑当前条目，
+    //       切集后最多 10 秒还显示上一集的状态。改为 loadPlaylistItemInternal 里
+    //       换完 playlistIndex 就当场 bind（同 key 幂等，轮询那条保留）。
+    // versionCode 4054（versionName 1.8.0，功能轮）：可选应用字体，按需下载。
+    //    字体不进 APK（一款中文全字库 8~17 MB，装四款抵得上半个安装包），改为在
+    //    「设置 → 外观 → 字体」里选中时从发布资产下载到 files/fonts，落地校验字体
+    //    魔数后再切全局 Typography；删除只删文件、偏好回落系统字体。清单含思源黑体
+    //    （简/日）、MiSans、OPPO Sans，日文单独一款解决中日汉字字形混排。
+    versionCode = 4054
+    versionName = "1.8.0"
 
     vectorDrawables {
       useSupportLibrary = true

@@ -216,6 +216,8 @@ fun MpvexTheme(content: @Composable () -> Unit) {
     val darkMode by preferences.darkMode.collectAsState()
     val amoledMode by preferences.amoledMode.collectAsState()
     val appTheme by preferences.appTheme.collectAsState()
+    // 可选字体（设置 → 外观 → 字体）。没下载 / 已删除 ⇒ 这里拿到 null ⇒ 维持系统字体。
+    val appFontKey by preferences.appFont.collectAsState()
     // Emby 卡片的统一外观（圆角 / 角标）：在主题层统一提供一次，全 App 的卡片自动保持一致
     val browserPreferences = koinInject<BrowserPreferences>()
     val embyCardCorner by browserPreferences.embyCardCorner.collectAsState()
@@ -223,6 +225,8 @@ fun MpvexTheme(content: @Composable () -> Unit) {
     val embyFolderIconBlue by browserPreferences.embyFolderIconBlue.collectAsState()
     val darkTheme = isSystemInDarkTheme()
     val context = LocalContext.current
+    val appFontFamily = rememberAppFontFamily(context, appFontKey)
+    val typography = remember(appFontFamily) { typographyWith(appFontFamily) }
 
     val useDarkTheme = when (darkMode) {
         DarkMode.Dark -> true
@@ -271,7 +275,7 @@ fun MpvexTheme(content: @Composable () -> Unit) {
         ThemeTransitionContent {
             MaterialTheme(
                 colorScheme = colorScheme,
-                typography = AppTypography,
+                typography = typography,
                 content = content,
                 motionScheme = MotionScheme.expressive(),
             )

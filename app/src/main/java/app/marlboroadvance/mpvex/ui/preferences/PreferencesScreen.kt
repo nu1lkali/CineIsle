@@ -216,6 +216,11 @@ object PreferencesScreen : Screen {
           item {
             PreferenceCard {
               SettingsDestinationRow(SettingsRegistry.appearance) { backstack.add(it) }
+
+              PreferenceDivider()
+
+              // 字体单独一页：文件按需下载、占空间、可删除，与配色不是一类东西
+              SettingsDestinationRow(SettingsRegistry.appFont) { backstack.add(it) }
             }
           }
           
