@@ -442,6 +442,9 @@ class PlayerViewModel(
         _netSpeedBytesPerSec.value = MpvNetSpeedSampler.sample(
           isMpv = PlayerLib.kind == EngineKind.MPV,
           isPaused = paused,
+          // 拖动进度条 / 横滑找片期间（含松手后等落点）mpv 在反复 seek + 重填缓存，
+          // 采样器只保持读数、不换算 —— 否则拖一下就飙到几百 MB/s。
+          isSeeking = _scrubTargetSec.value != null || seekPauseApplied,
         )
         delay(NET_SPEED_POLL_INTERVAL_MS)
       }
