@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.marlboroadvance.mpvex.database.entities.PlaybackStateEntity
 import app.marlboroadvance.mpvex.databinding.PlayerLayoutBinding
+import app.marlboroadvance.mpvex.domain.dislike.DislikeKey
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleMarks
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
@@ -6302,6 +6303,19 @@ private fun cancelAutoplayCountdown() {
 
     // Update playlist index
     playlistIndex = index
+
+    // ── 「不喜欢」按钮**当场**跟着切 ──
+    // 之前只靠 `EmbyPlaybackReporter` 那一轮进度轮询去 bind（10 秒一拍），切集后这段时间
+    // 按钮还亮着上一集的标记 —— 用户看到的就是「标了不喜欢，切下一集红心还亮着，几秒才灭」。
+    // 这里用平行数组（与 `playlist` 同序，换位 / 删除时同步维护）直接绑定：
+    // 一次 HashMap 查找、零 IO、与画面同帧。reporter 那次 bind 对相同 key 幂等，留着无妨。
+    runCatching {
+      val itemId = playlistItemIds.getOrNull(index)?.takeIf { it.isNotBlank() }
+      DislikePlayerActions.bind(
+        key = itemId?.let { id -> currentEmbyServerId()?.let { sid -> DislikeKey(sid, id) } },
+        title = getPlaylistTitleAt(index).orEmpty(),
+      )
+    }
 
     // Extract and set the new file name
     // 优先用发起方给的标题（Emby 等网络流 URL 末段是 "stream"，直译会得到假标题）
