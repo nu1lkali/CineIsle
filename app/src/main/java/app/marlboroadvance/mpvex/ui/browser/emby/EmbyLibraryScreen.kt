@@ -1197,6 +1197,53 @@ data class EmbyLibraryScreen(
       initialFirstVisibleItemIndex = cachedEntry?.scrollIndex ?: 0,
       initialFirstVisibleItemScrollOffset = cachedEntry?.scrollOffset ?: 0,
     )
+    /**
+     * 从详情页 / 播放器返回：把离开时那一屏接回来。
+     *
+     * 光靠上面那两个初始下标不够 —— 它们只在**第一次 measure 时列表里已经有条目**才作数。
+     * 列表缓存是按口径分桶的（[EmbyLibraryCache] 上限 16），翻过几个目录就可能把这个桶挤掉；
+     * 首帧为空时 LazyGrid 会把下标夹到 0，数据回来也不会自己回到原位。
+     * 用户看到的就是「从详情页返回后回到顶部」。
+     *
+     * 所以位置单独存一份（[ListScrollMemory]，与条目缓存互不耦合），数据一旦落位就显式滚一次。
+     * ⚠️ 只在**本次组合的第一次**取值（= 返回那一趟）：之后 cacheKey 变化
+     *    （切分类 / 换排序 / 改筛选）按约定回顶，不接旧位置 —— 见下面那条
+     *    `LaunchedEffect(cacheKey)` 的 else 分支。
+     */
+    val scrollMemoryKey = "emby-library|$cacheKey"
+    // 待接回的位置 + 它属于哪个口径。口径变了就作废：切分类 / 换排序 / 改筛选之后
+    // 呈现的是另一批内容，按约定要回顶，不能拿旧口径的位置去糊新列表。
+    var pendingScrollRestore by remember {
+      mutableStateOf(ListScrollMemory.get(scrollMemoryKey)?.let { scrollMemoryKey to it })
+    }
+    /**
+     * 这一趟组合里是否已经接回过位置。
+     *
+     * 「文件夹最新添加时间」这一档的顺序是异步算出来的，落位后照例要回顶（见
+     * `folderLatestAppliedGeneration`）。但从详情页返回时刚接回的位置不能被它抵掉，
+     * 所以让它让位一次。
+     */
+    var positionRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollMemoryKey, items.isNotEmpty()) {
+      val pending = pendingScrollRestore ?: return@LaunchedEffect
+      if (pending.first != scrollMemoryKey) {
+        pendingScrollRestore = null
+        return@LaunchedEffect
+      }
+      // 搜索态有自己的恢复路径（词 + 结果 + 位置整份回放），别在这里插一脚
+      if (searchActive) {
+        pendingScrollRestore = null
+        return@LaunchedEffect
+      }
+      // 等数据落位：首帧条目还没到时滚一次会被夹到 0，等于白接
+      if (items.isEmpty() || isActorListMode) return@LaunchedEffect
+      pendingScrollRestore = null
+      val (index, offset) = pending.second
+      if (index > 0 || offset > 0) {
+        positionRestored = true
+        gridState.scrollToItem(index, offset)
+      }
+    }
 
     // 离开本页（压栈进详情 / 季 / 演员页）的那一刻，把当前搜索态记进留存表 ——
     // 返回时由上面那个 ticket 取回来（见 [EmbySearchMemory] 的说明）。
@@ -1793,6 +1840,8 @@ data class EmbyLibraryScreen(
         //  · searchQuery 非空：搜索结果每批都是整批替换，同样要停第一条。
         if (reset && (pendingScrollTop || searchQuery.isNotBlank())) {
           pendingScrollTop = false
+          // 新数据整批替换 + 回顶 = 用户的主动语义，之前接回的位置到此结束
+          positionRestored = false
           // ⚠️ 必须是 scrollToTop()（= requestScrollToItem，挂到下一次 measure 且丢弃旧
           //    锚点 key），不是 scrollToItem。这里只是把 items 赋值了，重组/布局还没发生：
           //    scrollToItem 会把位置落在**旧列表**上执行完，随后新数据 measure 时
@@ -1912,6 +1961,10 @@ data class EmbyLibraryScreen(
         //   立刻滚一次只为点击后即时反馈，落位后那次才是真正生效的那次。
         else -> {
           pendingScrollTop = true
+          // 用户主动换了口径（切分类 / 换排序 / 改筛选）：这一趟要回顶，
+          // 把「返回接位置」的待办作废，别在下一次数据落位后又把旧位置拽回来。
+          pendingScrollRestore = null
+          positionRestored = false
           // 点击后即时反馈（真正的归位在 load() 数据落位那次）。
           // 同样用 scrollToTop()（= requestScrollToItem）：此刻新数据还没到，
           // scrollToItem 会白滚一次旧列表，反而给 LazyGrid 记下一个旧锚点 key。
@@ -1946,6 +1999,13 @@ data class EmbyLibraryScreen(
       onDispose {
         EmbyLibraryCache.putScroll(
           cacheKey,
+          gridState.firstVisibleItemIndex,
+          gridState.firstVisibleItemScrollOffset,
+        )
+        // 另存一份与条目缓存解耦的位置（见 pendingScrollRestore 处的说明）：
+        // 分桶被 LRU 挤掉、或返回后需要重拉时，位置仍然接得回去。
+        ListScrollMemory.put(
+          scrollMemoryKey,
           gridState.firstVisibleItemIndex,
           gridState.firstVisibleItemScrollOffset,
         )
@@ -2481,7 +2541,13 @@ data class EmbyLibraryScreen(
     // 与 LaunchedEffect(cacheKey) 那条「切档即时回顶」不打架：那条太早、会被重排
     // 抵掉，这一条才是真正生效的归位。
     LaunchedEffect(folderLatestAppliedGeneration) {
-      if (folderLatestAppliedGeneration > 0) gridState.scrollToTop()
+      if (folderLatestAppliedGeneration <= 0) return@LaunchedEffect
+      // 从详情页返回的那一趟：位置刚接回来，这条回顶必须让位（否则等于白接）
+      if (positionRestored) {
+        positionRestored = false
+        return@LaunchedEffect
+      }
+      gridState.scrollToTop()
     }
 
     // 「内容更新时间」重排模糊遮罩（v350）：

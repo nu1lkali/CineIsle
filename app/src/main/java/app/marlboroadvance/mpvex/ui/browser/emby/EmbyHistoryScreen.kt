@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,15 +73,42 @@ fun EmbyHistoryScreen() {
   val prefetchDistance = rememberPredictivePreloadDistance(browserPreferences)
   val scope = rememberCoroutineScope()
 
-  val resumeItems = remember { mutableStateListOf<EmbyItem>() }
-  var isLoading by remember { mutableStateOf(true) }
+  // ── 从详情页返回：带着离开前的条目与位置回来（见 [EmbyHistoryMemory]）──
+  // nav3 只组合栈顶 entry，进详情页时本页组合会被销毁；没有这一层，返回后两段列表
+  // 都是空的 —— 先闪骨架、再重拉一页，滚动位置就此丢失（用户反馈「进详情再返回，
+  // 回到最上面」）。票据用 rememberSaveable：entry 还在栈上就还原同一个值（命中），
+  // 重新进这个 tab 则是新值（正常首屏加载）。
+  val restoreTicket = rememberSaveable { java.util.UUID.randomUUID().toString() }
+  val restoredPage = remember {
+    // 任一侧拿不到服务器 Id 时先按「同一台」放行：冷启动恢复服务器是异步的，
+    // 这里因为 Id 还没到位就丢掉快照，返回保位就静默失效了。
+    EmbyHistoryMemory.take(restoreTicket)?.takeIf {
+      it.serverId == null || server?.id == null || it.serverId == server?.id
+    }
+  }
+  val resumeItems = remember {
+    mutableStateListOf<EmbyItem>().apply { restoredPage?.resumeItems?.let { addAll(it) } }
+  }
+  var isLoading by remember { mutableStateOf(restoredPage == null) }
   var error by remember { mutableStateOf<String?>(null) }
   val listState = rememberLazyListState()
   val listSource = listState.pagingSource()
 
   // 播放历史改真分页（清单 1.1）：原来固定 100 条，看过 300 部的人永远看不到第 101 部。
   // 「继续观看」是横向卡片，数量天然有限（未看完的片子），仍一次拉完。
-  val historyPage = remember { PagedList<EmbyItem>(HISTORY_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }) }
+  val historyPage = remember {
+    PagedList<EmbyItem>(HISTORY_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }).also { page ->
+      // 返回那一趟：已加载的那几页原样接回（连续页游标一起），不重新请求
+      restoredPage?.let {
+        page.seed(
+          items = it.items,
+          total = it.totalCount,
+          consumed = it.consumedCount,
+          hasMore = it.hasMore,
+        )
+      }
+    }
+  }
 
   /** 播放历史的分页加载器 */
   val historyLoader: suspend (Int, Int) -> PagedResult<EmbyItem> = hist@{ start, limit ->
@@ -115,7 +144,51 @@ fun EmbyHistoryScreen() {
     isLoading = false
   }
 
-  LaunchedEffect(server?.id) { load() }
+  // 返回那一趟不重拉第一页：快照是几秒前的，重拉会把已加载的几页砍回一页，
+  // 刚接回的滚动位置立刻被夹到末尾（表现是「返回后跳到列表中间偏下」）。
+  // 换服务器时 server?.id 变 ⇒ 本标记已消费，照常重新加载。
+  var skipFirstLoad by remember { mutableStateOf(restoredPage != null) }
+  LaunchedEffect(server?.id) {
+    if (skipFirstLoad) {
+      skipFirstLoad = false
+      return@LaunchedEffect
+    }
+    load()
+  }
+
+  // 接回离开时那一屏：数据已随快照就位，等列表真正有内容后再显式滚一次。
+  // ⚠️ 不能在数据为空时先滚（位置会被夹到 0），也不能只靠 rememberLazyListState
+  //    的初始下标（同一个理由，见 EmbyHistoryMemory 的 KDoc）。
+  var pendingScrollRestore by remember {
+    mutableStateOf(restoredPage?.let { it.scrollIndex to it.scrollOffset })
+  }
+  LaunchedEffect(historyPage.items.isNotEmpty(), resumeItems.isNotEmpty()) {
+    val target = pendingScrollRestore ?: return@LaunchedEffect
+    if (historyPage.items.isEmpty() && resumeItems.isEmpty()) return@LaunchedEffect
+    pendingScrollRestore = null
+    if (target.first > 0 || target.second > 0) {
+      listState.scrollToItem(target.first, target.second)
+    }
+  }
+
+  // 离开页面（进详情页 / 切 tab）时拍快照，返回时由上面那个票据取回
+  DisposableEffect(restoreTicket) {
+    onDispose {
+      EmbyHistoryMemory.attach(
+        restoreTicket,
+        EmbyHistoryMemory.Snapshot(
+          serverId = server?.id,
+          resumeItems = resumeItems.toList(),
+          items = historyPage.items,
+          totalCount = historyPage.total,
+          consumedCount = historyPage.consumedCount,
+          hasMore = historyPage.hasMore,
+          scrollIndex = listState.firstVisibleItemIndex,
+          scrollOffset = listState.firstVisibleItemScrollOffset,
+        ),
+      )
+    }
+  }
 
   // 触底自动续拉播放历史（继续观看是横向的，不参与）。
   // 预取距离走「预测性懒加载」开关（开 ≈ 一屏 / 关 ≈ 贴近末尾）

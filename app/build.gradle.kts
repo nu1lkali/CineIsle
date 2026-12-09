@@ -5053,7 +5053,19 @@ android {
     //    2) 网络页：收藏的目录、网络位置、搜索结果三个段落标题追加条目数。搜索态取命中数
     //       （visibleConnections.size），不是连接总数，否则标题与数字自相矛盾。
     //    计数全部落在页面固定区（筛选条 / 段落标题），不随列表滚动消失。
-    versionCode = 4061
+    // versionCode 4062（versionName 仍为 1.7.2，修复轮不涨名）：列表从详情页返回后丢滚动位置。
+    //    媒体库页、收藏页（影片 tab）、播放历史页三条列表点进详情再返回都会落在顶部：
+    //    nav3 的 NavDisplay 只组合栈顶 entry，返回后本页是全新组合，而 rememberLazyGridState /
+    //    rememberLazyListState 的初始下标（以及 saveable 恢复出来的下标）只在**首次 measure
+    //    时列表已有条目**才作数 —— 首帧为空就被夹到 0，数据回来也不会自己回到原位。
+    //    1) 媒体库：新增 EmbyListMemory.ListScrollMemory，滚动位置与条目缓存分桶解耦
+    //       （EmbyLibraryCache 上限 16，翻几个目录就可能把桶挤掉），数据落位后显式
+    //       scrollToItem 一次；「文件夹最新添加时间」那一档的异步落位回顶在返回这一趟让位。
+    //    2) 收藏页：以 EmbyFacetMemory 票据快照恢复已加载页 + 位置（续页游标一起），
+    //       首帧即有内容，不闪骨架、不重拉；快照按 server / tab / 排序 / 库筛选校验。
+    //    3) 播放历史：改用 EmbyHistoryMemory 存「继续观看 + 已加载页 + 位置」，
+    //       顶部横排与列表一起恢复，避免两段高度不一致把接回的坐标弄错。
+    versionCode = 4062
     versionName = "1.7.2"
 
     vectorDrawables {

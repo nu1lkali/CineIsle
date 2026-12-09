@@ -137,6 +137,9 @@ private const val SEARCH_AUTOFILL_MAX_PAGES = 10
  */
 private const val FAVORITE_SORT_AUTOFILL_MAX_PAGES = 10
 
+/** [EmbyFacetMemory] 里本页快照的 kind 标记（与演员 / 标签作品页共用同一张留存表）。 */
+private const val FAVORITE_PAGE_KIND = "favorites"
+
 /**
  * Emby 收藏页：展示服务器上标记为收藏的媒体、演员、类型与工作室。
  *
@@ -180,6 +183,25 @@ fun EmbyFavoritesScreen() {
     )
   }
 
+  // ── 从详情页返回：带着离开前已加载的那几页与滚动位置回来（见 [EmbyFacetMemory]）──
+  // nav3 只组合栈顶 entry，进详情页时本页组合会被销毁；下面这些 `remember` 里的数据
+  // 一起没了 ⇒ 返回后先闪骨架、重拉第一页，滚动位置随之丢失。
+  // 票据用 rememberSaveable：entry 还在返回栈上就还原同一个值（命中），
+  // 从 tab 栏重新进这个页面则是新值（正常首屏加载）。
+  // ⚠️ `favoriteLibraryId` 必须在取快照之前声明 —— 它是快照的匹配口径之一
+  //    （带着「按库筛选」离开、返回时筛选已被清掉的话，快照里的条目不是当前要查的那批）。
+  var favoriteLibraryId by rememberSaveable { mutableStateOf<String?>(null) }
+  val restoreTicket = rememberSaveable { java.util.UUID.randomUUID().toString() }
+  val restoredPage = remember {
+    EmbyFacetMemory.take(restoreTicket)?.takeIf {
+      it.matches(
+        serverId = server?.id,
+        kind = FAVORITE_PAGE_KIND,
+        filterId = favoriteLibraryId,
+      ) && it.itemTab == tab.name
+    }
+  }
+
   // ── 各 tab 各自的数据 ──
   // 影片走 [PagedList]（分页）；其余三个 tab 一次拉全量，沿用同一套 list 缓存，按 server.id 区分。
   // ⚠️⚠️ 这三份列表必须整体替换（`value = 新 list`），不能用 mutableStateListOf 就地改 ——
@@ -191,21 +213,34 @@ fun EmbyFavoritesScreen() {
   var studioItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
   val studioCache = remember { mutableStateOf<Pair<Long, List<EmbyItem>>?>(null) }
   /** 影片 tab 的分页缓存：serverId → 已加载页数（0 = 没加载过） */
-  val movieCache = remember { mutableStateOf<Pair<Long, Int>?>(null) }
+  // 返回那一趟直接以「已加载过」起值：否则 [loadMovies] 的「命中缓存就跳过请求」判据
+  // 不成立，会白重拉一次第一页（已加载的几页被砍掉，刚接回的位置也一起失效）。
+  val movieCache = remember { mutableStateOf(restoredPage?.let { (server?.id ?: 0L) to 1 }) }
   /** 上次成功拉取时用的排序口径（[sortKey]）。与缓存里的顺序不一致 ⇒ 缓存作废 */
-  var movieCacheSortKey by remember { mutableStateOf<String?>(null) }
-  var isLoading by remember { mutableStateOf(true) }
+  var movieCacheSortKey by remember { mutableStateOf(restoredPage?.sort) }
+  var isLoading by remember { mutableStateOf(restoredPage == null) }
   var error by remember { mutableStateOf<String?>(null) }
 
   /** 收藏影片的分页状态，滚到底自动续拉。 */
-  val moviePage = remember { PagedList<EmbyItem>(MOVIE_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }) }
+  val moviePage = remember {
+    PagedList<EmbyItem>(MOVIE_PAGE_SIZE, keyOf = { it.Id ?: it.Name ?: "" }).also { page ->
+      // 返回那一趟：已加载的几页原样接回（续页游标一起），首帧就有内容
+      restoredPage?.let {
+        page.seed(
+          items = it.items,
+          total = it.totalCount,
+          consumed = it.consumedCount,
+          hasMore = it.hasMore,
+        )
+      }
+    }
+  }
 
   // ── 按媒体库筛选（只作用于影片 tab）──
   // 条件下推服务端的 `ParentId`，不做本地过滤：收藏列表是分页的，本地筛只能筛
   // 「已加载的那几页」，总数与「滚到底」都会错。演员 / 类型 / 工作室不是 `/Items`
   // 返回的条目，那条端点认不了 ParentId，所以这三档不提供筛选。
   var libraryOptions by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var favoriteLibraryId by rememberSaveable { mutableStateOf<String?>(null) }
   // 库清单跟着服务器走；顺手把已经失效的选中项清掉（换了服务器，旧 Id 一定对不上）
   LaunchedEffect(server?.id) {
     val current = server ?: return@LaunchedEffect
@@ -604,6 +639,50 @@ fun EmbyFavoritesScreen() {
   // 下拉刷新：绕过本页缓存与 ViewModel 缓存强制重拉当前 tab
   val isRefreshing = remember { mutableStateOf(false) }
   val gridState = rememberLazyGridState()
+
+  // 接回离开时那一屏。数据已在上面随快照 seed 好，这里只需在**列表真有内容之后**
+  // 显式滚一次 —— 只靠 rememberLazyGridState 的初始下标会在首帧被夹到 0。
+  // 只对影片 tab 有效：其余 tab 不分页、也不带快照。
+  var pendingScrollRestore by remember {
+    mutableStateOf(restoredPage?.let { it.scrollIndex to it.scrollOffset })
+  }
+  LaunchedEffect(tab, visibleItems.isNotEmpty()) {
+    val target = pendingScrollRestore ?: return@LaunchedEffect
+    if (tab != FavoriteTab.MOVIE) {
+      pendingScrollRestore = null
+      return@LaunchedEffect
+    }
+    if (visibleItems.isEmpty()) return@LaunchedEffect
+    pendingScrollRestore = null
+    if (target.first > 0 || target.second > 0) {
+      gridState.scrollToItem(target.first, target.second)
+    }
+  }
+
+  // 离开页面（进详情页 / 切 tab）时拍快照，返回时由上面那个票据取回
+  DisposableEffect(restoreTicket) {
+    onDispose {
+      if (tab == FavoriteTab.MOVIE) {
+        EmbyFacetMemory.attach(
+          restoreTicket,
+          EmbyFacetMemory.Snapshot(
+            items = moviePage.items,
+            serverId = server?.id,
+            scrollIndex = gridState.firstVisibleItemIndex,
+            scrollOffset = gridState.firstVisibleItemScrollOffset,
+            totalCount = moviePage.total,
+            consumedCount = moviePage.consumedCount,
+            hasMore = moviePage.hasMore,
+            kind = FAVORITE_PAGE_KIND,
+            itemTab = tab.name,
+            sort = sortKey,
+            sortAsc = sortAsc,
+            filterId = favoriteLibraryId,
+          ),
+        )
+      }
+    }
+  }
 
   /**
    * 换媒体库 → **按新口径重拉首页**。
