@@ -5038,7 +5038,15 @@ android {
     //    BottomSheetDefaults.DragHandle 就贴到了左边；M3 自己是在 DragHandleWithTooltip 里
     //    用 Box(fillMaxWidth(), contentAlignment = Center) 居中的，补回这一层即可。
     //    Cine 自绘拖拽条本身 fillMaxWidth + 内部居中，不受影响。
-    versionCode = 4059
+    // versionCode 4060（versionName 仍为 1.7.1，修复轮不涨名）：FormSheet 底部缝隙与键盘回落。
+    //    1) 4059 把 max(键盘, 导航栏) 当外层底部内边距，抽屉表面就停在导航栏上方，
+    //       底下漏出一条能看到遮罩后内容的缝。改为表面一路铺到窗口底，inset 只打在
+    //       表面内部的内容上 —— 键盘收起时留导航栏，弹起时由外层抬升，任何时候都没有缝。
+    //    2) 4059 自己造了 200ms 的 inset 过渡，与系统键盘动画各跑一套：键盘已经落完，
+    //       内边距还在慢慢追，看起来就是抽屉「从上面掉下来」。改为整个抽屉吃 imePadding()
+    //       （与 M3 自己的 Box(fillMaxSize().imePadding()) 同口径），IME inset 由系统逐帧
+    //       下发，天然同步；内容侧只再让开导航栏，避免同一块键盘被扣两次。
+    versionCode = 4060
     versionName = "1.7.1"
 
     vectorDrawables {

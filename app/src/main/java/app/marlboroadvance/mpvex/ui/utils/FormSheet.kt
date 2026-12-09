@@ -3,7 +3,6 @@ package app.marlboroadvance.mpvex.ui.utils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,8 +21,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
@@ -74,12 +73,18 @@ import kotlinx.coroutines.launch
  *
  * ## 这条外壳的原则
  *
- * 1. **位置是布局的连续函数**：抽屉贴底、高度由内容决定，键盘只体现为
- *    `safeDrawing` 的底部内边距。键盘尺寸变化 = 一次平移，没有锚点、没有吸附。
- * 2. **窗口不再被二次处理**：`decorFitsSystemWindows = false` + 全屏宽度，
+ * 1. **谁的高度谁负责，且只算一次**：抽屉整体吃 `imePadding()`（与 M3 自己
+ *    `Box(fillMaxSize().imePadding())` 同口径），键盘弹起即把表面顶到键盘上沿；
+ *    表面内部只再让开导航栏 —— 不重复计算 IME，否则就是 M3 `modalWindowInsets`
+ *    那种「一块键盘扣两次」。
+ * 2. **不自造过渡**：IME inset 由系统逐帧下发（API 30+ 的 insets 动画），直接跟随即可
+ *    与键盘严丝合缝；自己再套一段 tween 只会两套动画打架，表现为抽屉先悬空、再慢慢掉下来。
+ * 3. **表面贴到窗口底**：外层的底部内边距一旦等于导航栏高度，抽屉就停在导航栏上方，
+ *    底下漏出一条能看到遮罩后内容的缝。所以 inset 打在**表面内部的内容**上，表面本身铺满到底。
+ * 4. **窗口不再被二次处理**：`decorFitsSystemWindows = false` + 全屏宽度，
  *    Compose 会把窗口软输入模式设成 `SOFT_INPUT_ADJUST_NOTHING`（S+），
  *    系统不会再 resize / pan 一次去和我们算的内边距叠加。
- * 3. **高度天然有界**：抽屉被父级 `maxHeight` 钳住，内容自己滚（`verticalScroll` /
+ * 5. **高度天然有界**：抽屉被父级 `maxHeight` 钳住，内容自己滚（`verticalScroll` /
  *    `LazyColumn`），永不出屏，也不会把输入框顶到键盘后面。
  *
  * ## 关闭方式
@@ -98,7 +103,6 @@ import kotlinx.coroutines.launch
  */
 private const val ENTER_MS = 220
 private const val EXIT_MS = 180
-private const val KEYBOARD_MS = 200
 
 @Composable
 fun FormSheet(
@@ -149,19 +153,9 @@ fun FormSheet(
       label = "formSheetScrim",
     )
 
-    // 键盘高度自成一个动画：IME inset 本身是「一次性跳到目标值」的，
-    // 直接拿它当内边距会让抽屉瞬移。这里做一次 200ms 过渡，抽屉就是滑到键盘上方。
-    val density = LocalDensity.current
-    val keyboardPx by animateIntAsState(
-      targetValue =
-        maxOf(
-          WindowInsets.ime.getBottom(density),
-          WindowInsets.navigationBars.getBottom(density),
-        ),
-      animationSpec = tween(KEYBOARD_MS),
-      label = "formSheetKeyboard",
-    )
-
+    // 键盘与导航栏不再由这里算：系统把 IME inset 逐帧下发（API 30+ 的 insets 动画），
+    // 抽屉只要直接吃这个 inset，就跟键盘严丝合缝。自己再写一段 tween 只会两套动画打架 ——
+    // 键盘已经起落完了，内边距还在慢慢追，看起来就是「从上面掉下来」。
     Box(modifier = modifier.fillMaxSize()) {
       // 遮罩铺满整屏（含状态栏与键盘区域），点一下关
       Box(
@@ -179,10 +173,11 @@ fun FormSheet(
         modifier =
           Modifier
             .fillMaxSize()
-            // 抽屉与键盘之间唯一的联系：底部留出键盘高度（收起时退回导航栏高度）。
-            // 位置由这一条约束连续求解，不存在「先吸附再重排」。
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .padding(bottom = with(density) { keyboardPx.toDp() }),
+            // 整个抽屉跟着键盘上抬，表面底边始终压在键盘上沿 —— 与 M3 自己的
+            // `Box(fillMaxSize().imePadding())` 同口径。这里不做任何自定义过渡：
+            // IME inset 由系统逐帧下发，抽屉自然与键盘同步，不会滞后「掉下来」。
+            .imePadding(),
         verticalArrangement = Arrangement.Bottom,
       ) {
         AnimatedVisibility(
@@ -202,7 +197,15 @@ fun FormSheet(
             tonalElevation = 0.dp,
             shadowElevation = 8.dp,
           ) {
-            Column {
+            Column(
+              modifier =
+                // 表面一直铺到窗口最底，内容只让开导航栏/手势条：
+                // 键盘那块高度已经由外层 imePadding 整个抬起来了，这里再算一次 IME
+                // 就是重复内边距（M3 的 modalWindowInsets 正是这么多扣一次）。
+                Modifier.windowInsetsPadding(
+                  WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
+                ),
+            ) {
               if (dragHandle != null) {
                 // 拖拽只挂在顶部这一条上：内容区的上下滑动是滚表单，不该顺手把抽屉拖走
                 Box(
