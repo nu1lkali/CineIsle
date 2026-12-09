@@ -50,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +57,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +90,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPersonScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.PersonMergeScreen
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -600,10 +599,14 @@ private fun EmbyMediaActionMenu(
 }
 
 /**
- * 功能窗的通用外壳：底部上划（ModalBottomSheet）。
+ * 功能窗的通用外壳：底部上划（[FormSheet]）。
  *
  * 主菜单只负责选操作，真正干活的界面都走这里 —— 表单、网格、确认框都装得下，
- * 而且底部上划比居中弹框更好点（离手指近），内容多时还能直接往下拖关掉。
+ * 而且底部上划比居中弹框更好点（离手指近）。
+ *
+ * ⚠️ 外壳是项目自己的 [FormSheet] 而不是 M3 的 `ModalBottomSheet`：这里一半的页面带
+ * 输入框，M3 抽屉的位置由锚点快照决定，键盘尺寸一变就吸附重排（表现为整张抽屉跳、
+ * 输入框点不动），细节见 [FormSheet] 的文档。
  */
 @Composable
 fun EmbyActionSheet(
@@ -618,10 +621,8 @@ fun EmbyActionSheet(
   dismissLabel: String? = "取消",
   content: @Composable ColumnScope.() -> Unit,
 ) {
-  ModalBottomSheet(
-    onDismissRequest = onDismissRequest,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-  ) {
+  // 表单抽屉统一外壳：位置由布局连续求解，不走 M3 的锚点吸附（见 ui/utils/FormSheet.kt）
+  FormSheet(onDismissRequest = onDismissRequest) {
     Column(
       modifier = Modifier
         .fillMaxWidth()

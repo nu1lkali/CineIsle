@@ -201,6 +201,7 @@ import app.marlboroadvance.mpvex.ui.player.feed.feedItemOf
 import app.marlboroadvance.mpvex.ui.utils.LazyGridSideScrollbar
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.BackdropMaterial
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
 import app.marlboroadvance.mpvex.ui.utils.scrollToTop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -4843,12 +4844,9 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
     // 已删除：演员 / 导演、工作室、清晰度、3D（用户要求去掉这些维度）。
     if (showFilterDialog) {
       // skipPartiallyExpanded：面板只有「展开 / 收起」两态，不允许停在半展开。
-      val filterSheetState =
-        androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-      ModalBottomSheet(
-        onDismissRequest = { showFilterDialog = false },
-        sheetState = filterSheetState,
-      ) {
+      // 抽屉里有「最低评分」这类输入框：外壳用 FormSheet，位置由布局连续求解
+      // （见 ui/utils/FormSheet.kt），键盘弹起时不会吸附重排。
+      FormSheet(onDismissRequest = { showFilterDialog = false }) {
         Column(
           modifier = Modifier
             .fillMaxWidth()

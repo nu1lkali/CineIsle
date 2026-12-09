@@ -20,11 +20,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.ui.cine.CineTheme
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
 
 /**
  * Cine 的二级表单外壳（玻璃底上划抽屉）。
@@ -66,13 +65,13 @@ fun CineSheetFrame(
   val colors = CineTheme.colors
   val type = CineTheme.type
 
-  ModalBottomSheet(
+  // 与 Classic 的 EmbyActionSheet 同一个外壳：位置由布局连续求解，不走 M3 的锚点吸附
+  // （键盘一改尺寸就吸附重排 ⇒ 整张抽屉跳、输入框点不动），见 ui/utils/FormSheet.kt。
+  FormSheet(
     onDismissRequest = onDismissRequest,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     containerColor = colors.glassSurface,
     scrimColor = colors.surface.copy(alpha = 0.52f),
     shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-    tonalElevation = 0.dp,
     // 自绘拖拽条：M3 默认那条是实色，压在玻璃上像一道脏印
     dragHandle = {
       Box(

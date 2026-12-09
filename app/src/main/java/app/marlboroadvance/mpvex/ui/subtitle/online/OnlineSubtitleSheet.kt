@@ -37,13 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,6 +65,8 @@ import app.marlboroadvance.mpvex.domain.subtitle.online.OnlineSubtitle
 import app.marlboroadvance.mpvex.domain.subtitle.online.OnlineSubtitleSource
 import app.marlboroadvance.mpvex.domain.subtitle.online.OnlineSubtitleTarget
 import app.marlboroadvance.mpvex.domain.subtitle.online.SubtitleMatchLevel
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
+import app.marlboroadvance.mpvex.ui.utils.isFormSheetImeVisible
 import kotlinx.coroutines.launch
 
 /**
@@ -118,7 +118,6 @@ fun OnlineSubtitleSheet(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val focus = LocalFocusManager.current
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   val vm: OnlineSubtitleViewModel =
     viewModel(factory = OnlineSubtitleViewModel.factory(context.applicationContext as Application))
@@ -129,12 +128,18 @@ fun OnlineSubtitleSheet(
 
   var confirmDelete by remember { mutableStateOf<DownloadedSubtitle?>(null) }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  // 关键词框会弹键盘：外壳用 FormSheet；键盘可见时占满可用高度，把空间留给结果列表
+  // （位置由布局连续求解，不会再吸附跳动，见 ui/utils/FormSheet.kt）。
+  val imeVisible = isFormSheetImeVisible()
+
+  FormSheet(onDismissRequest = onDismiss) {
     LazyColumn(
       // 固定高度而不是「内容多高就多高」：搜索结果是分两路先后到达的，内容高度会跳变，
       // 拖拽关闭时每一帧重新测量 ⇒ 手感和位置都会抖（与实验室选片面板同一个问题）。
       // ⚠️ 高度与时间线浮层共用 [ONLINE_SUBTITLE_PANEL_HEIGHT_FRACTION]，改一处等于改两处。
-      modifier = Modifier.fillMaxWidth().fillMaxHeight(ONLINE_SUBTITLE_PANEL_HEIGHT_FRACTION),
+      modifier = Modifier
+        .fillMaxWidth()
+        .fillMaxHeight(if (imeVisible) 1f else ONLINE_SUBTITLE_PANEL_HEIGHT_FRACTION),
       contentPadding = PaddingValues(bottom = 24.dp),
     ) {
       item(key = "header") {

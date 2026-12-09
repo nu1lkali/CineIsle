@@ -50,7 +50,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -60,7 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -93,6 +91,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.subtitle.lab.LabPreviewPane
 import app.marlboroadvance.mpvex.ui.subtitle.online.OnlineSubtitleSheet
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
+import app.marlboroadvance.mpvex.ui.utils.isFormSheetImeVisible
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -407,8 +407,8 @@ object SubtitleLabScreen : Screen {
     if (mediaPickerOpen) {
       // skipPartiallyExpanded + 固定高度内容，是为了解决「往下拖关闭时抖动」：
       // 内容高度随结果条数变化时，拖拽中每一帧都在重新测量，sheet 会自己跳。
-      val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-      ModalBottomSheet(onDismissRequest = { mediaPickerOpen = false }, sheetState = sheetState) {
+      // 面板里有搜索框：外壳用 FormSheet，位置由布局连续求解（见 ui/utils/FormSheet.kt）
+      FormSheet(onDismissRequest = { mediaPickerOpen = false }) {
         MediaPickerSheetContent(
           state = state,
           onQueryChange = vm::setMediaQuery,
@@ -704,11 +704,14 @@ private fun MediaPickerSheetContent(
   val showSearch = state.mediaQuery.isNotBlank()
   val rows = if (showSearch) state.searchResults else state.mediaCandidates
   val error = if (showSearch) state.searchError else state.mediaError
+  // 搜索框弹键盘时撑满可用高度：0.85 是按「不受键盘影响的屏高」定的比例，
+  // 键盘一来可用高度就变，锚点重算会让整张面板跳。
+  val imeVisible = isFormSheetImeVisible()
 
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .fillMaxHeight(0.85f)
+      .fillMaxHeight(if (imeVisible) 1f else 0.85f)
       .padding(horizontal = 16.dp),
   ) {
     Text(
@@ -1253,19 +1256,13 @@ private fun TimelineSheet(
   onSeek: (SubtitleCue) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val scope = rememberCoroutineScope()
   var filter by remember { mutableStateOf("") }
   var follow by remember { mutableStateOf(true) }
   val listState = rememberLazyListState()
 
-  // 「收起」不能直接把面板从组合里摘掉：那样 ModalBottomSheet 一帧内消失，没有任何过渡。
-  // 走 sheetState.hide() 让 M3 播完它自己的收起动画（下移 + 遮罩淡出），动画结束再关状态。
-  val closeAnimated: () -> Unit = {
-    scope
-      .launch { runCatching { sheetState.hide() } }
-      .invokeOnCompletion { if (!sheetState.isVisible) onDismiss() }
-  }
+  // 「收起」交给 FormSheet 自己的退场动画：外壳负责「放完动画再摘层」，
+  // 这里只要把关闭意图传出去，不用再手动驱动 sheetState。
+  val closeAnimated: () -> Unit = { onDismiss() }
 
   val visible =
     remember(cues, filter) {
@@ -1298,15 +1295,17 @@ private fun TimelineSheet(
     }
   }
 
-  ModalBottomSheet(
+  // 「在台词中查找」会弹键盘：外壳用 FormSheet；键盘可见时撑满可用高度，
+  // 把空间尽量留给列表。位置由布局连续求解，不会再吸附跳动（见 ui/utils/FormSheet.kt）。
+  val imeVisible = isFormSheetImeVisible()
+  FormSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
     scrimColor = Color.Transparent,
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .fillMaxHeight(0.62f)
+        .fillMaxHeight(if (imeVisible) 1f else 0.62f)
         .padding(horizontal = 16.dp),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {

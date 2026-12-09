@@ -14,17 +14,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +37,7 @@ import androidx.core.net.toUri
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.utils.history.RecentlyPlayedOps
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
+import app.marlboroadvance.mpvex.ui.utils.FormSheet
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,12 +83,10 @@ fun PlayLinkSheet(
     }
   }
 
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-
-  ModalBottomSheet(
+  // 输入网址会弹键盘：外壳用 FormSheet，位置由布局连续求解，不走 M3 的锚点吸附
+  // （见 ui/utils/FormSheet.kt）
+  FormSheet(
     onDismissRequest = handleDismiss,
-    sheetState = sheetState,
-    dragHandle = { BottomSheetDefaults.DragHandle() },
     modifier = modifier,
   ) {
     Column(
@@ -98,9 +94,8 @@ fun PlayLinkSheet(
         Modifier
           .fillMaxWidth()
           .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 16.dp)
-          // 内层限高自滚：不设上限时 Column 会把整份内容一次组合进
-          // ModalBottomSheet 的滚动容器，两层的 nestedScroll 抢手势 ⇒ 拖动发涩。
-          // 口径与 NetworkToolboxSheet 的分页 + 限高一致。
+          // 内层限高自滚：抽屉外壳只负责贴底与键盘内边距，滚动交给内容自己，
+          // 这样键盘弹起时也只有这一层在滚，不会和外壳抢手势。
           .heightIn(max = 480.dp)
           .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(16.dp),

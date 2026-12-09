@@ -5019,7 +5019,26 @@ android {
     //    从 1.7.0 直接进位到 1.8.0。约定是**末段 +1**（1.7.0 → 1.7.1 → … → 1.7.99
     //    才进 1.8.0），versionCode 每个包 +1 且不跳。此处把名字改回 1.7.1，并递增
     //    versionCode，避免「同 versionCode 两个 versionName」。
-    versionCode = 4056
+    // versionCode 4057（versionName 仍为 1.7.1，修复轮不涨名）：底部抽屉键盘跳动。
+    //    现象：刮削元数据抽屉里输入法弹起后切到另一个输入框，整张抽屉跳到另一个高度。
+    //    根因：ModalBottomSheet 窗口根已 imePadding()，内容默认 contentWindowInsets
+    //    （safeDrawing）又含 IME ⇒ 键盘高度扣两次，内容可用高度随键盘布局变化；而
+    //    draggableAnchors 每帧按 fullHeight − sheetHeight 重算锚点且直接吸附、无过渡。
+    //    修法：新增 ui/utils/SheetIme.kt，键盘可见时内容内边距只留顶部并撑满可用高度
+    //    （锚点恒为 0），键盘收起沿用 M3 原口径。已接入 EmbyActionSheet / CineSheetFrame /
+    //    网络连接表单 / 链接播放 / 媒体库筛选 / 字幕实验室（时间线与选片）/ 网络字幕面板。
+    // versionCode 4058（versionName 仍为 1.7.1，修复轮不涨名）：4057 的做法没解决问题 ——
+    //    只要位置还由 M3 的 DraggableAnchors 决定，IME 尺寸一变就会吸附，「点了没反应」
+    //    正是吸附落在按下与抬起之间把 click 判成移动取消。改为项目自己的 FormSheet：
+    //    全屏 Dialog（decorFitsSystemWindows=false ⇒ 系统不再 resize/pan），抽屉贴底、
+    //    高度由内容决定，键盘只体现为一次 200ms 过渡的底部内边距，位置由布局连续求解，
+    //    没有任何锚点与吸附；拖拽关闭只挂在顶部拖拽条上，不与内容滚动抢手势。
+    // versionCode 4059（versionName 仍为 1.7.1，修复轮不涨名）：FormSheet 拖拽条水平居中。
+    //    4058 把 dragHandle 放进 fillMaxWidth() 的 Box 却没给对齐方式，默认那条 32dp 的
+    //    BottomSheetDefaults.DragHandle 就贴到了左边；M3 自己是在 DragHandleWithTooltip 里
+    //    用 Box(fillMaxWidth(), contentAlignment = Center) 居中的，补回这一层即可。
+    //    Cine 自绘拖拽条本身 fillMaxWidth + 内部居中，不受影响。
+    versionCode = 4059
     versionName = "1.7.1"
 
     vectorDrawables {
