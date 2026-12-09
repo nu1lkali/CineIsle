@@ -12,10 +12,13 @@ import androidx.compose.ui.text.font.FontWeight
  * @param assetName release 里的资产文件名（也是本地落地文件名）
  * @param weight 该文件对应的字重。只有一个文件时固定 [FontWeight.Normal]，
  *   更粗的文本交给系统做合成加粗
+ * @param url 第三方直链。非空表示这款字体直接从原作者 / 镜像项目的发布页取，
+ *   **不占本项目的发布资产**（霞鹜系两款走这条路）；为空则落到本项目的 `fonts` 资产。
  */
 data class AppFontAsset(
   val assetName: String,
   val weight: FontWeight,
+  val url: String? = null,
 )
 
 /**
@@ -123,6 +126,68 @@ enum class AppFont(
     license = "OPPO Sans 字体许可 · 免费商用；不得修改字形，不得单独售卖字体",
     approxBytes = 9_120_176L,
     assets = listOf(AppFontAsset("OPPOSans3-Regular.ttf", FontWeight.Normal)),
+  ),
+  /**
+   * 霞鹜新晰黑：霞鹜文楷的黑体孪生，7 MB 出头，是清单里最轻的一款中文字体。
+   *
+   * 走**作者自己的发布页直链**（见 [AppFontAsset.url]），不进本项目的发布资产 ——
+   * 这类社区字体会持续更新，跟着作者发版比我们转发一份更不容易过期。
+   */
+  LxgwNeoXiHei(
+    key = "lxgw_neo_xihei",
+    title = "霞鹜新晰黑",
+    detail = "字形偏瘦，同字号装得下更多字 · 单一字重",
+    license = "SIL Open Font License 1.1 · 由 LXGW 项目发布，可免费商用",
+    approxBytes = 7_475_784L,
+    assets =
+      listOf(
+        AppFontAsset(
+          assetName = "LXGWNeoXiHei.ttf",
+          weight = FontWeight.Normal,
+          url = "https://github.com/lxgw/LxgwNeoXiHei/releases/download/v1.309/LXGWNeoXiHei.ttf",
+        ),
+      ),
+  ),
+
+  /**
+   * 霞鹜文楷（国标字形版）：楷体，笔画带书写感。
+   *
+   * 选 GB 版而不是默认版：GB 版按大陆字形标准排字（骨、直、今 等字），
+   * 和界面里其它中文的写法一致，不会出现「一个字两种骨架」。
+   * 体积 25 MB，是清单里最大的两款之一，所以下载确认框会先报体积。
+   */
+  LxgwWenKai(
+    key = "lxgw_wenkai",
+    title = "霞鹜文楷",
+    detail = "楷体，笔画带书写感 · 单一字重（更粗由系统合成）",
+    license = "SIL Open Font License 1.1 · 由 LXGW 项目发布，可免费商用",
+    approxBytes = 26_170_696L,
+    assets =
+      listOf(
+        AppFontAsset(
+          assetName = "LXGWWenKaiGB-Regular.ttf",
+          weight = FontWeight.Normal,
+          url =
+            "https://github.com/lxgw/LxgwWenkaiGB/releases/download/v1.530/LXGWWenKaiGB-Regular.ttf",
+        ),
+      ),
+  ),
+
+  /**
+   * 思源宋体（Noto Serif SC 可变字体）：清单里唯一的衬线字体。
+   *
+   * 影视详情页大量是成段的中文简介、影评与演职员表，衬线在长文上的可读性明显好于黑体；
+   * 黑体看标题、宋体读正文，是中文排版里最常规的一对搭配。
+   * 发的是可变字体：25 MB 覆盖 100–900 全部字重，不用为每个字重各存一份。
+   */
+  NotoSerifSC(
+    key = "noto_serif_sc",
+    title = "思源宋体",
+    detail = "衬线字形，长段简介与影评更好读 · 可变字重 100–900",
+    license = "SIL Open Font License 1.1 · 可免费商用、可原样分发",
+    approxBytes = 25_125_512L,
+    assets = listOf(AppFontAsset("NotoSerifSC-VF.ttf", FontWeight.Normal)),
+    variable = true,
   ),
   ;
 

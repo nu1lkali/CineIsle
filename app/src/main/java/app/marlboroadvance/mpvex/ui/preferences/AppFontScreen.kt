@@ -96,11 +96,19 @@ object AppFontScreen : Screen {
     // 磁盘状态不是 Compose 状态：安装 / 删除后用它把界面手动推一帧
     var diskStamp by remember { mutableStateOf(0) }
 
+    /**
+     * 单个文件的下载地址。
+     *
+     * 优先级：自填镜像前缀 > 字体自带的第三方直链 > 本项目发布资产。
+     * 镜像放最前，是因为它是用户拿来救急的（GitHub 直连不通时）—— 用户既然填了前缀，
+     * 说明已经把文件搬到能访问的地方，此时不该再被字体作者的域名盖掉。
+     */
     fun urlFor(asset: AppFontAsset): String? {
       val base = mirror.trim()
       if (base.isNotEmpty()) {
         return base.trimEnd('/') + "/" + asset.assetName
       }
+      asset.url?.let { return it }
       return RemoteEndpoints.githubReleaseAsset(
         repoUrl = context.getString(R.string.github_repo_url),
         tag = RemoteEndpoints.FONT_RELEASE_TAG,
@@ -220,6 +228,12 @@ object AppFontScreen : Screen {
               Spacer(Modifier.height(8.dp))
               Text(
                 text = "清单里每款字体都可免费商用，且按原文件分发、不做裁剪或改造（部分厂商的许可不允许改编字形）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+              )
+              Spacer(Modifier.height(8.dp))
+              Text(
+                text = "霞鹜系两款直接从作者发布页获取，其余由项目发布页提供；下方填写镜像地址时按文件名就近取，两类都适用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline,
               )

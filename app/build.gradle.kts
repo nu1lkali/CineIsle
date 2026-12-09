@@ -5009,7 +5009,13 @@ android {
     //    「设置 → 外观 → 字体」里选中时从发布资产下载到 files/fonts，落地校验字体
     //    魔数后再切全局 Typography；删除只删文件、偏好回落系统字体。清单含思源黑体
     //    （简/日）、MiSans、OPPO Sans，日文单独一款解决中日汉字字形混排。
-    versionCode = 4054
+    // versionCode 4055（versionName 仍为 1.8.0）：字体清单扩充 + 支持第三方直链。
+    //    1) 新增霞鹜新晰黑（7.5 MB，最轻的中文字体）、霞鹜文楷 GB（楷体）、思源宋体
+    //       （Noto Serif SC 可变字体，清单里唯一衬线，长段简介更好读）。
+    //    2) AppFontAsset 增加 url：非空的字体直接从作者发布页取，不进本项目发布资产，
+    //       社区字体跟着作者发版比我们转发副本更不容易过期。地址优先级
+    //       自填镜像 > 字体自带直链 > 本项目 fonts 资产。
+    versionCode = 4055
     versionName = "1.8.0"
 
     vectorDrawables {
