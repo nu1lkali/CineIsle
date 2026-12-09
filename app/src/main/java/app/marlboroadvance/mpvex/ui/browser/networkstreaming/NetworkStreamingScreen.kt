@@ -274,9 +274,10 @@ object NetworkStreamingScreen : Screen {
           item {
             if (!searchNarrows) {
               Spacer(modifier = Modifier.height(24.dp))
-              SectionHeader(stringResource(R.string.i18n_network_locations))
+              SectionHeader(stringResource(R.string.i18n_network_locations), connections.size)
             } else {
-              SectionHeader("搜索结果")
+              // 搜索态：标题写「搜索结果」，数字就必须是**命中数**（不是连接总数）
+              SectionHeader("搜索结果", visibleConnections.size)
             }
           }
 
@@ -496,16 +497,32 @@ object NetworkStreamingScreen : Screen {
  *
  * 三个段落（直链 / 收藏的目录 / 网络位置）共用同一个组件 —— 之前三处各写一份
  * `Text(style=titleLarge, Bold, primary)`，样式一致性全靠人肉同步，迟早跑偏。
+ *
+ * [count] 给「这一段有几项」：收藏目录、网络位置、搜索结果都传。搜索态传的是**命中数**
+ * （`visibleConnections.size`），不是连接总数 —— 标题写着「搜索结果」，旁边却挂着全部
+ * 连接数，读起来自相矛盾。直链段没有条目概念，传 null 就不显示。
  */
 @Composable
-private fun SectionHeader(text: String) {
-  Text(
-    text = text,
-    style = MaterialTheme.typography.titleLarge,
-    fontWeight = FontWeight.Bold,
-    color = MaterialTheme.colorScheme.primary,
+private fun SectionHeader(text: String, count: Int? = null) {
+  Row(
     modifier = Modifier.padding(vertical = 8.dp),
-  )
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.titleLarge,
+      fontWeight = FontWeight.Bold,
+      color = MaterialTheme.colorScheme.primary,
+    )
+    if (count != null) {
+      Text(
+        text = "· $count",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp),
+      )
+    }
+  }
 }
 
 /**
@@ -533,7 +550,7 @@ private fun FavoriteDirsSection(
   Column(
     modifier = Modifier.fillMaxWidth(),
   ) {
-    SectionHeader(stringResource(R.string.i18n_favorite_dirs))
+    SectionHeader(stringResource(R.string.i18n_favorite_dirs), favorites.size)
     LazyRow(
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

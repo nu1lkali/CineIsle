@@ -5046,8 +5046,15 @@ android {
     //       内边距还在慢慢追，看起来就是抽屉「从上面掉下来」。改为整个抽屉吃 imePadding()
     //       （与 M3 自己的 Box(fillMaxSize().imePadding()) 同口径），IME inset 由系统逐帧
     //       下发，天然同步；内容侧只再让开导航栏，避免同一块键盘被扣两次。
-    versionCode = 4060
-    versionName = "1.7.1"
+    // versionName 1.7.2 / versionCode 4061（功能轮，末段 +1）：网络位置显示项目数。
+    //    1) 目录页：类型筛选 / 排序那一行的右侧显示当前目录的项目数。数值取**过滤后**的
+    //       条数（类型筛选 + 搜索词都已生效），被收窄时写成「12 / 348 项」—— 只给一个
+    //       小数字会被当成「这个文件夹只有 12 个 / 没加载全」。
+    //    2) 网络页：收藏的目录、网络位置、搜索结果三个段落标题追加条目数。搜索态取命中数
+    //       （visibleConnections.size），不是连接总数，否则标题与数字自相矛盾。
+    //    计数全部落在页面固定区（筛选条 / 段落标题），不随列表滚动消失。
+    versionCode = 4061
+    versionName = "1.7.2"
 
     vectorDrawables {
       useSupportLibrary = true

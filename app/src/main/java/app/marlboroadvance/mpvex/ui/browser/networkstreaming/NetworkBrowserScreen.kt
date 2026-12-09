@@ -1474,6 +1474,12 @@ data class NetworkBrowserScreen(
               onGroupModeChange = viewModel::setGroupMode,
               onTypeGroupingChange = viewModel::setTypeGrouping,
             )
+            Spacer(modifier = Modifier.weight(1f))
+            // 这一行右边的空位本来就白放着：筛完 / 搜完到底剩几条，原来只能靠数列表
+            NetworkFolderItemCount(
+              shown = visibleFiles.size,
+              total = files.size,
+            )
           }
         }
 
@@ -3312,6 +3318,31 @@ private fun SectionHeader(text: String) {
     style = MaterialTheme.typography.titleMedium,
     color = MaterialTheme.colorScheme.primary,
     modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+  )
+}
+
+/**
+ * 当前目录的项目数。
+ *
+ * 数值始终取**过滤后**的条数（类型筛选 + 搜索词都已生效）：用户要看的是「马上会看到的
+ * 这个列表有多少条」，不是「服务端返回了多少条」。被收窄时再补上总数（`12 / 348 项`），
+ * 否则「这个文件夹只有 12 个」会被误当成没加载全。
+ *
+ * 放控制条右侧而不是顶栏：这一行本来就是「筛选 / 排序」的作用区，数字紧挨着产生它的
+ * 控件，因果关系一眼可见；顶栏宽度要留给文件夹名（见本页顶栏的注释）。
+ */
+@Composable
+private fun NetworkFolderItemCount(
+  shown: Int,
+  total: Int,
+  modifier: Modifier = Modifier,
+) {
+  Text(
+    text = if (shown == total) "共 $total 项" else "$shown / $total 项",
+    style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    modifier = modifier,
   )
 }
 
