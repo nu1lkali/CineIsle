@@ -30,18 +30,20 @@ import kotlin.math.roundToInt
  * ## 参数为什么是这样
  *
  * - **位移是主要表达，明暗只是配套**：早前位移只取 2%（约 8dp），肉眼几乎看不出
- *   横向移动，观感退化成「只有明暗闪一下」。现在进入页从右侧 14% 处滑回原位
- *   （手机上约 55dp），旧页同时向左漂离 6% 并淡出 —— 两层在**横向错开**，
+ *   横向移动，观感退化成「只有明暗闪一下」。现在进入页从右侧 18% 处滑回原位
+ *   （手机上约 70dp），旧页同时向左漂离 8% 并淡出 —— 两层在**横向错开**，
  *   推入的方向感由此而来。
  * - ⚠️ **错开之后才允许两层同时在场**：v4028 的叠影来自两页停在**同一位置**且都半透明，
- *   文字完全重合。现在两页横坐标始终不同（0 → -6% 与 +14% → 0），叠加区是两块
- *   错开的画面，读起来是「推进」而不是「重影」。因此退出可以拉长到 160ms，
- *   刚好在新页滑进来的过程中淡完，中途不会露出窗口底色（黑闪）。
+ *   文字完全重合。现在两页横坐标始终不同（0 → -8% 与 +18% → 0），各自的缺口由对方
+ *   盖住，叠加区是两块错开的画面 —— 读起来是「推进」而不是「重影」，中途也不会
+ *   露出窗口底色（黑闪）。
  * - **全程不缩放**：整页做 0.97~0.98 这种非整数倍缩放，文字要重新栅格化，
- *   边缘在 200ms 里持续抖动，观感上是「闪」而不是「动」。
- * - **节奏**：进入 200ms（延迟 40ms 起跑）、退出 160ms，重叠约 120ms ——
- *   旧页在新页滑到一半时淡完，不拖尾也不抢戏。缓动统一 LinearOutSlowIn：
- *   起步快、尾巴长，点下去立刻就有反应。
+ *   边缘在 300ms 里持续抖动，观感上是「闪」而不是「动」。
+ * - **节奏（v4063 放慢）**：进入 320ms、无起跑延迟，退出 300ms —— 两页几乎同时结束，
+ *   旧页在新页基本归位时才淡完。原来是 200ms + 40ms 延迟、退出 160ms，缓动起步即满速，
+ *   一帧就跨掉大半位移，用户反馈「太快，看不清推拉的过程」。
+ * - **缓动分工**：进入用 [FastOutSlowInEasing]（起止都有减速段，位移过程看得清），
+ *   退出用 [LinearOutSlowInEasing]（前期淡得快，尽早让位、不留残影）。
  * - **位移比例是占窗口宽度算的**：换屏宽、折叠展开都不用改常量。
  *
  * ## 动画降级
@@ -54,25 +56,40 @@ import kotlin.math.roundToInt
 /** 转场时长与位移。改这里就作用于全 App。 */
 object ScreenTransitions {
   /** 进入页滑回原位并淡入走完的时长。 */
-  const val ENTER_MS = 200
-
-  /** 进入页的起跑延迟。要比 [EXIT_MS] 短很多 —— 旧页还在半透明时就该看见新页推入。 */
-  const val ENTER_DELAY_MS = 40
+  const val ENTER_MS = 320
 
   /**
-   * 退出页淡出的时长。故意拉长到接近进入时长：旧页要一直盖住画面，
-   * 直到新页滑进来，中途露出窗口底色就是黑闪。
+   * 进入页的起跑延迟。
+   *
+   * 0 = 点下去立刻动。原先留 40ms 是想让旧页先让开，实际观感是「按下去没反应，
+   * 然后画面已经换完了」—— 与「看清推拉」正好相反。从容感应当来自时长，不是延迟。
    */
-  const val EXIT_MS = 160
+  const val ENTER_DELAY_MS = 0
 
-  /** 进入页起始横向偏移，占窗口宽度的比例。手机上约 55dp —— 看得出是「推入」。 */
-  const val SLIDE_RATIO = 0.14f
+  /**
+   * 退出页淡出 / 漂离的时长。
+   *
+   * 刻意比 [ENTER_MS] 短 20ms：旧页只负责「别在新页归位前淡到透明」，
+   * 留这点余量就够，再长会拖成残影。
+   */
+  const val EXIT_MS = 300
+
+  /** 进入页起始横向偏移，占窗口宽度的比例。手机上约 70dp —— 看得出是「推入」。 */
+  const val SLIDE_RATIO = 0.18f
 
   /** 退出页向左漂离的比例。只为让两页横坐标错开，不与进入页抢视线。 */
-  const val EXIT_SLIDE_RATIO = 0.06f
+  const val EXIT_SLIDE_RATIO = 0.08f
 
   /** 预测性返回时当前页缩到的比例。比原先的 0.9 收敛，避免与手势叠加后夸张。 */
   const val PREDICTIVE_SCALE = 0.96f
+
+  /**
+   * 预测性返回（手指抬起后的补齐动画）时长。
+   *
+   * 独立于 [ENTER_MS]：这一段是跟着手指走的收尾，拉到 320ms 只会变成
+   * 「手指都抬起了，画面还在慢慢动」。
+   */
+  const val PREDICTIVE_MS = 220
 }
 
 /** 位移像素：按窗口宽度比例换算，换屏宽、换折叠形态都不用改常量。 */
@@ -100,14 +117,14 @@ fun screenEnterFromRight(enabled: Boolean = true): EnterTransition =
       tween(
         ScreenTransitions.ENTER_MS,
         delayMillis = ScreenTransitions.ENTER_DELAY_MS,
-        easing = LinearOutSlowInEasing,
+        easing = FastOutSlowInEasing,
       ),
     ) +
       slideIn(
         tween(
           ScreenTransitions.ENTER_MS,
           delayMillis = ScreenTransitions.ENTER_DELAY_MS,
-          easing = LinearOutSlowInEasing,
+          easing = FastOutSlowInEasing,
         ),
       ) { size ->
         slideOffset(size.width, +1)
@@ -134,14 +151,14 @@ fun screenEnterFromLeft(enabled: Boolean = true): EnterTransition =
       tween(
         ScreenTransitions.ENTER_MS,
         delayMillis = ScreenTransitions.ENTER_DELAY_MS,
-        easing = LinearOutSlowInEasing,
+        easing = FastOutSlowInEasing,
       ),
     ) +
       slideIn(
         tween(
           ScreenTransitions.ENTER_MS,
           delayMillis = ScreenTransitions.ENTER_DELAY_MS,
-          easing = LinearOutSlowInEasing,
+          easing = FastOutSlowInEasing,
         ),
       ) { size ->
         slideOffset(size.width, -1)
@@ -168,7 +185,7 @@ fun predictiveBackEnter(enabled: Boolean = true): EnterTransition =
   if (!enabled) {
     EnterTransition.None
   } else {
-    fadeIn(tween(ScreenTransitions.ENTER_MS, easing = FastOutSlowInEasing))
+    fadeIn(tween(ScreenTransitions.PREDICTIVE_MS, easing = FastOutSlowInEasing))
   }
 
 /** 预测性返回：当前页随手势缩小并淡出，缩到 [ScreenTransitions.PREDICTIVE_SCALE]。 */
@@ -176,9 +193,9 @@ fun predictiveBackExit(enabled: Boolean = true): ExitTransition =
   if (!enabled) {
     ExitTransition.None
   } else {
-    fadeOut(tween(ScreenTransitions.ENTER_MS, easing = FastOutSlowInEasing)) +
+    fadeOut(tween(ScreenTransitions.PREDICTIVE_MS, easing = FastOutSlowInEasing)) +
       scaleOut(
-        animationSpec = tween(ScreenTransitions.ENTER_MS, easing = FastOutSlowInEasing),
+        animationSpec = tween(ScreenTransitions.PREDICTIVE_MS, easing = FastOutSlowInEasing),
         targetScale = ScreenTransitions.PREDICTIVE_SCALE,
         transformOrigin = TransformOrigin.Center,
       )

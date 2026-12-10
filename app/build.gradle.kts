@@ -5065,8 +5065,15 @@ android {
     //       首帧即有内容，不闪骨架、不重拉；快照按 server / tab / 排序 / 库筛选校验。
     //    3) 播放历史：改用 EmbyHistoryMemory 存「继续观看 + 已加载页 + 位置」，
     //       顶部横排与列表一起恢复，避免两段高度不一致把接回的坐标弄错。
-    versionCode = 4062
-    versionName = "1.7.2"
+    // versionName 1.7.3 / versionCode 4063（体验轮，末段 +1）：页面推拉转场放慢。
+    //    用户反馈「动画太快看不清推拉过程」。原参数为进入 200ms（延迟 40ms 起跑）、
+    //    退出 160ms、位移 14%，缓动 LinearOutSlowInEasing 起步即满速 —— 一帧跨掉大半位移。
+    //    现在进入 320ms（无延迟）、退出 300ms、位移 18%（约 70dp），进入改 FastOutSlowIn
+    //    （起止都有减速段），退出仍用 LinearOutSlowIn（前期淡得快、尽早让位）。
+    //    预测性返回单独取 220ms：那是跟手的收尾，不该跟着变慢。改的仍只有
+    //    ui/utils/ScreenTransition.kt 一处，NavDisplay 与底部页签同时生效。
+    versionCode = 4063
+    versionName = "1.7.3"
 
     vectorDrawables {
       useSupportLibrary = true
