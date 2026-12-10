@@ -4,11 +4,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.ImageView
 import android.widget.Toast
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,17 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Mail
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,10 +57,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.BuildConfig
@@ -85,50 +75,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
 /**
- * 关于页主卡的**固定品牌色板**。
+ * 关于页的视觉分工：**身份层 / 行为层 / 信息层**，三层各自一种语言，互不嵌套。
  *
- * ⚠️ 这是全 App 唯一刻意不跟随 MaterialTheme 的界面：设计稿 `about-privacy-redesign.html`
- * 给的是一套自洽的绿系视觉（中心亮黄绿 → 边缘薄荷绿 + 深墨绿字），它的漂亮恰恰来自
- * 这组固定色。之前把色值改成读 `colorScheme.primaryContainer/tertiaryContainer`，
- * 默认主题是紫（#794F81），容器色又被冲淡，渐变色差几乎为零 —— 真机就成了一块素卡，
- * 这正是「设计图漂亮、实际很丑」的根因。品牌展示卡用固定色是合理例外，与全局主题不冲突。
+ * ## 这一版为什么推倒重来
  *
- * 深浅两套各自保证对比度：浅色卡亮绿底 + 深墨绿字（>12:1），深色卡深绿底 + 浅薄荷字（>7:1）。
- * [accent] 是分组引导条的颜色（对应设计稿的 `--primary`）。
+ * 上一版把四套语言叠在同一张渐变卡里：
+ * ① 会呼吸的径向渐变底；② 描边玻璃按钮；③ hairline 分隔的状态行；④ 卡内再嵌一块
+ * 同样带渐变 + 呼吸 + 描边 + 高光的「设备信息玻璃板」。越往上叠，每一层都在争「谁更亮」，
+ * 结果是整块区域很闹，却看不出重点 —— 精致感来自**克制与对齐**，不来自层数。
+ *
+ * 另外两处是「不耐看」的直接原因：
+ * - **底色写死绿系**，且刻意不跟随主题。它在一屏之内确实抓眼，但与全 App 的紫/蓝紫主色
+ *   各说各话，切进切出像两个应用；且深色模式下那块深绿与 AMOLED 纯黑同屏时边界发脏。
+ * - **常驻动画**（5s 往返的光斑）。静止的界面才能被反复看而不烦；页面上一块永远在动的东西，
+ *   会让人误以为在加载，也压不住内容。
+ *
+ * ## 现在的做法
+ *
+ * - 身份层：一张**静止**的卡 —— 主题容器色 + 极淡主色辉光（右上角打光）+ 1dp 发丝边 +
+ *   顶部柔光。不动，但明暗有层次：卡在背景之上、logo 在卡之上，靠光与边而不是靠色相。
+ *   字阶只留三级：品牌词标（宽字距小写）/ 应用名（大字重）/ 版本与构建类型（两枚小胶囊）。
+ * - 行为层：回到 `PreferenceCard` 的标准行式列表。四个入口同一形态，右侧「值」或箭头区分
+ *   状态型动作与跳转型动作 —— 不再用「两颗玻璃按钮 + 两条状态行 + 一条胶囊」四种形状。
+ * - 信息层：设备信息独立成一张普通卡，分组小标题只做弱色提示，键值两列对齐；复制收进
+ *   该段的段标题右侧，避免整卡可点导致误触。
+ *
+ * ## 颜色
+ *
+ * 全部取自 `MaterialTheme.colorScheme`（`surfaceContainerHigh` / `outlineVariant` /
+ * `primary`）。主色只以 10%（深色 16%）透明度的辉光出现，因此换主题、换深浅、AMOLED
+ * 都不会出现「一块颜色压过整页」或「色差为零的素卡」—— 层次由明度与描边承担。
  */
-private data class AboutPalette(
-  val spot: Color,
-  val mid: Color,
-  val edge: Color,
-  val ink: Color,
-  val accent: Color,
-  val isDark: Boolean,
-)
-
-private val ABOUT_PALETTE_LIGHT =
-  AboutPalette(
-    spot = Color(0xFFD7E3B4),
-    mid = Color(0xFFCFE0CB),
-    edge = Color(0xFFCFE6DA),
-    ink = Color(0xFF0D2A22),
-    accent = Color(0xFF2F5F4F),
-    isDark = false,
-  )
-
-private val ABOUT_PALETTE_DARK =
-  AboutPalette(
-    spot = Color(0xFF3F735D),
-    mid = Color(0xFF2E5847),
-    edge = Color(0xFF203E33),
-    ink = Color(0xFFE8F3EC),
-    accent = Color(0xFFA9D6BC),
-    isDark = true,
-  )
-
-/** 按当前主题的明暗选色板。用 `onBackground` 亮度判定，跟随 App 的深度模式设定（含 AMOLED）。 */
-@Composable
-private fun aboutPalette(): AboutPalette =
-  if (MaterialTheme.colorScheme.onBackground.luminance() < 0.5f) ABOUT_PALETTE_LIGHT else ABOUT_PALETTE_DARK
 
 @Serializable
 object AboutScreen : Screen {
@@ -169,6 +146,10 @@ object AboutScreen : Screen {
         }
     }
 
+    // 只取一次：设备信息要同时用于展示与「复制」，两次采样有概率不一致。
+    val deviceInfo = remember { collectDeviceInfo() }
+    val checking = updateState is UpdateViewModel.UpdateState.Loading
+
     Scaffold(
       topBar = {
         TopAppBar(
@@ -192,225 +173,52 @@ object AboutScreen : Screen {
         )
       },
     ) { paddingValues ->
-      // 主卡用 [aboutPalette] 的固定品牌绿，刻意不跟随 MaterialTheme —— 原因见 AboutPalette 注释。
-      // 光斑在三色之间缓慢摆动，中心亮点始终在文字「背后」流动，而不是从字上扫过去。
-      val palette = aboutPalette()
-      val transition = rememberInfiniteTransition()
-      val fraction by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec =
-          infiniteRepeatable(
-            animation = tween(durationMillis = 5000),
-            repeatMode = RepeatMode.Reverse,
-          ),
-      )
-      val cornerRadius = 28.dp
-      
       Column(
         modifier =
           Modifier
             .padding(paddingValues)
             .verticalScroll(rememberScrollState()),
       ) {
-        // ── 这张卡为什么不再用 PreferenceCard ──
-        // PreferenceCard 内部是 `Card { Column(padding(vertical = 8.dp)) { content() } }`，
-        // 也就是说它会在内容外面再套 8dp 的**上下**内边距。上一版把渐变画在内容里的
-        // 一个 Box 上，那个 Box 于是比卡片上下各小 8dp、左右却等宽 —— 而
-        // `drawRoundRect(cornerRadius = 28.dp)` 画的圆角矩形与卡片圆角错开 8dp，
-        // 卡片上下就各露出一条 surfaceContainer 的灰带，左右是月牙形的灰边。
-        // 看着就是「一张灰卡里嵌了一块方方的、上下有边的矩形」，比原来的平涂还难看。
-        //
-        // 现在整张卡自己画：裁切、底色、渐变、内边距绑在同一个节点上，
-        // 绘制矩形与卡片外沿完全重合，圆角也天然对齐，不存在「嵌一层」的可能。
-        // 外边距（16 / 8）与 PreferenceCard 保持一致，整页的卡片左边缘仍然对齐。
-        Box(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 8.dp)
-              .clip(RoundedCornerShape(cornerRadius))
-              // 底色垫在渐变之下：圆角抗锯齿那半个像素需要它，否则边缘露出背景色、显得毛躁。
-              // 用 edge 色而不是 surfaceContainer，描边处才是渐变的自然延续。
-              .background(palette.edge)
-              .drawWithCache {
-                // 光斑只在中右 / 下半区摆动：文字在左上，让色彩始终在它「背后流」。
-                val cx = size.width * (0.98f - 0.38f * fraction)
-                val cy = size.height * (0.06f + 0.86f * fraction)
-                // 半径跟着卡片尺寸走：同一套色在不同密度 / 屏宽上才有相近的分布。
-                val radius = size.maxDimension * 1.05f
+        AboutHeroCard(versionName = versionName, buildType = buildType)
 
-                // ① 主体：设计稿固定绿 —— 中心亮黄绿 → 中段薄荷绿 → 边缘深一档。
-                //    这是全 App 唯一刻意不跟随主题的卡，色值见 AboutPalette。
-                val body =
-                  Brush.radialGradient(
-                    0f to palette.spot,
-                    0.55f to palette.mid,
-                    1f to palette.edge,
-                    center = Offset(cx, cy),
-                    radius = radius,
-                  )
-                // ② 顶部柔光：很弱的一层，只提供玻璃质感，不再像以前那样把渐变整块冲淡
-                //    （那层 scrim 是「设计图漂亮、真机发灰」的直接原因，已移除）。
-                val sheen =
-                  Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.5f,
-                  )
-                // ③ 1dp 内描边：上亮下暗的细边，把卡片从背景里「托」起来，与圆角完全对齐。
-                val edge =
-                  Brush.verticalGradient(
-                    colors =
-                      listOf(
-                        Color.White.copy(alpha = 0.20f),
-                        Color.White.copy(alpha = 0.02f),
-                      ),
-                  )
-                val cr = CornerRadius(cornerRadius.toPx())
-                onDrawBehind {
-                  drawRoundRect(brush = body, cornerRadius = cr)
-                  drawRoundRect(brush = sheen, cornerRadius = cr)
-                  drawRoundRect(brush = edge, cornerRadius = cr, style = Stroke(1.dp.toPx()))
-                }
-              }
-              .padding(16.dp),
-        ) {
-            Column {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(64.dp)) {
-                  AndroidView(
-                    modifier = Modifier.matchParentSize(),
-                    factory = { ctx ->
-                      ImageView(ctx).apply {
-                        setImageResource(R.mipmap.ic_launcher)
-                      }
-                    },
-                  )
-                }
-
-                Spacer(modifier = Modifier.width(16.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = stringResource(id = R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.ink,
-                  )
-                  Text(
-                    text = stringResource(id = R.string.i18n_project_name_en),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    // 层级本身就是质感：标题 100%、英文名 88%、版本 82%、
-                    // 设备信息 85%（字号最小，反而要比版本行实一点）。全部拉成
-                    // 同一个「实」度会显得像一块印刷品，没有主次。
-                    color = palette.ink.copy(alpha = 0.88f),
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = "v$versionName $buildType",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink.copy(alpha = 0.82f),
-                  )
-                }
-              }
-
-              Spacer(modifier = Modifier.height(22.dp))
-
-              // ── 操作区 ──
-              // 之前是「两颗实心主按钮 + 一颗全宽次要按钮 + 一条浅底胶囊」四种形态堆在一起，
-              // 视觉重量全压在按钮上，反而没有主次。现在收成两层：
-              //   ① 两颗并列按钮（开源许可 / GitHub）—— 真正会去点的两件事；
-              //   ② 两条轻量行（检查更新 / 联系开发者）—— 状态型动作，右侧带当前值，
-              //      用 hairline 分隔，语境与设置页的行式列表一致。
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                AboutGlassButton(
-                  text = stringResource(id = R.string.pref_about_oss_libraries),
-                  icon = Icons.AutoMirrored.Outlined.Article,
-                  modifier = Modifier.weight(1f),
-                  onClick = { backstack.add(LibrariesScreen) },
-                )
-                AboutGlassButton(
-                  text = "GitHub",
-                  // 品牌按钮用 GitHub 官方 mark（单色 vector，随 tint 适配深浅主题），
-                  // 而不是通用的「代码」图标。
-                  iconPainter = painterResource(R.drawable.ic_github),
-                  modifier = Modifier.weight(1f),
-                  onClick = {
-                    // 没装浏览器时 startActivity 会抛 ActivityNotFoundException，静默吞掉
-                    runCatching {
-                      context.startActivity(
-                        Intent(
-                          Intent.ACTION_VIEW,
-                          context.getString(R.string.github_repo_url).toUri(),
-                        ),
-                      )
-                    }
-                  },
-                )
-              }
-
-              val checking = updateState is UpdateViewModel.UpdateState.Loading
-
-              // 「检查更新」入口。此前只有一套「自动检查」开关，而那个开关默认关、
-              // 界面上也没有开关项 ⇒ 用户点遍整个应用都触发不到。这里给一个显式入口：
-              // 走同一套 UpdateViewModel，检查结果由 Navigator 里的对话框承接。
-              // 分隔线前统一留 16dp：否则关掉更新功能的风味里，分割线会紧贴按钮下沿。
-              Spacer(modifier = Modifier.height(16.dp))
-
-              if (BuildConfig.ENABLE_UPDATE_FEATURE && updateViewModel != null) {
-                HorizontalDivider(color = palette.ink.copy(alpha = 0.12f))
-                AboutActionRow(
-                  label = "检查更新",
-                  icon = Icons.Outlined.Update,
-                  value = if (checking) "正在检查…" else "当前 v$versionName",
-                  enabled = !checking,
-                  onClick = { updateViewModel.checkForUpdate(manual = true) },
-                )
-              }
-
-              // 联系开发者：隐私政策与用户协议里承诺的反馈渠道，必须在应用内可点，
-              // 否则「有问题联系这个邮箱」就是一句空话。
-              // 只唤起邮件客户端（ACTION_SENDTO），不申请任何权限。
-              HorizontalDivider(color = palette.ink.copy(alpha = 0.12f))
-              AboutActionRow(
-                label = stringResource(id = R.string.i18n_about_contact_developer),
-                icon = Icons.Outlined.Mail,
-                value = DEVELOPER_EMAIL,
-                onClick = {
-                  runCatching {
-                    context.startActivity(
-                      Intent(Intent.ACTION_SENDTO, "mailto:$DEVELOPER_EMAIL".toUri()),
-                    )
-                  }
-                },
-              )
-
-              Spacer(modifier = Modifier.height(22.dp))
-
-              // ── 设备信息 ──
-              // 原来是一坨 8 行 `Key: value` 的 bodySmall 纯文本：字最小、行距最挤、
-              // 英文键名与哈希值混在一起，扫读成本最高，也是整张卡最「廉价」的一处。
-              // 现在按「应用与设备 / 播放内核」两组重排，键值两列对齐；
-              // 复制动作收进右上角胶囊按钮 —— 整卡可点容易误触复制。
-              // 复制的仍是 collectDeviceInfo() 原文（与崩溃页一致），
-              // 只重排展示，不改变粘贴给开发者的那份诊断串。
-              DeviceInfoPanel(
-                raw = collectDeviceInfo(),
-                // 与主卡共用同一个呼吸相位：设备面板不是「又一张静态卡」，
-                // 而是浮在主卡渐变之上、跟着它一起起伏的一层玻璃。
-                breath = fraction,
-                onCopy = {
-                  clipboardManager.setText(AnnotatedString(collectDeviceInfo()))
-                  Toast.makeText(context, "已复制设备信息", Toast.LENGTH_SHORT).show()
-                },
+        AboutActionsCard(
+          versionName = versionName,
+          checking = checking,
+          showUpdateEntry = BuildConfig.ENABLE_UPDATE_FEATURE && updateViewModel != null,
+          onCheckUpdate = { updateViewModel?.checkForUpdate(manual = true) },
+          onLibraries = { backstack.add(LibrariesScreen) },
+          onGithub = {
+            // 没装浏览器时 startActivity 会抛 ActivityNotFoundException，静默吞掉
+            runCatching {
+              context.startActivity(
+                Intent(
+                  Intent.ACTION_VIEW,
+                  context.getString(R.string.github_repo_url).toUri(),
+                ),
               )
             }
-          }
+          },
+          onContact = {
+            // 隐私政策与用户协议里承诺的反馈渠道，必须在应用内可点。
+            // 只唤起邮件客户端（ACTION_SENDTO），不申请任何权限。
+            runCatching {
+              context.startActivity(
+                Intent(Intent.ACTION_SENDTO, "mailto:$DEVELOPER_EMAIL".toUri()),
+              )
+            }
+          },
+        )
+
+        AboutSectionHeader(
+          title = stringResource(R.string.i18n_device_info),
+          actionLabel = "复制",
+          onAction = {
+            clipboardManager.setText(AnnotatedString(deviceInfo))
+            Toast.makeText(context, "已复制设备信息", Toast.LENGTH_SHORT).show()
+          },
+        )
+
+        DeviceInfoCard(raw = deviceInfo)
 
         Spacer(Modifier.height(8.dp))
 
@@ -442,6 +250,462 @@ object AboutScreen : Screen {
 
 
         Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+}
+
+/* ---------------- 身份层：主卡 ---------------- */
+
+/**
+ * 关于页的身份卡。
+ *
+ * 结构刻意扁平：`底色 → 辉光 → 顶部柔光 → 发丝边`，全部画在**同一个节点**上，
+ * 不存在「卡里再嵌一层矩形」的可能（上一版的灰边就是嵌套导致的圆角错位）。
+ *
+ * 光只从右上角来，且不随时间移动：整页因此是静止的，读起来像一张卡片而不是一段动画。
+ * 辉光用主色的低透明度而不是固定的绿 —— 换主题时它默默跟着变，不会与全 App 撞色。
+ */
+@Composable
+private fun AboutHeroCard(
+  versionName: String,
+  buildType: String,
+) {
+  val cs = MaterialTheme.colorScheme
+  val dark = cs.onBackground.luminance() >= 0.5f
+  val shape = RoundedCornerShape(28.dp)
+  // 深色下白线更「脏」，改用低透明度的 outline；浅色下发丝边要比背景略深才看得出卡的边界。
+  val hairline =
+    if (dark) Color.White.copy(alpha = 0.10f) else cs.outlineVariant.copy(alpha = 0.55f)
+
+  Box(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 8.dp)
+        .clip(shape)
+        // 底色的选取标准是「比普通卡再亮一档」：浅色下 surfaceContainerLow（#F7F2FA）比
+        // 下方 PreferenceCard 的 surfaceContainer 更亮，深色下 surfaceContainerHigh 同理。
+        // 于是身份卡天然读作「浮在上面的一层」，而不靠给它刷一个颜色去区分。
+        .background(if (dark) cs.surfaceContainerHigh else cs.surfaceContainerLow)
+        .drawWithCache {
+          // ① 右上角辉光：主色 10%（深色 16%），半径大于卡宽，落在卡内只是一片极缓的过渡，
+          //    目的在于「这块面比页面亮一点」，而不是给卡上一个颜色。
+          val glow =
+            Brush.radialGradient(
+              0f to cs.primary.copy(alpha = if (dark) 0.16f else 0.10f),
+              0.55f to cs.primary.copy(alpha = if (dark) 0.05f else 0.03f),
+              1f to Color.Transparent,
+              center = Offset(size.width * 0.94f, -size.height * 0.12f),
+              radius = size.maxDimension * 1.15f,
+            )
+          // ② 顶部柔光：只铺上半部分，模拟光从上方压下来。
+          //    浅色下这张卡本来就接近白，柔光很弱；深色下才是玻璃感的来源。
+          val sheen =
+            Brush.verticalGradient(
+              colors =
+                listOf(
+                  Color.White.copy(alpha = if (dark) 0.05f else 0.20f),
+                  Color.Transparent,
+                ),
+              startY = 0f,
+              endY = size.height * 0.62f,
+            )
+          onDrawBehind {
+            drawRoundRect(brush = glow)
+            drawRoundRect(brush = sheen)
+          }
+        }
+        .border(1.dp, hairline, shape)
+        .padding(horizontal = 20.dp, vertical = 20.dp),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      // 启动图标本身就是一枚成品图标（自带留白与描边），再切一层 19dp 圆角并加一圈内描边，
+      // 就变成现代系统的「应用磁贴」；不做投影 —— 深色下投影本来就看不见，靠边更稳。
+      Box(
+        modifier =
+          Modifier
+            .size(64.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .border(
+              1.dp,
+              if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
+              RoundedCornerShape(19.dp),
+            ),
+      ) {
+        AndroidView(
+          modifier = Modifier.matchParentSize(),
+          factory = { ctx ->
+            ImageView(ctx).apply {
+              setImageResource(R.mipmap.ic_launcher)
+              scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+          },
+        )
+      }
+
+      Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
+        // 品牌词标：宽字距小号字。它是「编辑式」排版里最便宜也最有效的一处细节 ——
+        // 同样的字，拉开字距就从「副标题」变成了「标识」。
+        Text(
+          text = stringResource(id = R.string.i18n_project_name_en).uppercase(),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          letterSpacing = 2.4.sp,
+          color = cs.primary.copy(alpha = if (dark) 0.92f else 0.82f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+          text = stringResource(id = R.string.app_name),
+          style = MaterialTheme.typography.headlineSmall,
+          fontWeight = FontWeight.Bold,
+          // 大字号的默认字距偏松，收紧一点才有「字标」的紧凑感。
+          letterSpacing = (-0.4).sp,
+          color = cs.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          AboutMetaChip(text = "v$versionName", emphasized = true)
+          AboutMetaChip(text = buildType, emphasized = false)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 主卡里的两枚元信息胶囊：版本号实底、构建类型描边。
+ *
+ * 用胶囊而不是一行 `v1.7.3 release` 文本：版本是要被「找」的信息，给它一个可被扫到的形状，
+ * 比混在句子里有效；两枚一实一虚，也天然分出了主次。
+ */
+@Composable
+private fun AboutMetaChip(
+  text: String,
+  emphasized: Boolean,
+) {
+  val cs = MaterialTheme.colorScheme
+  val shape = RoundedCornerShape(8.dp)
+  Box(
+    modifier =
+      Modifier
+        .clip(shape)
+        .then(
+          if (emphasized) {
+            Modifier.background(cs.onSurface.copy(alpha = 0.07f))
+          } else {
+            Modifier.border(1.dp, cs.outlineVariant.copy(alpha = 0.75f), shape)
+          },
+        )
+        .padding(horizontal = 9.dp, vertical = 3.dp),
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+      color = if (emphasized) cs.onSurface.copy(alpha = 0.88f) else cs.onSurfaceVariant,
+      maxLines = 1,
+    )
+  }
+}
+
+/* ---------------- 行为层：入口列表 ---------------- */
+
+/**
+ * 行为层：四个入口，一种形态。
+ *
+ * 上一版这里是「两颗玻璃按钮 + 两条 hairline 状态行 + 复制胶囊」三种形状并存，视觉重量全
+ * 压在按钮上反而没有主次。现在全部收敛成设置页同一套行：左图标 + 标题 + 右侧值或箭头。
+ * 右侧是「值」= 状态型动作（检查更新、联系开发者），右侧是「箭头」= 会跳到别处
+ * （开源许可、GitHub）—— 用位置而不是用形状区分类型，一眼就能分清。
+ */
+@Composable
+private fun AboutActionsCard(
+  versionName: String,
+  checking: Boolean,
+  showUpdateEntry: Boolean,
+  onCheckUpdate: () -> Unit,
+  onLibraries: () -> Unit,
+  onGithub: () -> Unit,
+  onContact: () -> Unit,
+) {
+  PreferenceCard {
+    if (showUpdateEntry) {
+      AboutRow(
+        icon = Icons.Outlined.Update,
+        title = "检查更新",
+        value = if (checking) "正在检查…" else "当前 v$versionName",
+        enabled = !checking,
+        onClick = onCheckUpdate,
+      )
+      PreferenceDivider()
+    }
+    AboutRow(
+      icon = Icons.Outlined.Mail,
+      title = stringResource(id = R.string.i18n_about_contact_developer),
+      value = DEVELOPER_EMAIL,
+      onClick = onContact,
+    )
+    PreferenceDivider()
+    AboutRow(
+      icon = Icons.AutoMirrored.Outlined.Article,
+      title = stringResource(id = R.string.pref_about_oss_libraries),
+      showChevron = true,
+      onClick = onLibraries,
+    )
+    PreferenceDivider()
+    AboutRow(
+      // 品牌按钮用 GitHub 官方 mark（单色 vector，随 tint 适配深浅主题），
+      // 而不是通用的「代码」图标。
+      iconPainter = painterResource(R.drawable.ic_github),
+      title = "GitHub",
+      showChevron = true,
+      onClick = onGithub,
+    )
+  }
+}
+
+/**
+ * 行为层的一行。
+ *
+ * 高度 56dp、内容左右各 16dp —— 与设置页 `Preference` 行的节奏一致，所以整页滚下来
+ * 行高不会忽高忽低。图标统一 22dp、主题主色，与设置页入口同色，不额外套底板。
+ */
+@Composable
+private fun AboutRow(
+  title: String,
+  modifier: Modifier = Modifier,
+  icon: ImageVector? = null,
+  iconPainter: Painter? = null,
+  value: String? = null,
+  showChevron: Boolean = false,
+  enabled: Boolean = true,
+  onClick: () -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    val tint = if (enabled) cs.primary else cs.primary.copy(alpha = 0.38f)
+    when {
+      iconPainter != null ->
+        Icon(
+          painter = iconPainter,
+          contentDescription = null,
+          modifier = Modifier.size(22.dp),
+          tint = tint,
+        )
+      icon != null ->
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          modifier = Modifier.size(22.dp),
+          tint = tint,
+        )
+    }
+    Spacer(Modifier.width(16.dp))
+    // 标题带权重、值不带：Row 先量非加权子项（值/箭头由此贴右），剩下的宽度才给标题，
+    // 于是「标题过长就省略、值永远靠右」，不会出现两者互相挤压或中间空出一大段。
+    Text(
+      text = title,
+      style = MaterialTheme.typography.bodyLarge,
+      color =
+        if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.45f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (value != null) {
+      Spacer(Modifier.width(12.dp))
+      Text(
+        text = value,
+        style = MaterialTheme.typography.bodySmall,
+        color = cs.outline,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (showChevron) {
+      Spacer(Modifier.width(4.dp))
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+        tint = cs.outline.copy(alpha = 0.8f),
+      )
+    }
+  }
+}
+
+/* ---------------- 信息层：设备信息 ---------------- */
+
+/**
+ * 段标题：与 [PreferenceSectionHeader] 同一套字阶与左缩进（32dp），右侧多一个文字动作。
+ *
+ * 复制动作放在段标题而不是卡内：整卡可点最容易误触，而复制设备信息是个「偶尔用一次」
+ * 的动作，给它一个明确的、离内容远一点的位置更合适。
+ */
+@Composable
+private fun AboutSectionHeader(
+  title: String,
+  actionLabel: String,
+  onAction: () -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.weight(1f))
+    Text(
+      text = actionLabel,
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.outline,
+      modifier =
+        Modifier
+          .clip(RoundedCornerShape(8.dp))
+          .clickable(onClick = onAction)
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+  }
+}
+
+/** 一行键值：左键右值，值占满剩余宽度。 */
+private data class DeviceInfoRow(
+  val label: String,
+  val value: String,
+)
+
+/** 一组同类信息（应用与设备 / 播放内核）。 */
+private data class DeviceInfoGroup(
+  val title: String,
+  val rows: List<DeviceInfoRow>,
+)
+
+/**
+ * 把 [collectDeviceInfo] 的 `Key: value` 原文拆成分组的展示行。
+ *
+ * 为什么不直接重写一份取值逻辑：那会与崩溃页的诊断串逐渐分岔（新增一项忘了同步）。
+ * 这里只做「分组 + 中文键名」，值一律原样取自原文。
+ * 解析不出来（格式变了）时回退成单行展示，不会白屏。
+ */
+private fun deviceInfoGroups(raw: String): List<DeviceInfoGroup> {
+  val values =
+    raw.lineSequence()
+      .mapNotNull { line ->
+        val separator = line.indexOf(':')
+        if (separator <= 0) {
+          null
+        } else {
+          line.take(separator).trim() to line.drop(separator + 1).trim()
+        }
+      }.toMap()
+  if (values.isEmpty()) return emptyList()
+
+  fun valueOf(key: String): String = values[key].orEmpty()
+
+  val groups =
+    listOf(
+      DeviceInfoGroup(
+        title = "应用与设备",
+        rows =
+          listOf(
+            DeviceInfoRow("版本", valueOf("App version")),
+            DeviceInfoRow("Android", valueOf("Android version")),
+            DeviceInfoRow("品牌", valueOf("Device brand")),
+            DeviceInfoRow("厂商", valueOf("Device manufacturer")),
+            DeviceInfoRow("型号", valueOf("Device model")),
+          ),
+      ),
+      DeviceInfoGroup(
+        title = "播放内核",
+        rows =
+          listOf(
+            DeviceInfoRow("mpv", valueOf("MPV version")),
+            DeviceInfoRow("ffmpeg", valueOf("ffmpeg version")),
+            DeviceInfoRow("libplacebo", valueOf("libplacebo version")),
+          ),
+      ),
+    )
+
+  // 空值行直接不渲染：真机上个别内核版本可能为空，
+  // 留着一行「ffmpeg」右边什么都没有，比不显示更像缺陷。
+  return groups
+    .map { group -> group.copy(rows = group.rows.filter { it.value.isNotBlank() }) }
+    .filter { it.rows.isNotEmpty() }
+}
+
+/**
+ * 设备信息卡。
+ *
+ * 不再内嵌玻璃板：它本来就是「查数字用」的信息，压在渐变里只会让可读性变差。
+ * 现在是一张普通 `surfaceContainer` 卡，分组标题用主色 85% 做弱提示，
+ * 键名 55% / 值 92% —— 三级层次，不画分隔线，靠行距与对齐读。
+ *
+ * 键名定宽 88dp 而不是右对齐：值长短差异大（从「12 (37)」到带哈希的 mpv 版本），
+ * 右对齐会把中间拉出一条很长的空白带。
+ */
+@Composable
+private fun DeviceInfoCard(raw: String) {
+  val cs = MaterialTheme.colorScheme
+  val groups = remember(raw) { deviceInfoGroups(raw) }
+
+  PreferenceCard {
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+      if (groups.isEmpty()) {
+        // 回退分支：解析不出键值就原文输出，宁可丑一点也不丢信息。
+        Text(
+          text = raw,
+          style = MaterialTheme.typography.bodySmall,
+          color = cs.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+      } else {
+        groups.forEachIndexed { groupIndex, group ->
+          if (groupIndex > 0) Spacer(Modifier.height(6.dp))
+          Text(
+            text = group.title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.06.sp,
+            color = cs.primary.copy(alpha = 0.85f),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+          )
+          group.rows.forEach { row ->
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              Text(
+                text = row.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.outline,
+                modifier = Modifier.width(88.dp),
+              )
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = row.value,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = cs.onSurface.copy(alpha = 0.92f),
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+        }
       }
     }
   }
@@ -621,363 +885,6 @@ private fun AcknowledgmentRow(
       contentDescription = stringResource(id = R.string.i18n_ack_tap_to_open),
       modifier = Modifier.size(18.dp),
       tint = MaterialTheme.colorScheme.outline,
-    )
-  }
-}
-
-/* ---------------- 设备信息面板 ---------------- */
-
-/** 一行键值：左键右值，值占满剩余宽度。 */
-private data class DeviceInfoRow(
-  val label: String,
-  val value: String,
-)
-
-/** 一组同类信息（应用与设备 / 播放内核）。[icon] 给分组标题做视觉锚点。 */
-private data class DeviceInfoGroup(
-  val title: String,
-  val icon: ImageVector,
-  val rows: List<DeviceInfoRow>,
-)
-
-/**
- * 把 [collectDeviceInfo] 的 `Key: value` 原文拆成分组的展示行。
- *
- * 为什么不直接重写一份取值逻辑：那会与崩溃页的诊断串逐渐分岔（新增一项忘了同步）。
- * 这里只做「分组 + 中文键名」，值一律原样取自原文。
- * 解析不出来（格式变了）时回退成单行展示，不会白屏。
- */
-private fun deviceInfoGroups(raw: String): List<DeviceInfoGroup> {
-  val values =
-    raw.lineSequence()
-      .mapNotNull { line ->
-        val separator = line.indexOf(':')
-        if (separator <= 0) {
-          null
-        } else {
-          line.take(separator).trim() to line.drop(separator + 1).trim()
-        }
-      }.toMap()
-  if (values.isEmpty()) return emptyList()
-
-  fun valueOf(key: String): String = values[key].orEmpty()
-
-  val groups =
-    listOf(
-      DeviceInfoGroup(
-        title = "应用与设备",
-        icon = Icons.Outlined.PhoneAndroid,
-        rows =
-          listOf(
-            DeviceInfoRow("版本", valueOf("App version")),
-            DeviceInfoRow("Android", valueOf("Android version")),
-            DeviceInfoRow("品牌", valueOf("Device brand")),
-            DeviceInfoRow("厂商", valueOf("Device manufacturer")),
-            DeviceInfoRow("型号", valueOf("Device model")),
-          ),
-      ),
-      DeviceInfoGroup(
-        title = "播放内核",
-        icon = Icons.Outlined.Movie,
-        rows =
-          listOf(
-            DeviceInfoRow("mpv", valueOf("MPV version")),
-            DeviceInfoRow("ffmpeg", valueOf("ffmpeg version")),
-            DeviceInfoRow("libplacebo", valueOf("libplacebo version")),
-          ),
-      ),
-    )
-
-  // 空值行直接不渲染：真机上个别内核版本可能为空，
-  // 留着一行「ffmpeg」右边什么都没有，比不显示更像缺陷。
-  return groups
-    .map { group -> group.copy(rows = group.rows.filter { it.value.isNotBlank() }) }
-    .filter { it.rows.isNotEmpty() }
-}
-
-/**
- * 设备信息面板。
- *
- * 层级只用三个量级，不堆分隔线：
- * 靶——组标题（labelMedium + 0.08sp 字距 + 62% 透明度）；
- * 中——键名（labelMedium + 55%）；
- * 重——值（bodyMedium + Medium 字重 + 96%）。
- * 键名定宽 88dp 而不是右对齐：值长短差异大（从「12 (37)」到带哈希的 mpv 版本），
- * 右对齐会让键名和值中间拉出一条很长的空白带。
- */
-@Composable
-private fun DeviceInfoPanel(
-  raw: String,
-  breath: Float,
-  onCopy: () -> Unit,
-) {
-  val palette = aboutPalette()
-  val groups = remember(raw) { deviceInfoGroups(raw) }
-  val shape = RoundedCornerShape(20.dp)
-
-  // 这层不铺任何不透明底色：主卡是一张会呼吸的彩色渐变玻璃卡，设备面板浮在它
-  // 上面，只叠「极淡磨砂 + 一层随同一相位游走的柔光 + 顶部高光 + 玻璃内描边」，
-  // 于是底下那片渐变照旧透出来，光斑跟着主卡一起起伏 —— 有渐变、会呼吸、有质感，
-  // 却不再是闷在渐变里的一块浅蓝，也不是干巴巴一片分隔线。
-  Box(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .clip(shape)
-        .drawWithCache {
-          // 呼吸光斑：与主卡共用 [breath]，但在面板范围内走一条更短的路径，
-          // 看上去就是这层玻璃在跟着大卡一起「吸气 / 呼气」。
-          val cx = size.width * (0.20f + 0.60f * breath)
-          val cy = size.height * (0.12f + 0.72f * (1f - breath))
-          val radius = size.maxDimension * 1.05f
-          val frost = Color.White.copy(alpha = 0.09f)
-          val glow =
-            Brush.radialGradient(
-              0f to Color.White.copy(alpha = 0.22f),
-              0.5f to Color.White.copy(alpha = 0.07f),
-              1f to Color.Transparent,
-              center = Offset(cx, cy),
-              radius = radius,
-            )
-          val sheen =
-            Brush.verticalGradient(
-              colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
-              startY = 0f,
-              endY = size.height * 0.5f,
-            )
-          // 上亮下暗的细边：与主卡同一套玻璃语言，把面板从渐变里「托」起来。
-          val edge =
-            Brush.verticalGradient(
-              colors =
-                listOf(
-                  Color.White.copy(alpha = 0.50f),
-                  Color.White.copy(alpha = 0.06f),
-                ),
-            )
-          val cr = CornerRadius(20.dp.toPx())
-          onDrawBehind {
-            drawRoundRect(color = frost, cornerRadius = cr)
-            drawRoundRect(brush = glow, cornerRadius = cr)
-            drawRoundRect(brush = sheen, cornerRadius = cr)
-            drawRoundRect(brush = edge, cornerRadius = cr, style = Stroke(1.dp.toPx()))
-          }
-        }
-        .padding(horizontal = 18.dp, vertical = 16.dp),
-  ) {
-    Column {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = Icons.Outlined.Devices,
-          contentDescription = null,
-          modifier = Modifier.size(20.dp),
-          tint = palette.ink.copy(alpha = 0.9f),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-          text = stringResource(R.string.i18n_device_info),
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          color = palette.ink.copy(alpha = 0.95f),
-          modifier = Modifier.weight(1f),
-        )
-        Row(
-          modifier =
-            Modifier
-              .clip(RoundedCornerShape(percent = 50))
-              .background(Color.White.copy(alpha = 0.16f))
-              .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(percent = 50))
-              .clickable(onClick = onCopy)
-              .padding(horizontal = 12.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.ContentCopy,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = palette.ink.copy(alpha = 0.85f),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "复制",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = palette.ink.copy(alpha = 0.9f),
-          )
-        }
-      }
-
-      if (groups.isEmpty()) {
-        // 回退分支：解析不出键值就原文输出，宁可丑一点也不丢信息。
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-          text = raw,
-          style = MaterialTheme.typography.bodySmall,
-          color = palette.ink.copy(alpha = 0.85f),
-        )
-      } else {
-        groups.forEachIndexed { groupIndex, group ->
-          if (groupIndex > 0) {
-            Spacer(modifier = Modifier.height(12.dp))
-            // 浅色卡上深墨绿的细分隔线比白线更清楚；深色卡上反过来用浅薄荷。
-            HorizontalDivider(color = palette.ink.copy(alpha = 0.16f))
-          }
-          Spacer(modifier = Modifier.height(14.dp))
-          // 分组标题：左侧一根品牌色引导条 + 图标，是整块玻璃里唯一的有色点缀，
-          // 让「分组」被一眼读出来，而不是靠一堆分隔线硬切。
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-              modifier =
-                Modifier
-                  .width(3.dp)
-                  .height(14.dp)
-                  .clip(RoundedCornerShape(2.dp))
-                  .background(palette.accent),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-              imageVector = group.icon,
-              contentDescription = null,
-              modifier = Modifier.size(15.dp),
-              tint = palette.ink.copy(alpha = 0.72f),
-            )
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(
-              text = group.title,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 0.08.sp,
-              color = palette.ink.copy(alpha = 0.72f),
-            )
-          }
-          Spacer(modifier = Modifier.height(6.dp))
-          group.rows.forEach { row ->
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-              verticalAlignment = Alignment.Top,
-            ) {
-              Text(
-                text = row.label,
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.ink.copy(alpha = 0.55f),
-                modifier = Modifier.width(88.dp),
-              )
-              Text(
-                text = row.value,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = palette.ink.copy(alpha = 0.96f),
-                modifier = Modifier.weight(1f),
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-/* ---------------- 操作区 ---------------- */
-
-/**
- * 卡片内的并列按钮（玻璃式）。
- *
- * 不用 `Button` 的原因：默认底色是实心 primary，在这张带渐变的卡片上会压过卡片本身的色彩；
- * 而且两颗实心按钮并排会被读成「两个同等重要的主动作」。
- * 这里用 12% 同色底 + 16% 描边：既有按钮形状，又不抢主角，且浅色 / 深色主题下都自洽。
- */
-@Composable
-private fun AboutGlassButton(
-  text: String,
-  modifier: Modifier = Modifier,
-  // 二选一：普通按钮给矢量图标；品牌按钮（GitHub）给单色 drawable，
-  // 两者都随同一个 tint 着色，深浅主题自动适配。
-  icon: ImageVector? = null,
-  iconPainter: Painter? = null,
-  onClick: () -> Unit,
-) {
-  val palette = aboutPalette()
-  val shape = RoundedCornerShape(14.dp)
-  val iconTint = palette.ink.copy(alpha = 0.9f)
-  Box(
-    modifier =
-      modifier
-        .height(48.dp)
-        .clip(shape)
-        .background(palette.ink.copy(alpha = 0.12f))
-        .border(1.dp, palette.ink.copy(alpha = 0.16f), shape)
-        .clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-  ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      when {
-        iconPainter != null ->
-          Icon(
-            painter = iconPainter,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = iconTint,
-          )
-        icon != null ->
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = iconTint,
-          )
-      }
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = palette.ink,
-      )
-    }
-  }
-}
-
-/**
- * 卡片内的状态行：左标题、右当前值。
- *
- * 与设置页的行式列表同一语境：点一下就执行，不用再给一颗全宽按钮。
- * 右侧值是为了让「检查更新」能自带状态（当前版本 / 正在检查），
- * 否则点完只能等 Toast，看不出这一次到底有没有发生事。
- */
-@Composable
-private fun AboutActionRow(
-  label: String,
-  icon: ImageVector,
-  value: String,
-  enabled: Boolean = true,
-  onClick: () -> Unit,
-) {
-  val palette = aboutPalette()
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .clickable(enabled = enabled, onClick = onClick)
-        .padding(vertical = 13.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      modifier = Modifier.size(20.dp),
-      tint = palette.ink.copy(alpha = if (enabled) 0.7f else 0.4f),
-    )
-    Spacer(modifier = Modifier.width(14.dp))
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyMedium,
-      color = palette.ink.copy(alpha = if (enabled) 0.92f else 0.5f),
-    )
-    Spacer(modifier = Modifier.weight(1f))
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodySmall,
-      color = palette.ink.copy(alpha = if (enabled) 0.62f else 0.38f),
     )
   }
 }
