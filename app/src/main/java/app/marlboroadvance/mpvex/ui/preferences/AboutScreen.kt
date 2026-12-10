@@ -345,28 +345,35 @@ private fun AboutHeroCard(
       }
 
       Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
-        // 品牌词标：宽字距小号字。它是「编辑式」排版里最便宜也最有效的一处细节 ——
-        // 同样的字，拉开字距就从「副标题」变成了「标识」。
-        Text(
-          text = stringResource(id = R.string.i18n_project_name_en).uppercase(),
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.SemiBold,
-          letterSpacing = 2.4.sp,
-          color = cs.primary.copy(alpha = if (dark) 0.92f else 0.82f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-          text = stringResource(id = R.string.app_name),
-          style = MaterialTheme.typography.headlineSmall,
-          fontWeight = FontWeight.Bold,
-          // 大字号的默认字距偏松，收紧一点才有「字标」的紧凑感。
-          letterSpacing = (-0.4).sp,
-          color = cs.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        // 中文名 + 英文名同一行，做成一枚「字标锁排」：中文是主字（headlineSmall Bold、字距收紧），
+        // 英文以更小的字号、更轻的字重跟在后面，只做注音式的补充，不抢主字。
+        // 两者用 **基线对齐**（alignByBaseline）而不是垂直居中 —— 字号不同时，只有基线能真正
+        // 齐平；居中对齐会让英文看起来「浮起来」一两个像素，这正是廉价感的来源之一。
+        Row(verticalAlignment = Alignment.Bottom) {
+          Text(
+            text = stringResource(id = R.string.app_name),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.alignByBaseline(),
+          )
+          Spacer(Modifier.width(7.dp))
+          Text(
+            text = stringResource(id = R.string.i18n_project_name_en),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.2.sp,
+            // 英文名不再 uppercase：跟中文并排时，全大写会变成第二个「主字」，
+            // 原始大小写才读得出它是名字而不是标签。
+            color = cs.onSurfaceVariant.copy(alpha = if (dark) 0.9f else 0.8f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+          )
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           AboutMetaChip(text = "v$versionName", emphasized = true)

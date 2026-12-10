@@ -5086,8 +5086,14 @@ android {
     //      ③ 信息卡：设备信息独立成普通卡，分组小标题弱色提示、键值两列对齐，复制动作收进
     //         段标题右侧（整卡可点最容易误触）。
     //    颜色全部取自 colorScheme，主色只以低透明度辉光出现 —— 换主题/深浅/AMOLED 都自洽。
-    versionCode = 4064
-    versionName = "1.7.4"
+    // versionName 1.7.5 / versionCode 4065（界面轮，末段 +1）：关于页中文名与英文名并排。
+    //    原先英文名是中文名上方的一行宽字距词标（labelSmall + 2.4sp、全大写），上下两行
+    //    各说各话。现在合并成一行「中文名 + 英文名」字标锁排：中文 headlineSmall Bold（字距
+    //    -0.4sp）为主字，英文 titleMedium Medium（原始大小写）跟在后面 7dp，用
+    //    **基线对齐**（alignByBaseline）—— 字号不同时只有基线能真正齐平，居中对齐会让
+    //    英文浮起一两个像素。英文回归原始大小写：与中文并排时全大写会变成第二个主字。
+    versionCode = 4065
+    versionName = "1.7.5"
 
     vectorDrawables {
       useSupportLibrary = true
