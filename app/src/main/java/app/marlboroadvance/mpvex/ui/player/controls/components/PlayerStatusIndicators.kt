@@ -34,7 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.ui.theme.controlColor
+import app.marlboroadvance.mpvex.utils.network.NetworkTransport
+import app.marlboroadvance.mpvex.utils.network.NetworkTransportMonitor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -115,9 +118,36 @@ fun PlayerStatusIndicators(
     }
     // 网速放最后：顺序固定为 时钟 / 电量 / 网速，不随开关变化重排 —— 位置一动就会显得跳。
     if (speed != null) {
-      NetworkSpeedLabel(speedBytesPerSec = speed)
+      // 链路类型只在真的要显示网速时才订阅：本地文件播放时 netSpeed 恒 null，
+      // 不该为一个看不见的图标常年挂着一个系统网络回调。
+      NetworkSpeedLabel(
+        speedBytesPerSec = speed,
+        transport = rememberNetworkTransport(enabled = true),
+      )
     }
   }
+}
+
+/**
+ * 订阅当前默认网络的链路类型（Wi-Fi / 蜂窝 / 网线）。
+ *
+ * 初始值先取一次同步快照（`NetworkTransportMonitor.current`），避免第一帧画完才补上图标
+ * —— 那会看到读数先出现、图标后跳进来。
+ *
+ * ⚠️ 用 `enabled` 进 key 而不是 `if (!enabled) return`：与本文件里时钟 / 电量的写法一致，
+ * 开关切走时协程随 `LaunchedEffect` 一起取消，`callbackFlow` 的 `awaitClose` 负责注销
+ * 系统回调；改结构而不是改逻辑，读代码的人不会误判。
+ */
+@Composable
+private fun rememberNetworkTransport(enabled: Boolean): NetworkTransport {
+  val context = LocalContext.current
+  val transport = remember { mutableStateOf(NetworkTransportMonitor.current(context)) }
+
+  LaunchedEffect(enabled) {
+    if (!enabled) return@LaunchedEffect
+    NetworkTransportMonitor.observe(context).collectLatest { transport.value = it }
+  }
+  return transport.value
 }
 
 /**

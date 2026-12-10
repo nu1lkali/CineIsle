@@ -671,6 +671,10 @@
   <string name="player_control_rewind_10s">Back %1$d seconds</string>
   <string name="player_control_forward_10s">Forward %1$d seconds</string>
   <string name="player_battery_percent">%1$d%%</string>
+  <string name="player_network_wifi">Wi-Fi</string>
+  <string name="player_network_cellular">Mobile data</string>
+  <string name="player_network_ethernet">Ethernet</string>
+  <string name="player_network_vpn">VPN</string>
   <string name="pref_seek_step_title">Seek step</string>
   <string name="pref_seek_step_summary">How far the two arrow buttons jump; forward and backward are set separately</string>
   <string name="pref_seek_forward_title">Forward step</string>

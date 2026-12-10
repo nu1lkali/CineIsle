@@ -5092,8 +5092,16 @@ android {
     //    -0.4sp）为主字，英文 titleMedium Medium（原始大小写）跟在后面 7dp，用
     //    **基线对齐**（alignByBaseline）—— 字号不同时只有基线能真正齐平，居中对齐会让
     //    英文浮起一两个像素。英文回归原始大小写：与中文并排时全大写会变成第二个主字。
-    versionCode = 4065
-    versionName = "1.7.5"
+    // versionName 1.7.6 / versionCode 4066（功能轮，末段 +1）：mpv 网速读数前显示链路图标。
+    //    原来只有「↓ 12.3 MB/s」，用户看到数字才追问「这是在用流量吗」，而这个判断恰恰在
+    //    蜂窝下最要紧。现在读数前加一枚 14dp 链路图标（Wi-Fi / 蜂窝 / 网线 / VPN），
+    //    由新增的 NetworkTransportMonitor 读**系统当前默认网络**的传输类型 —— 不是按 URL
+    //    猜协议：同一地址在家走 Wi-Fi、路上走蜂窝，图标跟着变。判定顺序「先物理后虚拟」，
+    //    开了 VPN 而系统透出底层链路时仍显示 Wi-Fi/蜂窝（这才是用户想知道的）。
+    //    图标画两遍（黑色 45% 偏下 1dp + 正常色）补投影，与旁边文字的投影口径一致；
+    //    链路取不到（NONE/OTHER）时不画图标，猜一个比不显示更糟。
+    versionCode = 4066
+    versionName = "1.7.6"
 
     vectorDrawables {
       useSupportLibrary = true
