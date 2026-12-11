@@ -1369,7 +1369,7 @@ object PlayerPreferencesScreen : Screen {
                 onValueChange = preferences.showMiniProgressLine::set,
                 modifier = Modifier.settingsAnchor("迷你播放进度条"),
                 title = { Text("迷你播放进度条", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                summary = { Text("控制条收起时在屏幕底边常驻一条细进度线，可拖动定位；关闭后底边恢复为普通点击") },
+                summary = { Text("控制条收起时在屏幕底边常驻一条细进度线，点按或拖动可直接定位；关闭后底边恢复为普通点击") },
               )
 
               PreferenceDivider()

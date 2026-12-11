@@ -5147,8 +5147,16 @@ android {
     //    设置项「播放器设置 → 迷你播放进度条」默认开启（show_mini_progress_line）；
     //    关掉后连底边 28dp 热区一起撤掉，避免「看不见却能拖」。
     //    ⚠️ 本版尚未发布，故沿用 4072 不另起新号：1.7.10 一次性带走这条进度线的全部形态。
-    versionCode = 4072
-    versionName = "1.7.10"
+    // versionName 1.7.11 / 4073（功能轮，末段 +1）：迷你进度条支持点按定位。
+    //    1.7.10 只做了拖动与单击唤出控件，用户「点一下底边」实际什么都不跳 —— 而控件
+    //    收起时这条线就是进度界面本身，「点哪儿跳哪儿」才是它该有的语义。
+    //    单击与拖动共用同一套 seek 口径（beginSeekPause → scrubTo → commitScrubSeek →
+    //    endSeekPause），只是四步在同一个 tap 事件里同步跑完，点完即帧精确落点。
+    //    单击后在中部时间胶囊停留约 1.1s 作为落点反馈；不再顺手唤出控制条 ——
+    //    控制条展开时本组件整体不显示，那时底边单击仍由 GestureHandler 收起控制条。
+    //    ⚠️ 连点同一位置时浮点值不变，提示停留计时用序号做 key，否则第二次点不会续期。
+    versionCode = 4073
+    versionName = "1.7.11"
 
     vectorDrawables {
       useSupportLibrary = true

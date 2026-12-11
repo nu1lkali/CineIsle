@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
+import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import java.util.Locale
 
@@ -77,6 +80,14 @@ private val TRACK_COLOR = PLAYED_COLOR.copy(alpha = 0.20f)
 private const val HINT_VERTICAL_BIAS = 0.10f
 
 /**
+ * 单击定位后时间提示的停留时长（毫秒）。
+ *
+ * 太短看不清、太长压画面；1100ms 足够读完「跳到 12:34」，又不会让人以为卡住了。
+ * 拖动路径不受这个值影响：拖动期间提示一直显示，松手才淡出。
+ */
+private const val TAP_HINT_DURATION_MS = 1100L
+
+/**
  * 控件收起时贴在屏幕最底边的**迷你进度条**（可拖动）。
  *
  * ## 为什么需要它
@@ -85,14 +96,16 @@ private const val HINT_VERTICAL_BIAS = 0.10f
  * 想确认进度只能点一下屏幕把控制条呼出来、看一眼、再等它自动收起。这条 2dp 的线
  * 把「读到进度」的成本降到零：它不占画面、不抢内容，只是把播放位置一直画在底边上。
  *
- * ## 可拖，但不吞点击
+ * ## 可点、可拖
  *
- * 底边全宽都落在这 28dp 热区里，所以**不能**让单击也留在这里 —— 否则用户在画面底部
- * 单击「收起 / 唤出控件」会变成「拖了一下进度」。这里的分工是：
+ * 底边全宽都落在这 28dp 热区里，两种手势分工：
  *
- * - 横向移动超过触摸阈值 → 认作拖动，`change.consume()` 之后整串手势归它；
- * - 只是一按一抬（没有位移）→ 不消费，在手势结束处补一次 [PlayerViewModel.showControls]，
- *   与 `GestureHandler` 的单击语义一致。
+ * - 一按一抬（没有位移）→ 直接跳到按压位置（帧精确），并短暂显示目标时间；
+ * - 横向移动超过触摸阈值 → 认作拖动，`change.consume()` 之后整串手势归它。
+ *
+ * 单击**不再**顺便唤出控制条：控制条收起时，这条线就是进度界面本身，
+ * 「点哪儿跳哪儿」才是它该有的语义。控制条展开后本组件整体不显示，
+ * 那时底边的单击仍由 `GestureHandler` 处理（收起控制条），两者不冲突。
  *
  * ## 拖动口径与底部 seekbar 完全一致
  *
@@ -102,6 +115,8 @@ private const val HINT_VERTICAL_BIAS = 0.10f
  * - `scrubTo` 自己负责「首次立即预览、持续拖动只合并、停手 300ms 补预览」，
  *   所以这里每帧直接调，不需要再写节流；
  * - 松手必须 `commitScrubSeek`（帧精确落点），否则停在最后一次预览的关键帧上。
+ *
+ * 单击走的是同一套四步，只是这四步在同一个事件里连续执行完 —— 点完即精确落点。
  *
  * ⚠️ 暂停/恢复一律交给 ViewModel 记账，这里**不许**自己记 `wasPaused` —— 那是
  * StateFlow 的异步快照，连续拖两次会把「本来暂停」读错，松手后视频停住不动。
@@ -119,7 +134,7 @@ private const val HINT_VERTICAL_BIAS = 0.10f
  * 免得刚好这时控件状态一变，条子在手指底下淡出。不依赖队列：单文件播放时
  * 那组悬浮按钮本来就不显示，而「看不到进度」的痛点恰恰在这时候最强。
  *
- * 关掉设置后不只是不画线：底边的触摸热区一并撤掉，否则「看不见却能拖」更难理解。
+ * 关掉设置后不只是不画线：底边的触摸热区一并撤掉，否则「看不见却能点、能拖」更难理解。
  */
 @Composable
 fun PlayerMiniProgressLine(
@@ -138,10 +153,22 @@ fun PlayerMiniProgressLine(
 
   // 拖动中用户指的位置（0~1）；null = 没在拖
   var dragFraction by remember { mutableStateOf<Float?>(null) }
+  // 单击定位后的短时提示（0~1）；null = 不在提示期
+  var tapHintFraction by remember { mutableStateOf<Float?>(null) }
+  // 连点同一位置时浮点值不变，光靠它做 key 不会重启计时 —— 用序号强制刷新
+  var tapHintSeq by remember { mutableIntStateOf(0) }
   // 提示文字单独留一份：松手后 dragFraction 立刻归 null，但淡出动画还要把读数画完，
   // 直接读 dragFraction 会让最后一帧闪成 0:00。
   var hintFraction by remember { mutableStateOf(0f) }
   val dragging = dragFraction != null
+
+  // 单击定位后的提示只停留一小会儿：够看清跳到哪儿，又不至于长期压画面
+  LaunchedEffect(tapHintSeq) {
+    if (tapHintSeq > 0 && tapHintFraction != null) {
+      delay(TAP_HINT_DURATION_MS)
+      tapHintFraction = null
+    }
+  }
 
   val rawDuration = if (preciseDuration > 0f) preciseDuration else duration?.toFloat() ?: 0f
   val position = scrubTarget?.toFloat() ?: precisePosition
@@ -170,9 +197,9 @@ fun PlayerMiniProgressLine(
     // 全屏容器：底边放触摸热区与线，中部放时间提示。
     // 除热区外没有任何 pointerInput，触摸照常穿透给下层 GestureHandler。
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-      // ── 拖动中的时间提示：屏幕中部偏上，固定不动 ──
+      // ── 时间提示：屏幕中部偏上，固定不动（拖动期间常显，单击定位后停留约 1 秒）──
       AnimatedVisibility(
-        visible = dragging,
+        visible = dragging || tapHintFraction != null,
         enter = fadeIn(tween(120)),
         exit = fadeOut(tween(140)),
         modifier =
@@ -188,7 +215,9 @@ fun PlayerMiniProgressLine(
               .padding(horizontal = 18.dp, vertical = 10.dp),
         ) {
           Text(
-            text = formatClock(hintFraction * safeDuration) + "  /  " + formatClock(safeDuration),
+            text =
+              formatClock((dragFraction ?: tapHintFraction ?: hintFraction) * safeDuration) +
+                "  /  " + formatClock(safeDuration),
             color = Color.White,
             fontSize = 16.sp,
             fontFamily = FontFamily.Monospace,
@@ -243,10 +272,27 @@ fun PlayerMiniProgressLine(
                 },
               )
             }
-            // 单击（没有位移）= 和画面别处一样唤出控件。放在单独的 pointerInput 里：
+            // 单击（没有位移）= 跳到该位置。放在单独的 pointerInput 里：
             // 拖动一旦消费事件，tap 检测会自动取消，两者不会互相误触发。
-            .pointerInput(Unit) {
-              detectTapGestures(onTap = { viewModel.showControls() })
+            //
+            // 走的仍是「暂停 → 预览 → 收尾 → 恢复」四步，只是挤在同一个事件里同步做完：
+            // 点完立刻帧精确落点。tap 的 pointerInput 另开一份热区宽度，不与拖动共享作用域。
+            .pointerInput(safeDuration) {
+              val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+              detectTapGestures(
+                onTap = { offset ->
+                  if (safeDuration <= 0f) return@detectTapGestures
+                  val fraction = (offset.x / trackWidth).coerceIn(0f, 1f)
+                  val target = (fraction * safeDuration).toInt()
+                  hintFraction = fraction
+                  tapHintFraction = fraction
+                  tapHintSeq += 1
+                  viewModel.beginSeekPause()
+                  viewModel.scrubTo(target)
+                  viewModel.commitScrubSeek()
+                  viewModel.endSeekPause()
+                },
+              )
             },
         contentAlignment = Alignment.BottomStart,
       ) {
