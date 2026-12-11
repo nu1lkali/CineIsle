@@ -599,10 +599,22 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          桌面小组件（三块）。
+
+          `android:exported` 取 true：官方模板写 false 也能用，但小组件不是「自己给自己发广播」——
+          宿主桌面与系统的 AppWidgetService 都是别的 uid，个别定制桌面在绑定时会判定 provider
+          不可达。这里放开的只有 APPWIDGET_UPDATE 与本 App 自用的刷新动作，不涉及任何数据读取。
+
+          ⚠️ 真正的「一拖就提示无法添加微件」根因不在清单：三个 widget 布局原先用 `<View>` 做占位与
+          分割线，而 `android.view.View` **没有 `@RemoteView` 注解**，RemoteViews 的 inflater 会直接
+          拒绝它并抛 InflateException，桌面判定「这块组件加载不了」就不会让你添加。布局里的分割线
+          一律用无文字的 TextView（见三个 widget_*.xml 的注释）。
+        -->
         <!-- 桌面小组件：「继续观看」（最多 4 条看到一半的内容，两页自动翻） -->
         <receiver
             android:name=".widget.EmbyContinueWatchingWidget"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_continue_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -615,7 +627,7 @@
         <!-- 桌面小组件：「随机发现」（随机四选一翻页 + 换一张） -->
         <receiver
             android:name=".widget.EmbyDiscoverWidget"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_discover_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -628,7 +640,7 @@
         <!-- 桌面小组件：「媒体库概览」（电影 / 剧集 / 收藏计数 + 最近添加） -->
         <receiver
             android:name=".widget.EmbyStatsWidget"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_stats_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

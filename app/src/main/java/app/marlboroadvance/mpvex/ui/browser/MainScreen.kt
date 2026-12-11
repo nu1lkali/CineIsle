@@ -58,23 +58,34 @@ import app.marlboroadvance.mpvex.ui.utils.screenEnterFromRight
 import app.marlboroadvance.mpvex.ui.utils.screenExitToLeft
 import app.marlboroadvance.mpvex.ui.utils.screenExitToRight
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
 
 @Serializable
 object MainScreen : Screen {
   /**
-   * 「回到首页」时的目标 tab 票据。
+   * 「切到某个页签」票据的**响应式**载体。
    *
    * 为什么需要它：`MainScreen` 是导航栈**栈底**，从库页弹栈回来时这一层根本没被销毁
    * ——它的 `selectedTab` 是 `rememberSaveable`，会原样保留。于是从「收藏」tab 进库、
    * 再在目录导航里点「首页」，落回去仍然停在收藏，用户会觉得点了没反应。
    *
-   * 用进程内单例而不是从库页传参：栈底 entry 已经在组合里了，没有「传参」这条路
-   * （nav3 只允许给新 push 的 entry 传参）。这是项目里已有的「票据 + 进程内表」范式。
-   * 消费后立即清空，避免下次正常的返回操作也被它改 tab。
+   * 早前只有一个 `pendingTab` 变量 + `LaunchedEffect(Unit)` 读一次，够用是因为所有调用方
+   * 都是「先投票据、再弹栈回首页」—— 弹栈会让本页重新组合，那次 `LaunchedEffect` 自然会跑。
+   *
+   * 但桌面小组件点进来是**热启动**：Activity 和组合都还活着，`LaunchedEffect(Unit)` 不会重跑，
+   * 票据就一直压在变量里，等下一次不知哪回的重新组合才生效（表现为「点了没反应，过很久自己跳了」）。
+   * 所以改成 Flow：订阅方一直在收，票据一到就切。
+   *
+   * 只读暴露给 Cine 根容器（两套 UI 同一时刻只有一套在组合），写入统一走 [requestTab]。
    */
-  private var pendingTab: Int? = null
+  // ⚠️ 先声明载体再声明对外只读视图：object 的属性按书写顺序初始化，
+  //    反过来写会让 `asStateFlow()` 作用在尚未赋值的 null 上（类初始化直接 NPE）。
+  private val _tabRequest = MutableStateFlow<Int?>(null)
+  val tabRequest: StateFlow<Int?> = _tabRequest.asStateFlow()
 
   /**
    * 「启动时按默认页签落位」是否还没做过。
@@ -98,9 +109,14 @@ object MainScreen : Screen {
    */
   fun takeStartupDefaultTab(): Boolean = pendingDefaultTab.getAndSet(false)
 
-  /** 请求下次回到本页时切到指定 tab（[ClassicTab.ordinal]）。 */
+  /** 请求切到指定 tab（[ClassicTab.ordinal]，与 Cine 的 `CineTab` 顺序一致）。 */
   fun requestTab(tab: Int) {
-    pendingTab = tab
+    _tabRequest.value = tab
+  }
+
+  /** 票据读完即清空，避免下一次正常组合又被它改页签。 */
+  fun consumeTabRequest() {
+    _tabRequest.value = null
   }
 
   @Composable
@@ -143,19 +159,25 @@ object MainScreen : Screen {
     // 目标，必须赢。共用一个 `remember` 保证先后确定，而不是各起一个 `LaunchedEffect` 抢。
     val startupTabConsumed = remember { takeStartupDefaultTab() }
 
-    // 消费「回首页」票据：只在本次进入时生效一次，消费后清空。
-    // 放在 selectedTab 声明之后、Scaffold 之前 —— tab 内容还没组合，切过去不会闪一下旧 tab。
+    // 消费「切页签」票据（库页「首页」按钮、桌面小组件）：订阅式，热启动也能收到。
+    // 执行顺序放在「启动按默认页签落位」之前 —— 票据是明确的目的地，必须赢过默认页签；
+    // 两者共用同一段首次组合逻辑，保证先后确定，而不是各起一个 LaunchedEffect 抢。
     LaunchedEffect(Unit) {
-      pendingTab?.let { target ->
-        pendingTab = null
-        // 「回首页」的目标页若被用户关掉了，落到默认页签 —— 否则会显示一个
-        // 导航栏上不存在的页面，用户再没有回退入口。
-        selectedTab = if (navTabs.any { it.ordinal == target }) target else defaultTab.ordinal
-      } ?: run {
+      var startupApplied = false
+      tabRequest.collect { target ->
+        val isFirstEmission = !startupApplied
+        startupApplied = true
+        if (target != null) {
+          consumeTabRequest()
+          // 目标页被用户关掉了就落到默认页签 —— 否则会显示一个导航栏上不存在的页面，
+          // 用户再没有回退入口。
+          selectedTab = if (navTabs.any { it.ordinal == target }) target else defaultTab.ordinal
+          return@collect
+        }
         // ⚠️ 冷启动会带着 `rememberSaveable` 的旧值回来（转屏/进程回收后的状态恢复），
         //    那个旧值会让「设置 → 外观 → 默认页签」看起来没生效。所以进程内第一次组合
         //    无条件按默认页签落位一次；之后（转屏、从别的页返回）一律尊重保存值。
-        if (startupTabConsumed) selectedTab = defaultTab.ordinal
+        if (isFirstEmission && startupTabConsumed) selectedTab = defaultTab.ordinal
       }
     }
     // 用户运行中改了设置（关掉当前停留的页签）：平滑挪到默认页签。
@@ -359,7 +381,7 @@ val LocalNavigationBarHeight = compositionLocalOf { 0.dp }
  * Classic 底部导航的五个页签。
  *
  * ⚠️ [ordinal] 就是历史沿用的 tab 下标（0=首页 … 4=网络）：
- * `selectedTab`、`MainScreen.requestTab(...)`、`pendingTab` 票据全用它。
+ * `selectedTab`、`MainScreen.requestTab(...)`、`tabRequest` 票据全用它。
  * 新增页签只能往后追加，不能插在中间 —— 否则 `rememberSaveable` 存下的旧下标会串页。
  *
  * 与偏好层 [app.marlboroadvance.mpvex.preferences.NavTab] 按 `name` 一一对应，

@@ -190,6 +190,19 @@ fun CineRoot(modifier: Modifier = Modifier) {
     if (startupTabConsumed) tabIndex = defaultTab.ordinal
   }
 
+  // 「切页签」票据（与 Classic 共用同一张）：桌面小组件点「收藏」、库页点「首页」都会投。
+  // 订阅式而不是读一次快照 —— 热启动时本页不会重新组合，读一次就永远等不到。
+  LaunchedEffect(Unit) {
+    MainScreen.tabRequest.collect { target ->
+      if (target == null) return@collect
+      MainScreen.consumeTabRequest()
+      CineTab.entries.getOrNull(target)?.let { tab ->
+        // 目标页被用户关掉了就不切：Dock 上没有它的入口，切过去等于把人锁在没有出口的页面
+        if (dockTabs.isEmpty() || tab in dockTabs) selectTab(tab)
+      }
+    }
+  }
+
   CompositionLocalProvider(
     // 底部留空必须跟着「导航栏到底在不在」走：
     // 窄屏且只剩一个可见页签时 Dock 不画（点了也不换页），此时再下发 96dp 会凭空多出一块空白；

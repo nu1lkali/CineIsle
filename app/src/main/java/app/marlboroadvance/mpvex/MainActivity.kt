@@ -1,5 +1,6 @@
 package app.marlboroadvance.mpvex
 
+import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -71,6 +72,7 @@ import app.marlboroadvance.mpvex.privacy.PrivacyConsentScreen
 import app.marlboroadvance.mpvex.repository.NetworkRepository
 import app.marlboroadvance.mpvex.utils.update.UpdateDialog
 import app.marlboroadvance.mpvex.utils.update.UpdateViewModel
+import app.marlboroadvance.mpvex.widget.WidgetSupport
 import app.marlboroadvance.mpvex.ui.browser.MainScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerController
 import app.marlboroadvance.mpvex.ui.browser.emby.components.ShotViewerHost
@@ -170,6 +172,17 @@ class MainActivity : ComponentActivity() {
   // Create a coroutine scope tied to the activity lifecycle
   private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+  /**
+   * 桌面小组件点进来时该落地的那一页（消费式：压栈后立刻置空）。
+   *
+   * 为什么用 Flow 而不是普通字段：小组件是**热启动**——Activity 还活着，`onNewIntent` 到一个
+   * 普通字段上，已组合的 `Navigator` 不会再读它。Flow 让组合侧一直订阅，票据一到就压栈。
+   *
+   * 为什么不在 `onNewIntent` 里直接 `backstack.add()`：导航栈是**组合期**创建的
+   * （`rememberNavBackStack`），Activity 层拿不到它，也不该绕过 nav3 去改。
+   */
+  private val widgetLaunchRoute = MutableStateFlow<Screen?>(null)
+
   // Register the ActivityResultLauncher at class level
   private val mediaAccessLauncher = registerForActivityResult(
     ActivityResultContracts.StartIntentSenderForResult()
@@ -233,6 +246,11 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+
+    // 小组件点击带来的目标页。只在「全新启动」时读：
+    // 转屏 / 进程被回收后的重建会带 `savedInstanceState`（导航栈随状态一起恢复），
+    // 再读一次会把同一页重复压栈 —— 表现是按返回要退两次才回到列表。
+    if (savedInstanceState == null) handleWidgetLaunch(intent)
 
     // ── 边到边 / 系统栏：只做一次，且不做任何着色 ──
     //
@@ -379,6 +397,34 @@ class MainActivity : ComponentActivity() {
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     AppBackgroundBlurController.onUserLeaveHint(this)
+  }
+
+  /**
+   * App 已在前台时又点了一次小组件。
+   *
+   * `FLAG_ACTIVITY_CLEAR_TOP` 不会重建 Activity，只会走到这里 —— 所以这里必须和
+   * `onCreate` 走同一套解析，否则「第一次点有效、第二次点没反应」。
+   * `setIntent` 让后续读取 `intent` 的地方（包括重建时的 `onCreate`）看到最新的这次。
+   */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleWidgetLaunch(intent)
+  }
+
+  /**
+   * 解析小组件点击携带的跳转参数。
+   *
+   * 两种目的地分开处理：
+   * - **页签**：不是独立路由，走 `MainScreen` 的进程内票据（两套 UI 共用）；
+   * - **路由**：详情 / 媒体库，交给 `Navigator` 压栈（nav3 的栈只能在那里改）。
+   *
+   * 参数残缺时 `parseScreen` 返回 null —— 宁可停在首页，也不 push 一个打开就报错的空页。
+   */
+  private fun handleWidgetLaunch(intent: Intent?) {
+    if (intent == null) return
+    WidgetSupport.parseTab(intent)?.let { MainScreen.requestTab(it) }
+    WidgetSupport.parseScreen(intent)?.let { widgetLaunchRoute.value = it }
   }
 
   override fun onDestroy() {
@@ -713,6 +759,17 @@ class MainActivity : ComponentActivity() {
     // 转场统一走 `ui/utils/ScreenTransition.kt`：时长、位移、缓动只有那一处能改。
     // 系统关闭动画时全部瞬时切换（enabled = false）。
     val animationsEnabled = rememberSystemAnimationsEnabled()
+
+    // 小组件点进来的目标页：等 Navigator 真正组合（= 已通过隐私门禁）后才压栈。
+    // ⚠️ 必须放在这里而不是 Activity 层：导航栈是组合期创建的。
+    // 顶部已经是同一页时跳过 —— 连点同一个小组件不该叠出一串相同的详情页。
+    LaunchedEffect(Unit) {
+      widgetLaunchRoute.collect { route ->
+        if (route == null) return@collect
+        widgetLaunchRoute.value = null
+        if (typedBackstack.lastOrNull() != route) typedBackstack.add(route)
+      }
+    }
 
     // Provide both LocalBackStack and the LazyList/Grid states to all screens
     CompositionLocalProvider(

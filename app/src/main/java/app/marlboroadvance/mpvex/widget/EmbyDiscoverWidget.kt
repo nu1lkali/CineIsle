@@ -81,7 +81,13 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
 
   private class Snapshot(val cards: List<Card>)
 
-  private class Card(val poster: Bitmap?, val title: String, val meta: String)
+  private class Card(
+    /** 点击要打开的条目；null 表示这页没有可用 Id，退化成「只打开 App」 */
+    val itemId: String?,
+    val poster: Bitmap?,
+    val title: String,
+    val meta: String,
+  )
 
   companion object {
     /** 一次抽几部（一页一部） */
@@ -89,6 +95,16 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
 
     /** 海报解码宽度；显示尺寸 44×66dp，2 倍图足够 */
     private const val POSTER_WIDTH = 128
+
+    /**
+     * 点击区的 PendingIntent 号段（100 段，与「继续观看」的 0 段、概览的 200 段互不重叠）。
+     *
+     * ⚠️ requestCode 是 PendingIntent 的复用判据之一，而 extras 不参与比较 ——
+     * 撞号会让不同卡片共用一个 PendingIntent，点了永远进同一页。
+     */
+    private const val SHUFFLE_REQUEST_CODE = 100
+    private const val CARD_REQUEST_BASE = 110
+    private const val TITLE_REQUEST_CODE = 120
 
     fun refresh(context: Context) {
       WidgetSupport.refresh(context, EmbyDiscoverWidget::class.java)
@@ -117,6 +133,7 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
 
       val cards = items.map { item: EmbyItem ->
         Card(
+          itemId = item.Id?.takeIf { it.isNotBlank() },
           poster = WidgetSupport.thumbnail(source.server, item, POSTER_WIDTH),
           title = WidgetSupport.titleOf(item),
           meta = WidgetSupport.discoverMeta(context, item),
@@ -162,8 +179,12 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
         if (poster != null) {
           views.setImageViewBitmap(posterIds[index], poster)
         }
-        val requestCode = SHUFFLE_REQUEST_CODE + 1 + index
-        views.setOnClickPendingIntent(pageIds[index], WidgetSupport.openApp(context, requestCode))
+        val requestCode = CARD_REQUEST_BASE + index
+        // 点这页进它的详情；「换一张」（widget_shuffle）是另一个按钮，不受影响
+        val cardIntent =
+          card.itemId?.let { WidgetSupport.openDetail(context, requestCode, it, card.title) }
+            ?: WidgetSupport.openApp(context, requestCode)
+        views.setOnClickPendingIntent(pageIds[index], cardIntent)
       }
       for (index in cards.size until MAX_CARDS) {
         views.setViewVisibility(pageIds[index], View.GONE)
@@ -183,7 +204,7 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
         },
       )
       views.setOnClickPendingIntent(R.id.widget_shuffle, shuffleIntent(context))
-      views.setOnClickPendingIntent(R.id.widget_title, WidgetSupport.openApp(context, MAX_CARDS))
+      views.setOnClickPendingIntent(R.id.widget_title, WidgetSupport.openApp(context, TITLE_REQUEST_CODE))
       return views
     }
 
@@ -199,7 +220,5 @@ class EmbyDiscoverWidget : AppWidgetProvider() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
     }
-
-    private const val SHUFFLE_REQUEST_CODE = 100
   }
 }

@@ -1,5 +1,6 @@
 package app.marlboroadvance.mpvex.widget
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
@@ -66,9 +67,32 @@ class EmbyStatsWidget : AppWidgetProvider() {
     val series: Int?,
     val favorites: Int?,
     val latest: String?,
+    /** 「最近添加」那条本身：点它应该进详情，而不是回首页 */
+    val latestItemId: String? = null,
+    /** 电影 / 剧集对应的媒体库（服务端没配这类库时为 null，点击退化成打开首页） */
+    val moviesLibrary: LibraryRef? = null,
+    val seriesLibrary: LibraryRef? = null,
   )
 
+  /** 媒体库的最小身份：跳转只需要 Id / 名字 / 分类三样 */
+  private class LibraryRef(val id: String, val title: String, val collectionType: String?)
+
   companion object {
+    /**
+     * 点击区的 PendingIntent 号段（200 段）。
+     *
+     * ⚠️ 号段必须与另外两个小组件错开：`PendingIntent` 复用时不比较 extras，
+     * 撞号会让「点电影」跳到最后写进去的那一页（原因见 [WidgetSupport.launch]）。
+     */
+    private const val MOVIES_REQUEST_CODE = 200
+    private const val SERIES_REQUEST_CODE = 201
+    private const val FAVORITES_REQUEST_CODE = 202
+    private const val LATEST_REQUEST_CODE = 203
+    private const val TITLE_REQUEST_CODE = 204
+
+    /** 「收藏」不是独立路由，跳主界面第 2 个页签（两套 UI 的枚举顺序一致） */
+    private const val FAVORITES_TAB = 1
+
     fun refresh(context: Context) {
       WidgetSupport.refresh(context, EmbyStatsWidget::class.java)
     }
@@ -110,14 +134,26 @@ class EmbyStatsWidget : AppWidgetProvider() {
         repository.getFavoriteItems(server = server, limit = 1).TotalRecordCount
       }.getOrNull()
 
-      val latest = runCatching {
-        repository.getLatestItems(server, limit = 1)
-          .firstOrNull()
-          ?.let { WidgetSupport.titleOf(it).takeIf { title -> title.isNotBlank() } }
-      }.getOrNull()
+      // 「最近添加」既要有名字（显示），也要有 Id（点进去看详情），所以取的是整条
+      val latestItem = runCatching { repository.getLatestItems(server, limit = 1).firstOrNull() }
+        .getOrNull()
+      val latest = latestItem?.let { WidgetSupport.titleOf(it).takeIf { title -> title.isNotBlank() } }
 
       // 四项全灭说明这次整体没成功（断网 / 服务端挂了），保持旧画面比刷成三个「—」好
       if (movies == null && series == null && favorites == null && latest == null) return null
+
+      // 「点数字进对应的库」需要库 Id，而 Id 只有 `/Users/{uid}/Views` 知道 ——
+      // 统计口径是**全服**的，没有「全服电影页」这种路由，所以退一步：
+      // 找服务端上的第一个电影库 / 剧集库，点进去看那一库的内容。
+      // 这类库不存在（或这次没查到）时保持 null，点击退化成打开首页，不会跳到错的地方。
+      val folders = runCatching { repository.getVirtualFolders(server) }.getOrDefault(emptyList())
+      fun libraryOf(collectionType: String): LibraryRef? =
+        folders.firstOrNull { it.CollectionType?.equals(collectionType, ignoreCase = true) == true }
+          ?.let { folder ->
+            folder.Id?.takeIf { it.isNotBlank() }?.let { id ->
+              LibraryRef(id = id, title = folder.Name.orEmpty(), collectionType = folder.CollectionType)
+            }
+          }
 
       return Snapshot(
         hasServer = true,
@@ -126,6 +162,9 @@ class EmbyStatsWidget : AppWidgetProvider() {
         series = series,
         favorites = favorites,
         latest = latest,
+        latestItemId = latestItem?.Id?.takeIf { it.isNotBlank() },
+        moviesLibrary = libraryOf("movies"),
+        seriesLibrary = libraryOf("tvshows"),
       )
     }
 
@@ -158,11 +197,50 @@ class EmbyStatsWidget : AppWidgetProvider() {
 
       views.setViewVisibility(R.id.widget_stats_row, View.VISIBLE)
       views.setViewVisibility(R.id.widget_empty, View.GONE)
-      // 整块都是同一个目的地（打开 App），一个点击区就够，不必逐格设
-      views.setOnClickPendingIntent(R.id.widget_stats_row, WidgetSupport.openApp(context, 0))
-      views.setOnClickPendingIntent(R.id.widget_badge, WidgetSupport.openApp(context, 0))
+
+      // 每一格进它自己对应的页：电影 / 剧集 → 该类型的库，收藏 → 收藏页签，
+      // 「最近添加」→ 那一条的详情。逐格设而不是整行设 —— 一行一个目的地等于点了没区别。
+      views.setOnClickPendingIntent(
+        R.id.widget_cell_movies,
+        libraryIntent(context, snapshot.moviesLibrary, MOVIES_REQUEST_CODE),
+      )
+      views.setOnClickPendingIntent(
+        R.id.widget_cell_series,
+        libraryIntent(context, snapshot.seriesLibrary, SERIES_REQUEST_CODE),
+      )
+      views.setOnClickPendingIntent(
+        R.id.widget_cell_favorites,
+        WidgetSupport.openTab(context, FAVORITES_REQUEST_CODE, FAVORITES_TAB),
+      )
+
+      // 最近添加：知道是哪一条就进详情；点空白处（行 / 徽标）回首页
+      val latestItemId = snapshot.latestItemId
+      val latestIntent =
+        if (latestItemId != null) {
+          WidgetSupport.openDetail(
+            context,
+            LATEST_REQUEST_CODE,
+            latestItemId,
+            snapshot.latest.orEmpty(),
+          )
+        } else {
+          WidgetSupport.openApp(context, LATEST_REQUEST_CODE)
+        }
+      views.setOnClickPendingIntent(R.id.widget_latest, latestIntent)
+      views.setOnClickPendingIntent(R.id.widget_stats_row, WidgetSupport.openApp(context, TITLE_REQUEST_CODE))
+      views.setOnClickPendingIntent(R.id.widget_badge, WidgetSupport.openApp(context, TITLE_REQUEST_CODE))
       return views
     }
+
+    /** 有库就进库，没库退回首页（绝不猜一个 Id 让媒体库页去报错） */
+    private fun libraryIntent(
+      context: Context,
+      library: LibraryRef?,
+      requestCode: Int,
+    ): PendingIntent =
+      library?.let {
+        WidgetSupport.openLibrary(context, requestCode, it.id, it.title, it.collectionType)
+      } ?: WidgetSupport.openApp(context, requestCode)
 
     /**
      * 写一个数字。

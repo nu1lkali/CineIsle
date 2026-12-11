@@ -15,6 +15,9 @@
   ⚠️ 海报不能铺满整块组件：`setImageViewBitmap` 走 binder，一张 750px 宽的背景图
     ≈1.1MB，直接顶爆 RemoteViews 约 1MB 的事务上限（`TransactionTooLargeException`）。
     所以按 2 倍图取 128px 宽解码，四页合计约 400KB。
+
+  ⚠️ 分割线与弹性占位必须用无文字的 TextView：`android.view.View` 没有 `@RemoteView` 注解，
+    RemoteViews inflater 会拒绝它并抛 InflateException，桌面会判定组件加载失败、不允许添加。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -38,7 +41,7 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <View
+        <TextView
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
@@ -59,7 +62,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <View
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="8dp"

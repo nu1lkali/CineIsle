@@ -20,6 +20,12 @@
 
   RemoteViews 不支持 include，也不方便动态增删子 View，所以四行全部铺好，
   由 Provider 按实际条数把多余的行设成 GONE。
+
+  ## ⚠️ 分割线/占位不能用 <View>
+
+  `android.view.View` **没有 `@RemoteView` 注解**，而 RemoteViews 的 inflater 只放行带该注解的类，
+  写 `<View>` 会在宿主的 inflate 阶段抛 InflateException —— 桌面直接判定「这块组件加载不了」，
+  表现是列表里看得到、一拖就提示「无法添加微件」。所有分割线和弹性占位一律用**无文字的 TextView**。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -44,7 +50,7 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <View
+        <TextView
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
@@ -59,7 +65,7 @@
             android:textSize="10sp" />
     </LinearLayout>
 
-    <View
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="9dp"

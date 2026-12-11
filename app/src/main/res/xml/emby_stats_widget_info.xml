@@ -11,7 +11,5 @@
     android:minHeight="110dp"
     android:previewLayout="@layout/widget_emby_stats"
     android:resizeMode="horizontal|vertical"
-    android:targetCellWidth="4"
-    android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />

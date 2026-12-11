@@ -5119,7 +5119,19 @@ android {
     //    动起来但不耗电；内容不足一页时停在第 1 页（`setAutoStart` 没有
     //    `@RemotableViewMethod`，下发会抛 ActionException，改用 setFlipInterval 推到极大）。
     //    三块组件共用 widget/WidgetSupport 的取数、缩图与跳转口径。
-    versionCode = 4069
+    // 4070（修复轮，versionName 仍为 1.7.9）：小组件「添加时提示无法添加微件」。
+    //    根因不在清单也不在 Provider：三个 widget 布局用 `<View>` 做分割线与弹性占位，而
+    //    `android.view.View` 没有 `@RemoteView` 注解 —— RemoteViews 的 inflater 只放行带注解的类，
+    //    inflate 阶段直接抛 InflateException，桌面据此判定组件加载失败、拒绝添加。
+    //    改用无文字的 TextView 做同样的活；顺带把三个 receiver 的 exported 放成 true
+    //    （定制桌面对 provider 可达性的判断不一致）、去掉只有 Android 12+ 认的 targetCell 尺寸。
+    // 4071（修复轮，versionName 仍为 1.7.9）：小组件点击只打开首页，不带页面参数。
+    //    改为按点击位置落到各自的目标页：继续观看的行、随机发现的卡片、概览的「电影 /
+    //    剧集 / 收藏 / 最近添加」分别进详情页、媒体库页、收藏页签与那条内容的详情。
+    //    Intent 只带 Id 与标题（目标页自己重新拉数据，不会显示过期快照）；导航在
+    //    MainActivity 解析 extras 后交给 nav3 压栈，热启动走 onNewIntent 同一套解析。
+    //    PendingIntent 的 requestCode 按小组件分号段 —— 它不比较 extras，撞号会互相覆盖。
+    versionCode = 4071
     versionName = "1.7.9"
 
     vectorDrawables {

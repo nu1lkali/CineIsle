@@ -7,6 +7,9 @@
 
   数字不加单位、不加千分位以外的修饰：字号已经足够区分层级，
   再套一层「部 / 个」反而会让三个数字的基线对不齐。
+
+  ⚠️ 分割线必须用无文字的 TextView：`android.view.View` 没有 `@RemoteView` 注解，
+  RemoteViews inflater 会拒绝它并抛 InflateException，桌面会判定组件加载失败、不允许添加。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -29,7 +32,7 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <View
+        <TextView
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
@@ -44,7 +47,7 @@
             android:textSize="10sp" />
     </LinearLayout>
 
-    <View
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="9dp"
@@ -59,6 +62,7 @@
         android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/widget_cell_movies"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -83,12 +87,13 @@
                 android:textSize="10sp" />
         </LinearLayout>
 
-        <View
+        <TextView
             android:layout_width="1dp"
             android:layout_height="22dp"
             android:background="#14FFFFFF" />
 
         <LinearLayout
+            android:id="@+id/widget_cell_series"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -113,12 +118,13 @@
                 android:textSize="10sp" />
         </LinearLayout>
 
-        <View
+        <TextView
             android:layout_width="1dp"
             android:layout_height="22dp"
             android:background="#14FFFFFF" />
 
         <LinearLayout
+            android:id="@+id/widget_cell_favorites"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"

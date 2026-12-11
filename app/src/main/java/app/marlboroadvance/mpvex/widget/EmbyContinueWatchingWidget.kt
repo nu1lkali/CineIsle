@@ -69,7 +69,14 @@ class EmbyContinueWatchingWidget : AppWidgetProvider() {
   private class Snapshot(val rows: List<Row>, val badge: String)
 
   /** 数据行：封面（可能为 null，退占位底）+ 片名 + 副标题 + 进度百分比 */
-  private class Row(val thumb: Bitmap?, val title: String, val meta: String, val progress: Int)
+  private class Row(
+    /** 点击要打开的条目；null 表示这行没有可用 Id，退化成「只打开 App」 */
+    val itemId: String?,
+    val thumb: Bitmap?,
+    val title: String,
+    val meta: String,
+    val progress: Int,
+  )
 
   companion object {
     /** 一次最多取几条（两页 × 每页两行） */
@@ -80,6 +87,15 @@ class EmbyContinueWatchingWidget : AppWidgetProvider() {
 
     /** 缩略图解码宽度；按 60dp×38dp 的显示尺寸留了 2 倍余量，四条合计约 400KB */
     private const val THUMB_WIDTH = 200
+
+    /**
+     * 点击区的 PendingIntent 号段。
+     *
+     * 行号直接当 requestCode（0..[MAX_ROWS]-1），标题用 [TITLE_REQUEST_CODE]；
+     * 号段与另外两个小组件（100 段 / 200 段）互不重叠 —— 原因见
+     * [WidgetSupport.launch] 的注释：requestCode 撞车会让不同条目共用同一个 PendingIntent。
+     */
+    private const val TITLE_REQUEST_CODE = 10
 
     /** App 内想立刻同步桌面时调（例如刚退出播放器）。没装小组件时一条广播都不发。 */
     fun refresh(context: Context) {
@@ -95,6 +111,7 @@ class EmbyContinueWatchingWidget : AppWidgetProvider() {
 
       val rows = items.take(MAX_ROWS).map { item ->
         Row(
+          itemId = item.Id?.takeIf { it.isNotBlank() },
           thumb = WidgetSupport.thumbnail(source.server, item, THUMB_WIDTH),
           title = WidgetSupport.titleOf(item),
           meta = WidgetSupport.resumeMeta(context, item),
@@ -152,8 +169,11 @@ class EmbyContinueWatchingWidget : AppWidgetProvider() {
           // 不用 GONE：那样标题会左移，几行的对齐会跳；INVISIBLE 保留占位
           views.setViewVisibility(thumbIds[index], View.INVISIBLE)
         }
-        // 点整行都打开 App（目前只做到「打开」，不带深链参数）
-        views.setOnClickPendingIntent(rowIds[index], WidgetSupport.openApp(context, index))
+        // 点整行进这条内容的详情页；没有 Id 时才退化成「只打开 App」
+        val rowIntent =
+          row.itemId?.let { WidgetSupport.openDetail(context, index, it, row.title) }
+            ?: WidgetSupport.openApp(context, index)
+        views.setOnClickPendingIntent(rowIds[index], rowIntent)
       }
       // 多出来的行收掉；太少时下面留白，不做拉伸
       for (index in rows.size until MAX_ROWS) {
@@ -171,7 +191,7 @@ class EmbyContinueWatchingWidget : AppWidgetProvider() {
         "setFlipInterval",
         if (rows.size > ROWS_PER_PAGE) WidgetSupport.FLIP_INTERVAL_MS else WidgetSupport.NO_FLIP_INTERVAL_MS,
       )
-      views.setOnClickPendingIntent(R.id.widget_title, WidgetSupport.openApp(context, MAX_ROWS))
+      views.setOnClickPendingIntent(R.id.widget_title, WidgetSupport.openApp(context, TITLE_REQUEST_CODE))
       return views
     }
   }
