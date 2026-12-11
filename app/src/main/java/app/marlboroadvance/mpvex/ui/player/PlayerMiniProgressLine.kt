@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
@@ -52,8 +54,13 @@ private val TRACK_COLOR = Color.White.copy(alpha = 0.18f)
 /** 已播部分：比控制条上的按钮更实一点，远看也能读出「还剩多少」。 */
 private val PLAYED_COLOR = Color.White.copy(alpha = 0.92f)
 
-/** 拖动时跟随手指的时间提示胶囊宽度（只用来算水平夹取范围，文字短了会留白）。 */
-private val CHIP_WIDTH = 104.dp
+/**
+ * 时间提示的竖直偏移：从屏幕正中往上让出 10% 屏高。
+ *
+ * 拖进度时手指一定压在底边，提示如果贴着底边就会被手背整个挡住 ——
+ * 放正中又容易压住字幕和画面主体。向上让一截既离开手指、也不落在字幕带。
+ */
+private const val HINT_VERTICAL_BIAS = 0.10f
 
 /**
  * 控件收起时贴在屏幕最底边的**迷你进度条**（可拖动）。
@@ -85,6 +92,13 @@ private val CHIP_WIDTH = 104.dp
  * ⚠️ 暂停/恢复一律交给 ViewModel 记账，这里**不许**自己记 `wasPaused` —— 那是
  * StateFlow 的异步快照，连续拖两次会把「本来暂停」读错，松手后视频停住不动。
  *
+ * ## 时间提示为什么在屏幕中部
+ *
+ * 手指始终压在底边，贴底的时间提示必然被手背遮住；跟着手指横向移动又会左右乱飘、
+ * 读的时候眼睛还要追着跑。所以在屏幕中部偏上固定一块时间胶囊 —— 手指不动、视线不动，
+ * 只把「拖到哪儿了」这一个数看清楚。控件层的其它提示（手势反馈）在顶部，
+ * 而控件收起时那一层本来就不可见，两者不会叠在一起。
+ *
  * ## 显隐规则
  *
  * 控制条已收起、未锁屏、无弹窗、时长已知时才出现；**拖动期间强制可见**，
@@ -106,6 +120,9 @@ fun PlayerMiniProgressLine(
 
   // 拖动中用户指的位置（0~1）；null = 没在拖
   var dragFraction by remember { mutableStateOf<Float?>(null) }
+  // 提示文字单独留一份：松手后 dragFraction 立刻归 null，但淡出动画还要把读数画完，
+  // 直接读 dragFraction 会让最后一帧闪成 0:00。
+  var hintFraction by remember { mutableStateOf(0f) }
   val dragging = dragFraction != null
 
   val rawDuration = if (preciseDuration > 0f) preciseDuration else duration?.toFloat() ?: 0f
@@ -128,96 +145,107 @@ fun PlayerMiniProgressLine(
     exit = fadeOut(tween(180)),
     modifier = modifier,
   ) {
-    BoxWithConstraints(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .height(TOUCH_HEIGHT)
-          .pointerInput(safeDuration) {
-            val trackWidth = size.width.toFloat().coerceAtLeast(1f)
-            fun fractionAt(x: Float) = (x / trackWidth).coerceIn(0f, 1f)
-            fun seekTo(fraction: Float) = (fraction * safeDuration).toInt()
-
-            detectHorizontalDragGestures(
-              onDragStart = { offset ->
-                if (safeDuration <= 0f) return@detectHorizontalDragGestures
-                viewModel.beginSeekPause()
-                val fraction = fractionAt(offset.x)
-                dragFraction = fraction
-                viewModel.scrubTo(seekTo(fraction))
-              },
-              onHorizontalDrag = { change, _ ->
-                // 认领整串手势：不消费会被下层的横向快进手势再读一遍，两边同时改进度
-                change.consume()
-                val fraction = fractionAt(change.position.x)
-                dragFraction = fraction
-                viewModel.scrubTo(seekTo(fraction))
-              },
-              onDragEnd = {
-                if (dragFraction != null) {
-                  // 松手补一次帧精确落点，再幂等撤销「这次 seek 自己打上的暂停」
-                  viewModel.commitScrubSeek()
-                  viewModel.endSeekPause()
-                }
-                dragFraction = null
-              },
-              onDragCancel = {
-                if (dragFraction != null) {
-                  viewModel.commitScrubSeek()
-                  viewModel.endSeekPause()
-                }
-                dragFraction = null
-              },
-            )
-          }
-          // 单击（没有位移）= 和画面别处一样唤出控件。放在单独的 pointerInput 里：
-          // 拖动一旦消费事件，tap 检测会自动取消，两者不会互相误触发。
-          .pointerInput(Unit) {
-            detectTapGestures(onTap = { viewModel.showControls() })
-          },
-      contentAlignment = Alignment.BottomStart,
-    ) {
-      // 拖动中的时间提示：跟着手指走，靠边时夹在屏幕内
-      val current = dragFraction
-      if (current != null) {
-        val maxX = (this.maxWidth - CHIP_WIDTH).coerceAtLeast(0.dp)
-        val chipX = (this.maxWidth * current - CHIP_WIDTH / 2).coerceIn(0.dp, maxX)
-        Box(
-          modifier =
-            Modifier
-              .align(Alignment.TopStart)
-              .offset(x = chipX)
-              .clip(RoundedCornerShape(6.dp))
-              .background(Color.Black.copy(alpha = 0.62f))
-              .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-          Text(
-            text =
-              formatClock(current * safeDuration) + " / " + formatClock(safeDuration),
-            color = Color.White,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-          )
-        }
-      }
-
-      // 线：贴底，不圆角（贴到屏幕边缘的圆角会露出两个缺口）
-      val lineHeight = if (dragging) LINE_HEIGHT_DRAGGING else LINE_HEIGHT
-      Box(
+    // 全屏容器：底边放触摸热区与线，中部放时间提示。
+    // 除热区外没有任何 pointerInput，触摸照常穿透给下层 GestureHandler。
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      // ── 拖动中的时间提示：屏幕中部偏上，固定不动 ──
+      AnimatedVisibility(
+        visible = dragging,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(140)),
         modifier =
           Modifier
-            .align(Alignment.BottomStart)
-            .fillMaxWidth()
-            .height(lineHeight)
-            .background(TRACK_COLOR),
+            .align(Alignment.Center)
+            .offset(y = -(maxHeight * HINT_VERTICAL_BIAS)),
       ) {
         Box(
           modifier =
             Modifier
-              .fillMaxWidth(shownFraction)
+              .clip(RoundedCornerShape(12.dp))
+              .background(Color.Black.copy(alpha = 0.68f))
+              .padding(horizontal = 18.dp, vertical = 10.dp),
+        ) {
+          Text(
+            text = formatClock(hintFraction * safeDuration) + "  /  " + formatClock(safeDuration),
+            color = Color.White,
+            fontSize = 16.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+
+      // ── 底边热区 + 进度线 ──
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(TOUCH_HEIGHT)
+            .pointerInput(safeDuration) {
+              val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+              fun fractionAt(x: Float) = (x / trackWidth).coerceIn(0f, 1f)
+              fun seekTo(fraction: Float) = (fraction * safeDuration).toInt()
+
+              detectHorizontalDragGestures(
+                onDragStart = { offset ->
+                  if (safeDuration <= 0f) return@detectHorizontalDragGestures
+                  viewModel.beginSeekPause()
+                  val fraction = fractionAt(offset.x)
+                  dragFraction = fraction
+                  hintFraction = fraction
+                  viewModel.scrubTo(seekTo(fraction))
+                },
+                onHorizontalDrag = { change, _ ->
+                  // 认领整串手势：不消费会被下层的横向快进手势再读一遍，两边同时改进度
+                  change.consume()
+                  val fraction = fractionAt(change.position.x)
+                  dragFraction = fraction
+                  hintFraction = fraction
+                  viewModel.scrubTo(seekTo(fraction))
+                },
+                onDragEnd = {
+                  if (dragFraction != null) {
+                    // 松手补一次帧精确落点，再幂等撤销「这次 seek 自己打上的暂停」
+                    viewModel.commitScrubSeek()
+                    viewModel.endSeekPause()
+                  }
+                  dragFraction = null
+                },
+                onDragCancel = {
+                  if (dragFraction != null) {
+                    viewModel.commitScrubSeek()
+                    viewModel.endSeekPause()
+                  }
+                  dragFraction = null
+                },
+              )
+            }
+            // 单击（没有位移）= 和画面别处一样唤出控件。放在单独的 pointerInput 里：
+            // 拖动一旦消费事件，tap 检测会自动取消，两者不会互相误触发。
+            .pointerInput(Unit) {
+              detectTapGestures(onTap = { viewModel.showControls() })
+            },
+        contentAlignment = Alignment.BottomStart,
+      ) {
+        // 线：贴底，不圆角（贴到屏幕边缘的圆角会露出两个缺口）
+        val lineHeight = if (dragging) LINE_HEIGHT_DRAGGING else LINE_HEIGHT
+        Box(
+          modifier =
+            Modifier
+              .align(Alignment.BottomStart)
+              .fillMaxWidth()
               .height(lineHeight)
-              .background(PLAYED_COLOR),
-        )
+              .background(TRACK_COLOR),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(shownFraction)
+                .height(lineHeight)
+                .background(PLAYED_COLOR),
+          )
+        }
       }
     }
   }
