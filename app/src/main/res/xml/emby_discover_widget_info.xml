@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面小组件「随机发现」的配置。
+
+  30 分钟的更新周期除了给系统节流用，本身就是「内容会变」的来源：
+  每次系统刷新都会重新随机取两条，等于每半小时换一批片单。
+  想立刻换，组件右上角的「换一张」会直接触发一次重抽。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_discover_desc"
+    android:initialLayout="@layout/widget_emby_discover"
+    android:minWidth="250dp"
+    android:minHeight="120dp"
+    android:previewLayout="@layout/widget_emby_discover"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

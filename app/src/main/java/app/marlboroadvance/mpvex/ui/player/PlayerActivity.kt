@@ -65,6 +65,7 @@ import androidx.lifecycle.lifecycleScope
 import app.marlboroadvance.mpvex.database.entities.PlaybackStateEntity
 import app.marlboroadvance.mpvex.databinding.PlayerLayoutBinding
 import app.marlboroadvance.mpvex.domain.dislike.DislikeKey
+import app.marlboroadvance.mpvex.widget.EmbyContinueWatchingWidget
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
 import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleMarks
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
@@ -1582,6 +1583,13 @@ open class PlayerActivity :
     // 「不喜欢」的当前条目是进程级单例，退出播放页要复位 ——
     // 否则下次进来会先闪一下上一条视频的标记状态。
     DislikePlayerActions.clear()
+
+    // 退出播放页后同步桌面小组件：续播位置刚刚变了，「继续观看」应当立刻反映出来，
+    // 不能等系统那 30 分钟一次的更新周期。没装小组件时这里一条广播都不发。
+    // 只在真的退出时刷（转屏这类重建 isFinishing 是 false，不必刷）。
+    if (isFinishing) {
+      runCatching { EmbyContinueWatchingWidget.refresh(this) }
+    }
 
     super.onDestroy()
   }

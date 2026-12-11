@@ -2,6 +2,25 @@
   <string name="app_name" translatable="false">影屿</string>
   <string name="widget_continue_watching">Continue Watching</string>
   <string name="widget_continue_watching_empty">Nothing to continue</string>
+  <string name="widget_continue_label">CineIsle · Continue Watching</string>
+  <string name="widget_discover_title">Discover</string>
+  <string name="widget_discover_empty">No recommendations yet</string>
+  <string name="widget_discover_shuffle">Shuffle</string>
+  <string name="widget_discover_label">CineIsle · Discover</string>
+  <string name="widget_stats_title">Library</string>
+  <string name="widget_stats_movies">Movies</string>
+  <string name="widget_stats_series">Series</string>
+  <string name="widget_stats_favorites">Favorites</string>
+  <string name="widget_stats_latest_fmt">Recently added · %1$s</string>
+  <string name="widget_stats_empty">No server configured</string>
+  <string name="widget_stats_label">CineIsle · Library</string>
+  <string name="widget_remaining_minutes">%1$d min left</string>
+  <string name="widget_episode_tag">S%1$dE%2$d</string>
+  <string name="widget_type_movie">Movie</string>
+  <string name="widget_type_series">Series</string>
+  <string name="widget_continue_desc">Pick up where you left off</string>
+  <string name="widget_discover_desc">Random picks from your library</string>
+  <string name="widget_stats_desc">Library counts at a glance</string>
   <string name="generic_reset">Reset</string>
   <string name="generic_share">Share</string>
   <string name="generic_confirm">Confirm</string>

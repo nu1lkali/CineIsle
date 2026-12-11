@@ -5110,8 +5110,17 @@ android {
     //    仍可点；而且随机播放走的是 fire-and-forget 起播，`finally` 在挂起之前就撤了遮罩，
     //    用户对着空列表干等到播放器「突然」弹出来。现在改成独立窗口的 BusyOverlay + 等宿主
     //    ON_STOP 才撤层，遮罩消失与播放器上屏是同一瞬间。
-    versionCode = 4068
-    versionName = "1.7.8"
+    // 1.7.9 / 4069 —— 桌面小组件重做：一组会自己动的卡片。
+    //    「继续观看」从 3 条固定行改成 4 条两页、6.5 秒淡入淡出翻页，行内补上集号与
+    //    剩余时长，右上角标出进度来自哪台服务器；退出播放器时主动刷一次，不必等
+    //    系统那 30 分钟的周期。新增「随机发现」（每次刷新重抽四部，右上角「换一张」
+    //    立刻重抽）与「媒体库概览」（电影 / 剧集 / 收藏计数 + 最近添加）。
+    //    翻页由宿主进程里的 ViewFlipper 自己完成 —— 不订闹钟、不唤醒我们的进程，
+    //    动起来但不耗电；内容不足一页时停在第 1 页（`setAutoStart` 没有
+    //    `@RemotableViewMethod`，下发会抛 ActionException，改用 setFlipInterval 推到极大）。
+    //    三块组件共用 widget/WidgetSupport 的取数、缩图与跳转口径。
+    versionCode = 4069
+    versionName = "1.7.9"
 
     vectorDrawables {
       useSupportLibrary = true

@@ -599,16 +599,43 @@
             </intent-filter>
         </receiver>
 
-        <!-- 桌面小组件：「继续观看」（3 条最近没看完的内容） -->
+        <!-- 桌面小组件：「继续观看」（最多 4 条看到一半的内容，两页自动翻） -->
         <receiver
             android:name=".widget.EmbyContinueWatchingWidget"
-            android:exported="false">
+            android:exported="false"
+            android:label="@string/widget_continue_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/emby_continue_widget_info" />
+        </receiver>
+
+        <!-- 桌面小组件：「随机发现」（随机四选一翻页 + 换一张） -->
+        <receiver
+            android:name=".widget.EmbyDiscoverWidget"
+            android:exported="false"
+            android:label="@string/widget_discover_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/emby_discover_widget_info" />
+        </receiver>
+
+        <!-- 桌面小组件：「媒体库概览」（电影 / 剧集 / 收藏计数 + 最近添加） -->
+        <receiver
+            android:name=".widget.EmbyStatsWidget"
+            android:exported="false"
+            android:label="@string/widget_stats_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/emby_stats_widget_info" />
         </receiver>
 
         <provider

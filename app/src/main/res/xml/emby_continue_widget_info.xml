@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  桌面小组件的配置：尺寸、更新周期、预览图、配置 Activity（无）。
+  桌面小组件「继续观看」的配置：尺寸、更新周期、选择器预览、配置 Activity（无）。
 
-  updatePeriodMillis 给 30 分钟 —— 系统能接受的最小粒度之一，且系统本身会
-  按电量/流量节流。真正需要「立刻刷新」的时机（播放完一集、下拉刷新）
-  由 App 侧主动发广播触发，不指望这个周期。
+  - `updatePeriodMillis` 给 30 分钟：系统能接受的最小粒度之一，且系统本身会按电量/流量节流。
+    真正需要「立刻刷新」的时机（退出播放页、打开 App）由 App 侧主动发广播触发，不指望这个周期；
+  - `previewLayout`（Android 12+）让选择器直接显示真实版式，而不是一个应用图标；
+  - 高度给 120dp：标题行 + 两行条目（封面 38dp）+ 内边距，压到 110dp 会把第二行挤扁。
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_continue_desc"
     android:initialLayout="@layout/widget_emby_continue"
     android:minWidth="250dp"
-    android:minHeight="110dp"
+    android:minHeight="120dp"
+    android:previewLayout="@layout/widget_emby_continue"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
