@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Swipe
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
@@ -1350,6 +1351,25 @@ object PlayerPreferencesScreen : Screen {
                 onValueChange = preferences.showLoadingCircle::set,
                 modifier = Modifier.settingsAnchor(R.string.pref_player_controls_show_loading_circle),
                 title = { Text(stringResource(R.string.pref_player_controls_show_loading_circle), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              )
+
+              PreferenceDivider()
+
+              // 控件收起时贴底的迷你进度条（mpv 播放页）
+              val showMiniProgressLine by preferences.showMiniProgressLine.collectAsState()
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.Timeline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = showMiniProgressLine,
+                onValueChange = preferences.showMiniProgressLine::set,
+                modifier = Modifier.settingsAnchor("迷你播放进度条"),
+                title = { Text("迷你播放进度条", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = { Text("控制条收起时在屏幕底边常驻一条细进度线，可拖动定位；关闭后底边恢复为普通点击") },
               )
 
               PreferenceDivider()

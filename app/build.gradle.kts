@@ -5141,6 +5141,12 @@ android {
     //    seek 口径与底部 seekbar 完全一致：beginSeekPause → scrubTo → commitScrubSeek → endSeekPause。
     //    ⚠️ 拖动必须 change.consume()：否则下层横向快进手势会再读一遍，两边同时改进度。
     //    底边没有位移的一按一抬仍按单击处理（唤出控件），拖动消费后 tap 检测会自动取消。
+    //    配色用主色系的低饱和藕紫（已播实色 / 未播同色相 20%），不用纯白：白线在亮画面
+    //    上发光、暗画面上像划痕，单色相明暗差更耐看。播放器叠加层不吃 MaterialTheme，
+    //    颜色写死在 PlayerMiniProgressLine 里。
+    //    设置项「播放器设置 → 迷你播放进度条」默认开启（show_mini_progress_line）；
+    //    关掉后连底边 28dp 热区一起撤掉，避免「看不见却能拖」。
+    //    ⚠️ 本版尚未发布，故沿用 4072 不另起新号：1.7.10 一次性带走这条进度线的全部形态。
     versionCode = 4072
     versionName = "1.7.10"
 

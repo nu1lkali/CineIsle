@@ -31,7 +31,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.marlboroadvance.mpvex.preferences.PlayerPreferences
+import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
+import org.koin.compose.koinInject
 import java.util.Locale
 
 /**
@@ -48,11 +51,22 @@ private val LINE_HEIGHT = 2.dp
 /** 拖动时加粗一档：手指压在底边时能看出「抓住了」。 */
 private val LINE_HEIGHT_DRAGGING = 3.dp
 
-/** 未播部分：一层很淡的白，压在任意画面上都不至于变成一条黑边。 */
-private val TRACK_COLOR = Color.White.copy(alpha = 0.18f)
+/**
+ * 已播部分：取自应用主色（藕紫）的低饱和变体。
+ *
+ * 不用纯白 —— 白线在亮画面上会「发光」、在暗画面上又像条划痕；带一点色相的
+ * 中低调子更像品牌的一部分，也更耐看。这里刻意写死而不是取 `MaterialTheme`：
+ * 播放器叠加层不吃主题色（浅色主题的紫在视频上会糊掉）。
+ */
+private val PLAYED_COLOR = Color(0xFFC79BE6)
 
-/** 已播部分：比控制条上的按钮更实一点，远看也能读出「还剩多少」。 */
-private val PLAYED_COLOR = Color.White.copy(alpha = 0.92f)
+/**
+ * 未播部分：同一色相压到 20% 透明。
+ *
+ * 与已播段保持同色相，只做明暗差 —— 两种颜色的进度条会显得廉价，
+ * 单色相才是各家播放器的通行做法。
+ */
+private val TRACK_COLOR = PLAYED_COLOR.copy(alpha = 0.20f)
 
 /**
  * 时间提示的竖直偏移：从屏幕正中往上让出 10% 屏高。
@@ -101,15 +115,19 @@ private const val HINT_VERTICAL_BIAS = 0.10f
  *
  * ## 显隐规则
  *
- * 控制条已收起、未锁屏、无弹窗、时长已知时才出现；**拖动期间强制可见**，
+ * 设置里开启（默认）、控制条已收起、未锁屏、无弹窗、时长已知时才出现；**拖动期间强制可见**，
  * 免得刚好这时控件状态一变，条子在手指底下淡出。不依赖队列：单文件播放时
  * 那组悬浮按钮本来就不显示，而「看不到进度」的痛点恰恰在这时候最强。
+ *
+ * 关掉设置后不只是不画线：底边的触摸热区一并撤掉，否则「看不见却能拖」更难理解。
  */
 @Composable
 fun PlayerMiniProgressLine(
   viewModel: PlayerViewModel,
   modifier: Modifier = Modifier,
 ) {
+  val playerPreferences = koinInject<PlayerPreferences>()
+  val enabled by playerPreferences.showMiniProgressLine.collectAsState()
   val controlsShown by viewModel.controlsShown.collectAsState()
   val locked by viewModel.areControlsLocked.collectAsState()
   val sheet by viewModel.sheetShown.collectAsState()
@@ -140,7 +158,11 @@ fun PlayerMiniProgressLine(
   val shownFraction = dragFraction ?: playedFraction
 
   AnimatedVisibility(
-    visible = dragging || (!controlsShown && !locked && sheet == Sheets.None && safeDuration > 0f),
+    // 设置里关掉就整条不出现 —— 连同底边那 28dp 热区一起收走，
+    // 那时画面底部的单击语义恢复为「唤出控制条」。
+    visible =
+      enabled &&
+        (dragging || (!controlsShown && !locked && sheet == Sheets.None && safeDuration > 0f)),
     enter = fadeIn(tween(180)),
     exit = fadeOut(tween(180)),
     modifier = modifier,

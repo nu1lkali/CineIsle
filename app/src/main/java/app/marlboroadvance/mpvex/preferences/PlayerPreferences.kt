@@ -81,6 +81,18 @@ class PlayerPreferences(
    * 以及播放队列弹窗展开期间（否则会浮在弹窗之上压住左下角）。
    */
   val showFloatingPlaylistSwitcher = preferenceStore.getBoolean("show_floating_playlist_switcher", true)
+
+  /**
+   * 控制条收起时贴底的迷你进度条（mpv 播放页）。
+   *
+   * 它身兼两职：常驻显示播放位置，同时是底边的拖动定位入口。关掉后底边不再有
+   * 触摸热区，画面底部的单击恢复为「唤出控制条」，与改这个功能之前一致。
+   *
+   * 默认开启：它不占画面、不抢内容，只是把「看一眼进度」的成本从三次操作降到零；
+   * 觉得多余的用户可以关掉。
+   */
+  val showMiniProgressLine = preferenceStore.getBoolean("show_mini_progress_line", true)
+
   val usePreciseSeeking = preferenceStore.getBoolean("use_precise_seeking", false)
 
   /**
