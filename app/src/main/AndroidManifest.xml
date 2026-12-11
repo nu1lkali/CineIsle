@@ -23,6 +23,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 播放器提醒型反馈（系统返回二次确认等）需要可控振幅的震动；
+         `performHapticFeedback` 的强度由系统决定，改不了。普通权限，无运行时弹窗、不涉及数据。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     
     <uses-feature
         android:name="android.hardware.usb.host"

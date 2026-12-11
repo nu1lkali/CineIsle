@@ -102,6 +102,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewModelScope
 import androidx.compose.animation.AnimatedVisibility
@@ -201,6 +204,7 @@ import app.marlboroadvance.mpvex.ui.player.feed.feedItemOf
 import app.marlboroadvance.mpvex.ui.utils.LazyGridSideScrollbar
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.BackdropMaterial
+import app.marlboroadvance.mpvex.ui.utils.BusyOverlay
 import app.marlboroadvance.mpvex.ui.utils.FormSheet
 import app.marlboroadvance.mpvex.ui.utils.scrollToTop
 import kotlinx.coroutines.CancellationException
@@ -1184,6 +1188,34 @@ data class EmbyLibraryScreen(
      * 所以「外观 → 加载动画」里换的样式 / 大小在这里同样生效。
      */
     var randomLaunching by remember { mutableStateOf(false) }
+
+    /**
+     * 遮罩的收尾时机：**宿主真的被盖住**才撤（见 [BusyOverlay] 的说明）。
+     *
+     * 随机播放 / 随机播放收藏 / 视界流 / 抽卡起播都是「拉起另一个 Activity」。
+     * `startActivity` 返回只代表「请求已交给系统」，新页面此时还在走启动流程；
+     * 在这一刻撤遮罩，看到的就是「转圈转了半秒 → 列表露出来 → 播放器才淡入」。
+     * 改成等 `ON_STOP`：那一刻本页已被播放页完全遮住，遮罩和画面切换是同一瞬间。
+     */
+    val hostLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(hostLifecycleOwner) {
+      val observer =
+        LifecycleEventObserver { _, event ->
+          if (event == Lifecycle.Event.ON_STOP) randomLaunching = false
+        }
+      hostLifecycleOwner.lifecycle.addObserver(observer)
+      onDispose { hostLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    /**
+     * 兜底超时：播放器没起来（服务端拒绝 / 内核崩溃 / 起播被系统拦掉）时永远等不到
+     * `ON_STOP`，遮罩会把整页锁死。到点强制撤掉 —— 宁可露出页面，也不能让用户卡在转圈上。
+     */
+    LaunchedEffect(randomLaunching) {
+      if (!randomLaunching) return@LaunchedEffect
+      delay(RANDOM_OVERLAY_SAFETY_MS)
+      if (randomLaunching) randomLaunching = false
+    }
   /** 长按发生的位置（root 坐标）：菜单锚在这里展开，而不是屏幕中间 */
   var menuAnchor by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
@@ -2903,35 +2935,39 @@ data class EmbyLibraryScreen(
       if (randomLaunching) return
       randomLaunching = true
       scope.launch {
+        var launched = false
         try {
-        val current = viewModel.currentServerOrAwait() ?: return@launch
-        val random =
-          loadRandomForView(current, favoritesOnly = favoritesOnly, drillDown = drillDown)
-        if (random.isEmpty()) {
-          android.widget.Toast
-            .makeText(
-              context,
-              when {
-                favoritesOnly -> "当前范围内没有可随机播放的收藏"
-                drillDown -> "当前范围内没有可随机播放的内容"
-                else -> emptyCurrentLevelHint()
-              },
-              android.widget.Toast.LENGTH_SHORT,
-            )
-            .show()
-          return@launch
-        }
-        // 进播放器**之前**提示：这次到底是「含子文件夹」还是「只播当前目录」。
-        // 两种手势都弹 —— 用户反馈只给下钻弹、长按静悄悄，反而更像没生效。
-        showGestureHint(if (favoritesOnly) "随机播放收藏" else "随机播放", drillDown)
-        // 随机列表里可能混着看过的剧，切过去若恢复进度会直接跳到片尾，所以每个视频都从头放。
-        // 走 launchRandomPlayback 而不是 launchPlaylist：起播前会用硬预算替首条探一次直链，
-        // 否则 strm 条目会在服务端 probe 上干等（见该方法注释）。
-        viewModel.launchRandomPlayback(current, random, libraryId = visibleScopeLibraryId)
+          val current = viewModel.currentServerOrAwait() ?: return@launch
+          val random =
+            loadRandomForView(current, favoritesOnly = favoritesOnly, drillDown = drillDown)
+          if (random.isEmpty()) {
+            android.widget.Toast
+              .makeText(
+                context,
+                when {
+                  favoritesOnly -> "当前范围内没有可随机播放的收藏"
+                  drillDown -> "当前范围内没有可随机播放的内容"
+                  else -> emptyCurrentLevelHint()
+                },
+                android.widget.Toast.LENGTH_SHORT,
+              )
+              .show()
+            return@launch
+          }
+          // 进播放器**之前**提示：这次到底是「含子文件夹」还是「只播当前目录」。
+          // 两种手势都弹 —— 用户反馈只给下钻弹、长按静悄悄，反而更像没生效。
+          showGestureHint(if (favoritesOnly) "随机播放收藏" else "随机播放", drillDown)
+          // 随机列表里可能混着看过的剧，切过去若恢复进度会直接跳到片尾，所以每个视频都从头放。
+          //
+          // ⚠️ 必须用**可等待**的 [EmbyViewModel.launchRandomPlaybackAwait]：fire-and-forget
+          //    那一版在挂起之前就返回了，`finally` 会当场把遮罩撤掉 —— 结果就是用户对着
+          //    光秃秃的媒体库干等取数 + 起播探活（最长 2 秒），然后播放器「突然」弹出来。
+          viewModel.launchRandomPlaybackAwait(current, random, libraryId = visibleScopeLibraryId)
+          launched = true
         } finally {
-          // 起播探测也在这一层里（launchRandomPlayback 是挂起的），所以转圈一直转到
-          // 播放器真要起来为止 —— 动画消失与画面切换是同一瞬间，中间不再有空窗期。
-          randomLaunching = false
+          // 起播成功后**不**在这里撤：交给宿主 `ON_STOP`（见上面的观察者），
+          // 否则会露出「列表 → 播放器淡入」的空窗。只有失败路径才立刻撤。
+          if (!launched) randomLaunching = false
         }
       }
     }
@@ -3118,6 +3154,7 @@ data class EmbyLibraryScreen(
       if (randomLaunching) return
       randomLaunching = true
       scope.launch {
+        var launched = false
         try {
           val current = viewModel.currentServerOrAwait() ?: return@launch
           viewModel.launchRandomPlaybackAwait(
@@ -3125,8 +3162,10 @@ data class EmbyLibraryScreen(
             batch.map { it.item },
             libraryId = gachaPlaybackLibraryId,
           )
+          launched = true
         } finally {
-          randomLaunching = false
+          // 与随机播放同一口径：拉起的是另一个 Activity，遮罩留到宿主 ON_STOP。
+          if (!launched) randomLaunching = false
         }
       }
     }
@@ -3188,38 +3227,41 @@ data class EmbyLibraryScreen(
       if (randomLaunching) return
       randomLaunching = true
       scope.launch {
+        var launched = false
         try {
-        val current = viewModel.currentServerOrAwait() ?: return@launch
-        val random =
-          loadRandomForView(current, favoritesOnly = favoritesOnly, drillDown = drillDown)
-        val items = random.mapNotNull { item ->
-          val id = item.Id ?: return@mapNotNull null
-          // 容器 / 编码元数据由 feedItemOf 一起带上：起播前据此预判该走哪个内核
-          feedItemOf(
-            item = item,
-            title = viewModel.displayTitle(item),
-            url = viewModel.getStreamUrl(current, id),
-          )
-        }
-        if (items.isEmpty()) {
-          android.widget.Toast
-            .makeText(
-              context,
-              when {
-                favoritesOnly -> "当前范围内没有可随机播放的收藏"
-                drillDown -> "当前范围内没有可随机播放的内容"
-                else -> emptyCurrentLevelHint()
-              },
-              android.widget.Toast.LENGTH_SHORT,
+          val current = viewModel.currentServerOrAwait() ?: return@launch
+          val random =
+            loadRandomForView(current, favoritesOnly = favoritesOnly, drillDown = drillDown)
+          val items = random.mapNotNull { item ->
+            val id = item.Id ?: return@mapNotNull null
+            // 容器 / 编码元数据由 feedItemOf 一起带上：起播前据此预判该走哪个内核
+            feedItemOf(
+              item = item,
+              title = viewModel.displayTitle(item),
+              url = viewModel.getStreamUrl(current, id),
             )
-            .show()
-          return@launch
-        }
-        // 与「随机播放」同一个意思：视界流同样要说明这次取片的范围（两种手势都弹）。
-        showGestureHint("视界流", drillDown)
-        VerticalFeedActivity.launch(context, items, libraryId, favoritesOnly)
+          }
+          if (items.isEmpty()) {
+            android.widget.Toast
+              .makeText(
+                context,
+                when {
+                  favoritesOnly -> "当前范围内没有可随机播放的收藏"
+                  drillDown -> "当前范围内没有可随机播放的内容"
+                  else -> emptyCurrentLevelHint()
+                },
+                android.widget.Toast.LENGTH_SHORT,
+              )
+              .show()
+            return@launch
+          }
+          // 与「随机播放」同一个意思：视界流同样要说明这次取片的范围（两种手势都弹）。
+          showGestureHint("视界流", drillDown)
+          VerticalFeedActivity.launch(context, items, libraryId, favoritesOnly)
+          launched = true
         } finally {
-          randomLaunching = false
+          // 视界流也是独立 Activity：遮罩留到宿主 ON_STOP，不在 startActivity 返回时就撤。
+          if (!launched) randomLaunching = false
         }
       }
     }
@@ -4384,33 +4426,13 @@ if (viewMode == EmbyLibraryViewMode.YEAR) {
         }
 
         // ── 「正在打开」整页加载层（v172）──
-        // 位置：内容容器的**最后一个子节点** —— 后声明的画在上层，才盖得住网格；
-        // 同时又排在所有对话框之前，所以弹窗仍然压在它上面。
+        // 用 [BusyOverlay]（独立窗口）而不是页面内的 Box：随机播放按钮所在的工具栏、
+        // 顶栏搜索框、以及宿主页面的底部页签都在内容区之外 —— 页面内的覆盖层盖不到
+        // 它们，起播期间照样能点，会压出第二层播放页或者把本草稿直接切走。
         //
-        // 透明底、不染色：与网络位置、Emby 详情页那层同款（纯动画，不压暗内容）。
-        // ⚠️ 必须放在 `when` 之后：放前面会被骨架屏 / 列表盖住，
-        //    四个随机入口里恰恰有三个是在「列表已就绪」的状态下点的。
-        //
-        // ⚠️ 这一层**吞点击**（clickable + null indication，无涟漪）：取数有几百毫秒到几秒，
-        //    空窗期内连点两下 = 拉起两个播放器 / 压两层视界流，是实际会踩到的。
-        if (randomLaunching) {
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .clickable(
-                interactionSource =
-                  remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-              ) {
-                // 故意的空实现：只用来吃掉取数期间的重复点击
-              },
-            contentAlignment = Alignment.Center,
-          ) {
-            // ⚠️ 用 size 参数（96dp，还会乘「加载动画大小」的缩放）而不是
-            //    Modifier.size —— 后者不走那个缩放（见 AppLoadingIndicator 的 KDoc）。
-            app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator(size = 96.dp, tint = Color.White)
-          }
-        }
+        // 撤层时机由 `randomLaunching` 的生命周期决定（见它上面的注释：等宿主 ON_STOP），
+        // 所以这里只需要把「是否显示」交给它，不在本层自己做任何延时。
+        BusyOverlay(visible = randomLaunching)
       }
     }
 
@@ -7332,6 +7354,16 @@ private fun itemSubtitleWithMark(
 }
 
 private const val PAGE_SIZE = 100
+
+/**
+ * 「正在打开」遮罩的兜底时限（毫秒）。
+ *
+ * 正常路径靠宿主 `ON_STOP` 撤层（见 `randomLaunching`）；这个超时只兜「播放页根本没起来」
+ * 的异常：服务端拒绝起播、内核初始化失败、系统拦掉 `startActivity` 之类，那时 `ON_STOP`
+ * 永远不会来，遮罩会把整页锁死。取 12 秒 —— 比取数 + 起播探活 + 播放页冷启动的
+ * 正常耗时宽出一截，又短到用户还愿意等。
+ */
+private const val RANDOM_OVERLAY_SAFETY_MS = 12_000L
 
 /**
  * 「文件夹最新添加时间」递归扫描要的字段。

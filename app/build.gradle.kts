@@ -5105,8 +5105,13 @@ android {
     //    只挂在 `PlayerActivity` 的系统返回分发器上，页面内左上角返回按钮仍是一次退出；
     //    抽屉 / 面板先关、自动画中画先收小窗，这两种都不消耗确认次数。
     //    开关与时间窗口（1.5 / 2 / 3 秒）在「播放器设置 → 返回二次确认」。
-    versionCode = 4067
-    versionName = "1.7.7"
+    // 1.7.8 / 4068 —— 随机起播的「正在打开」遮罩改成整窗阻塞层。
+    //    以前是页面内容区的 Box：只盖得住网格，工具栏（随机播放就在里面）/ 顶栏 / 底部页签
+    //    仍可点；而且随机播放走的是 fire-and-forget 起播，`finally` 在挂起之前就撤了遮罩，
+    //    用户对着空列表干等到播放器「突然」弹出来。现在改成独立窗口的 BusyOverlay + 等宿主
+    //    ON_STOP 才撤层，遮罩消失与播放器上屏是同一瞬间。
+    versionCode = 4068
+    versionName = "1.7.8"
 
     vectorDrawables {
       useSupportLibrary = true

@@ -28,7 +28,6 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
-import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -84,6 +83,7 @@ import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.player.controls.PlayerControls
 import app.marlboroadvance.mpvex.ui.player.danmaku.DanmakuRenderParams
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
+import app.marlboroadvance.mpvex.utils.feedback.PlayerHaptics
 import app.marlboroadvance.mpvex.utils.history.RecentlyPlayedOps
 import app.marlboroadvance.mpvex.utils.media.HttpUtils
 import app.marlboroadvance.mpvex.utils.media.SubtitleOps
@@ -1220,7 +1220,12 @@ open class PlayerActivity :
         lastBackAttemptAtMs = now
         // 触觉提示先于 Toast：Toast 从排队到上屏有几十毫秒，震动是即时反馈，
         // 用户「按下去就知道被拦住了」，不会以为点击丢了又补一次。
-        window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        // 强度由 [PlayerHaptics] 自己定（可控振幅），比系统长按反馈更实；
+        // 关掉「震动反馈」或系统触摸振动时不震，只留文字提示。
+        PlayerHaptics.warn(
+          host = window.decorView,
+          enabled = playerPreferences.hapticFeedbackEnabled.get(),
+        )
         viewModel.showToast(getString(app.marlboroadvance.mpvex.R.string.player_back_press_again_to_exit))
         return
       }
