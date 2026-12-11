@@ -752,6 +752,63 @@ object PlayerPreferencesScreen : Screen {
 
               PreferenceDivider()
 
+              // 系统返回二次确认：与上面的自动画中画是**先后关系**而不是二选一 ——
+              // 自动画中画打开时，第一次返回先收进小窗；本项只在「真的要退出播放器」时生效。
+              val doubleBackToExit by preferences.doubleBackToExit.collectAsState()
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = doubleBackToExit,
+                onValueChange = preferences.doubleBackToExit::set,
+                modifier = Modifier.settingsAnchor("返回二次确认"),
+                title = { Text("返回二次确认", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    text = if (doubleBackToExit) {
+                      "系统返回需连按两次才退出，第一次会震动并提示"
+                    } else {
+                      "系统返回一次即退出播放器"
+                    },
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              if (doubleBackToExit) {
+                val backWindowMs by preferences.doubleBackExitWindowMs.collectAsState()
+                ListPreference(
+                  icon = {
+                    Icon(
+                      Icons.Outlined.Timer,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                  },
+                  value = backWindowMs,
+                  onValueChange = { preferences.doubleBackExitWindowMs.set(it) },
+                  modifier = Modifier.settingsAnchor("二次返回时间窗口"),
+                  title = { Text("二次返回时间窗口", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  values = listOf(1500, 2000, 3000),
+                  valueToText = { ms ->
+                    AnnotatedString(if (ms % 1000 == 0) "${ms / 1000} 秒" else "${ms / 1000f} 秒")
+                  },
+                  type = ListPreferenceType.DROPDOWN_MENU,
+                  summary = {
+                    Text(
+                      text = "两次返回间隔超过该时长后重新计数",
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+              }
+
+              PreferenceDivider()
+
               val keepScreenOnWhenPaused by preferences.keepScreenOnWhenPaused.collectAsState()
               SwitchPreference(
                 icon = {

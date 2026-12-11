@@ -28,6 +28,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -509,6 +510,15 @@ open class PlayerActivity :
   private var startupWatchJob: Job? = null
   private var isUserFinishing = false
   private var isManualBackgroundPlayback = false // Track manual background playback trigger
+
+  /**
+   * 上一次系统返回被拦下的时刻（`SystemClock.elapsedRealtime`），0 表示当前没有待确认的返回。
+   *
+   * 只服务「二次返回退出」：第一次返回记时间戳并提示，第二次落在时间窗口内才真的结束播放。
+   * 用 `elapsedRealtime` 而不是 `currentTimeMillis` —— 后者会被系统对时改掉，
+   * 中途改时间可能出现「刚按过却判定超时」或「隔很久还算连击」。
+   */
+  private var lastBackAttemptAtMs = 0L
 
   /**
    * 进过小窗、且还没有被判定成「展开回全屏」。
@@ -1190,6 +1200,32 @@ open class PlayerActivity :
       // 只有画中画键（用户明确要「去做别的」）才接管前台。
       pipHelper.enterPipMode()
       return
+    }
+
+    // ── 系统返回二次确认（防误触退出）─────────────────────────────
+    // 只拦「真的要退出播放器」这一步。上面几层已经各自 return：
+    //   · 抽屉 / 面板打开 ⇒ 第一次返回只是关浮层；
+    //   · 自动画中画打开 ⇒ 第一次返回只是收进小窗。
+    // 这两种都**不消耗**确认次数，用户不会因为「关了个面板」就丢掉一次退出机会。
+    //
+    // ⚠️ 页面内左上角返回按钮走 `PlayerControls.onBackPress`，不经过系统返回分发器，
+    //    所以它仍然是一次点击直接退出 —— 本功能只改系统返回。
+    // ⚠️ 系统手势返回与三键导航的返回键在 `OnBackPressedDispatcher` 这一层是同一个事件，
+    //    平台不暴露来源，因此两者都走本逻辑（不靠触摸坐标猜，避免误判）。
+    if (playerPreferences.doubleBackToExit.get()) {
+      val now = SystemClock.elapsedRealtime()
+      val windowMs = playerPreferences.doubleBackExitWindowMs.get().coerceIn(800, 6000)
+      val isSecondPress = lastBackAttemptAtMs != 0L && now - lastBackAttemptAtMs <= windowMs
+      if (!isSecondPress) {
+        lastBackAttemptAtMs = now
+        // 触觉提示先于 Toast：Toast 从排队到上屏有几十毫秒，震动是即时反馈，
+        // 用户「按下去就知道被拦住了」，不会以为点击丢了又补一次。
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        viewModel.showToast(getString(app.marlboroadvance.mpvex.R.string.player_back_press_again_to_exit))
+        return
+      }
+      // 第二次落在窗口内 ⇒ 放行，并把状态清干净，避免下次进播放页还带着上次的时间戳。
+      lastBackAttemptAtMs = 0L
     }
 
     isUserFinishing = true

@@ -489,6 +489,26 @@ class PlayerPreferences(
   val autoPiPOnNavigation = preferenceStore.getBoolean("auto_pip_on_navigation", false)
 
   /**
+   * 系统返回二次确认（防误触退出），默认**开**。
+   *
+   * 只作用于「真的要退出播放器」这一步：抽屉 / 面板先关、自动画中画先收进小窗，
+   * 这两类都不消耗确认次数。页面内左上角返回按钮不经过系统返回分发器，
+   * 仍然一次点击直接退出。
+   *
+   * 默认开是因为播放页一旦误退出就要重新缓冲，代价明显高于多点一次；
+   * 觉得多余的用户可以在「播放器设置 → 返回二次确认」里关掉。
+   */
+  val doubleBackToExit = preferenceStore.getBoolean("player_double_back_to_exit", true)
+
+  /**
+   * 两次系统返回之间的有效间隔（毫秒），默认 2000。
+   *
+   * 读数在使用处夹紧到 [800, 6000]：这个值只从下拉档位写入，
+   * 但偏好文件可被外部改写，夹紧避免出现 0（永远退不出去）或过大（等于没开）。
+   */
+  val doubleBackExitWindowMs = preferenceStore.getInt("player_double_back_exit_window_ms", 2000)
+
+  /**
    * 自动裁切黑边（cropdetect）。
    *
    * 打开后：每次加载新文件都探测一次画面有效区域，裁掉四周黑边 ——
