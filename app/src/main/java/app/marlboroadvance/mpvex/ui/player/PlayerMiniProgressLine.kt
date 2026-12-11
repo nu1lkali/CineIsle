@@ -1,0 +1,243 @@
+package app.marlboroadvance.mpvex.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.marlboroadvance.mpvex.ui.player.engine.PlayerLib
+import java.util.Locale
+
+/**
+ * 底边迷你进度条的触摸高度。
+ *
+ * 可见的线只有 2dp —— 那是给眼睛看的，手指根本捏不住。可拖的那一段是这 28dp：
+ * 从底边往上算的一整条透明热区，落在里面就按「拖进度」处理。
+ */
+private val TOUCH_HEIGHT = 28.dp
+
+/** 常态线高。2dp 是「看得见但不抢画面」的上限，再粗就成控件了。 */
+private val LINE_HEIGHT = 2.dp
+
+/** 拖动时加粗一档：手指压在底边时能看出「抓住了」。 */
+private val LINE_HEIGHT_DRAGGING = 3.dp
+
+/** 未播部分：一层很淡的白，压在任意画面上都不至于变成一条黑边。 */
+private val TRACK_COLOR = Color.White.copy(alpha = 0.18f)
+
+/** 已播部分：比控制条上的按钮更实一点，远看也能读出「还剩多少」。 */
+private val PLAYED_COLOR = Color.White.copy(alpha = 0.92f)
+
+/** 拖动时跟随手指的时间提示胶囊宽度（只用来算水平夹取范围，文字短了会留白）。 */
+private val CHIP_WIDTH = 104.dp
+
+/**
+ * 控件收起时贴在屏幕最底边的**迷你进度条**（可拖动）。
+ *
+ * ## 为什么需要它
+ *
+ * 控件收起后，屏幕上只剩左下角那组上一条 / 下一条悬浮按钮 —— 播到哪儿了完全看不到。
+ * 想确认进度只能点一下屏幕把控制条呼出来、看一眼、再等它自动收起。这条 2dp 的线
+ * 把「读到进度」的成本降到零：它不占画面、不抢内容，只是把播放位置一直画在底边上。
+ *
+ * ## 可拖，但不吞点击
+ *
+ * 底边全宽都落在这 28dp 热区里，所以**不能**让单击也留在这里 —— 否则用户在画面底部
+ * 单击「收起 / 唤出控件」会变成「拖了一下进度」。这里的分工是：
+ *
+ * - 横向移动超过触摸阈值 → 认作拖动，`change.consume()` 之后整串手势归它；
+ * - 只是一按一抬（没有位移）→ 不消费，在手势结束处补一次 [PlayerViewModel.showControls]，
+ *   与 `GestureHandler` 的单击语义一致。
+ *
+ * ## 拖动口径与底部 seekbar 完全一致
+ *
+ * `beginSeekPause` → 逐帧 `scrubTo` → 松手 `commitScrubSeek` + `endSeekPause`。
+ * 三件事都不能省：
+ * - `beginSeekPause` 幂等，每帧调无副作用，但漏调会让拖动期间视频继续跑、松手跳回；
+ * - `scrubTo` 自己负责「首次立即预览、持续拖动只合并、停手 300ms 补预览」，
+ *   所以这里每帧直接调，不需要再写节流；
+ * - 松手必须 `commitScrubSeek`（帧精确落点），否则停在最后一次预览的关键帧上。
+ *
+ * ⚠️ 暂停/恢复一律交给 ViewModel 记账，这里**不许**自己记 `wasPaused` —— 那是
+ * StateFlow 的异步快照，连续拖两次会把「本来暂停」读错，松手后视频停住不动。
+ *
+ * ## 显隐规则
+ *
+ * 控制条已收起、未锁屏、无弹窗、时长已知时才出现；**拖动期间强制可见**，
+ * 免得刚好这时控件状态一变，条子在手指底下淡出。不依赖队列：单文件播放时
+ * 那组悬浮按钮本来就不显示，而「看不到进度」的痛点恰恰在这时候最强。
+ */
+@Composable
+fun PlayerMiniProgressLine(
+  viewModel: PlayerViewModel,
+  modifier: Modifier = Modifier,
+) {
+  val controlsShown by viewModel.controlsShown.collectAsState()
+  val locked by viewModel.areControlsLocked.collectAsState()
+  val sheet by viewModel.sheetShown.collectAsState()
+  val scrubTarget by viewModel.scrubTargetSec.collectAsState()
+  val precisePosition by viewModel.precisePosition.collectAsState()
+  val preciseDuration by viewModel.preciseDuration.collectAsState()
+  val duration by PlayerLib.propInt["duration"].collectAsState()
+
+  // 拖动中用户指的位置（0~1）；null = 没在拖
+  var dragFraction by remember { mutableStateOf<Float?>(null) }
+  val dragging = dragFraction != null
+
+  val rawDuration = if (preciseDuration > 0f) preciseDuration else duration?.toFloat() ?: 0f
+  val position = scrubTarget?.toFloat() ?: precisePosition
+  // 时长报得比位置还短时（.mts / MPEG-TS 的已知现象），抬到「位置 + 1 秒」而不是让进度倒挂
+  val safeDuration =
+    when {
+      rawDuration <= 0f -> 0f
+      position > rawDuration + 1f -> position + 1f
+      else -> rawDuration
+    }
+  val playedFraction =
+    if (safeDuration > 0f) (position / safeDuration).coerceIn(0f, 1f) else 0f
+  // 拖动时直接用手指位置，不跟 mpv 读数：预览 seek 落的是关键帧，读数会比目标早一个 GOP
+  val shownFraction = dragFraction ?: playedFraction
+
+  AnimatedVisibility(
+    visible = dragging || (!controlsShown && !locked && sheet == Sheets.None && safeDuration > 0f),
+    enter = fadeIn(tween(180)),
+    exit = fadeOut(tween(180)),
+    modifier = modifier,
+  ) {
+    BoxWithConstraints(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .height(TOUCH_HEIGHT)
+          .pointerInput(safeDuration) {
+            val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+            fun fractionAt(x: Float) = (x / trackWidth).coerceIn(0f, 1f)
+            fun seekTo(fraction: Float) = (fraction * safeDuration).toInt()
+
+            detectHorizontalDragGestures(
+              onDragStart = { offset ->
+                if (safeDuration <= 0f) return@detectHorizontalDragGestures
+                viewModel.beginSeekPause()
+                val fraction = fractionAt(offset.x)
+                dragFraction = fraction
+                viewModel.scrubTo(seekTo(fraction))
+              },
+              onHorizontalDrag = { change, _ ->
+                // 认领整串手势：不消费会被下层的横向快进手势再读一遍，两边同时改进度
+                change.consume()
+                val fraction = fractionAt(change.position.x)
+                dragFraction = fraction
+                viewModel.scrubTo(seekTo(fraction))
+              },
+              onDragEnd = {
+                if (dragFraction != null) {
+                  // 松手补一次帧精确落点，再幂等撤销「这次 seek 自己打上的暂停」
+                  viewModel.commitScrubSeek()
+                  viewModel.endSeekPause()
+                }
+                dragFraction = null
+              },
+              onDragCancel = {
+                if (dragFraction != null) {
+                  viewModel.commitScrubSeek()
+                  viewModel.endSeekPause()
+                }
+                dragFraction = null
+              },
+            )
+          }
+          // 单击（没有位移）= 和画面别处一样唤出控件。放在单独的 pointerInput 里：
+          // 拖动一旦消费事件，tap 检测会自动取消，两者不会互相误触发。
+          .pointerInput(Unit) {
+            detectTapGestures(onTap = { viewModel.showControls() })
+          },
+      contentAlignment = Alignment.BottomStart,
+    ) {
+      // 拖动中的时间提示：跟着手指走，靠边时夹在屏幕内
+      val current = dragFraction
+      if (current != null) {
+        val maxX = (this.maxWidth - CHIP_WIDTH).coerceAtLeast(0.dp)
+        val chipX = (this.maxWidth * current - CHIP_WIDTH / 2).coerceIn(0.dp, maxX)
+        Box(
+          modifier =
+            Modifier
+              .align(Alignment.TopStart)
+              .offset(x = chipX)
+              .clip(RoundedCornerShape(6.dp))
+              .background(Color.Black.copy(alpha = 0.62f))
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+          Text(
+            text =
+              formatClock(current * safeDuration) + " / " + formatClock(safeDuration),
+            color = Color.White,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+          )
+        }
+      }
+
+      // 线：贴底，不圆角（贴到屏幕边缘的圆角会露出两个缺口）
+      val lineHeight = if (dragging) LINE_HEIGHT_DRAGGING else LINE_HEIGHT
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomStart)
+            .fillMaxWidth()
+            .height(lineHeight)
+            .background(TRACK_COLOR),
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth(shownFraction)
+              .height(lineHeight)
+              .background(PLAYED_COLOR),
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 秒 → `m:ss` / `h:mm:ss`。
+ *
+ * 不复用进度条那两个计时器：它们接受负值（-1 表示未知）并且带倒计时翻转，
+ * 这里只处理「已知的绝对秒数」，语义单一。
+ */
+private fun formatClock(seconds: Float): String {
+  if (seconds <= 0f) return "0:00"
+  val total = seconds.toLong()
+  val h = total / 3600
+  val m = (total % 3600) / 60
+  val s = total % 60
+  return if (h > 0) {
+    String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+  } else {
+    String.format(Locale.US, "%d:%02d", m, s)
+  }
+}

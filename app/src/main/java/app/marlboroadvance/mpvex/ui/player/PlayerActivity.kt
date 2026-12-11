@@ -1322,6 +1322,18 @@ open class PlayerActivity :
                 bottom = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 92.dp else 120.dp,
               ),
           )
+          // ── 控件收起时，贴着屏幕底边的迷你进度线 ──
+          // 与左下角那组悬浮按钮同属「控件收起后的常驻层」，但**不依赖队列**：
+          // 单文件播放时按钮不显示，而那时最需要看到进度。显隐条件与「不消费触摸」
+          // 的做法都写在 [PlayerMiniProgressLine] 里。
+          //
+          // ⚠️ 必须声明在这里（控件之后）：Compose 的兄弟节点后画的在上，
+          //    弹窗 / 面板会盖住底边，而它在 `sheet == None` 时本来就不显示，
+          //    所以不会出现「进度线压在弹窗上」。
+          PlayerMiniProgressLine(
+            viewModel = viewModel,
+            modifier = Modifier.align(Alignment.BottomCenter),
+          )
           // 「跳过片头 / 跳过片尾」小胶囊（b2+a1 手动模式）：右下角，
           // 刻意比连播倒计时卡(136)再高一截 —— 片尾区间里两者可能同时可见
           // （兜底片尾默认 90s，倒计时默认只有几秒），叠在一起会互相盖住。

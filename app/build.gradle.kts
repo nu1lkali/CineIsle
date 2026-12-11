@@ -5131,8 +5131,17 @@ android {
     //    Intent 只带 Id 与标题（目标页自己重新拉数据，不会显示过期快照）；导航在
     //    MainActivity 解析 extras 后交给 nav3 压栈，热启动走 onNewIntent 同一套解析。
     //    PendingIntent 的 requestCode 按小组件分号段 —— 它不比较 extras，撞号会互相覆盖。
-    versionCode = 4071
-    versionName = "1.7.9"
+    // versionName 1.7.10 / 4072（功能轮，末段 +1）：控件收起时的迷你播放进度条（可拖动）。
+    //    控件收起后屏幕上只剩左下角的上一条 / 下一条悬浮按钮，播到哪儿了完全看不到 ——
+    //    点一下屏幕呼出控制条、看一眼、再等它收起，三次操作只为读一个进度。现在在屏幕
+    //    最底边画一条 2dp 的进度线：控制条收起、未锁屏、无弹窗、时长已知时才出现，
+    //    与悬浮按钮同层但**不依赖队列**（单文件播放时按钮不显示，那时最需要它）。
+    //    线上方 28dp 是透明热区，横向拖动即可直接改进度，拖动时线加粗并跟出手指时间提示；
+    //    seek 口径与底部 seekbar 完全一致：beginSeekPause → scrubTo → commitScrubSeek → endSeekPause。
+    //    ⚠️ 拖动必须 change.consume()：否则下层横向快进手势会再读一遍，两边同时改进度。
+    //    底边没有位移的一按一抬仍按单击处理（唤出控件），拖动消费后 tap 检测会自动取消。
+    versionCode = 4072
+    versionName = "1.7.10"
 
     vectorDrawables {
       useSupportLibrary = true
