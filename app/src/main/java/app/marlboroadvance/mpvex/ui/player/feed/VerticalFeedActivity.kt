@@ -92,6 +92,14 @@ private const val LOADING_GRACE_MS = 400L
 private const val SEEK_PREVIEW_INTERVAL_MS = 120L
 
 /**
+ * 拖到片尾松手后的提示文案。
+ *
+ * 停住不翻页是**有意的**（见 `FeedEndGuard`），但屏幕上确实什么都没发生 ——
+ * 不给一句话，用户只会以为拖坏了或者卡住了。
+ */
+private const val FEED_END_HINT = "已到片尾，上滑看下一条"
+
+/**
  * 位置小于这个值就算「已经在开头」—— 用于区分「真的播完了」与「刚被拨回开头重播」。
  *
  * 自动切走时那一条会停在 `STATE_ENDED`（ExoPlayer）/ `eof-reached`（mpv），用户滑回来
@@ -148,6 +156,15 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
   /** 同一条片子播完不应该反复触发「下一个」 */
   private var endHandled = false
 
+  /**
+   * 「播完」闸门：拖进度拖到片尾时不许当成播完（判据见 [FeedEndGuard]）。
+   *
+   * 两个内核的「结束」信号都只看**结果** —— ExoPlayer 看位置是否到了 `duration -
+   * 提前量`，mpv 看 `eof-reached` —— 而 `seek` 到片尾会让两者立刻成立。没有这道
+   * 闸门，横向拖进度一把拖到底就会当场翻到下一条（常常发生在手指还没松开的时候）。
+   */
+  private val endGuard = FeedEndGuard()
+
   // ── mpv 兜底（只服务个别条目，界面不变）──
   //
   // 内置内核解不了的文件（wmv / asf / rmvb、本机没有对应解码器的编码）交给 mpv。
@@ -194,6 +211,9 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
   private var seekPreviewTargetMs = 0L
   private var lastPreviewCommitAt = 0L
   private var wasPlayingBeforeSeek = false
+
+  /** 最后一次 seek 的落点是否已在片尾区间（松手后据此提示，并让闸门判死这一轮） */
+  private var seekParkedAtEnd = false
 
   // ── 系统手势让位区 ──
   private var _topInsetPx by mutableFloatStateOf(0f)
@@ -327,6 +347,8 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
             // 变成下一页，此刻 vm.index 还没跟上，抄进去的会是一份对不上号的进度。
             if (page == viewModel.index) viewModel.applySnapshot(pool.snapshotOf(page))
             endHandled = false
+            // 换页 = 换了一张片子：闸门的累计只对上一张有意义，必须一起清零
+            endGuard.reset()
             loadStartedAt = SystemClock.elapsedRealtime()
           }
         }
@@ -638,10 +660,16 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
       // `seekTo(0)` 会**同步**把位置改回开头，而 `playbackState` 是异步才从
       // STATE_ENDED 转出去的；这一段缝隙里若只看状态，用户滑回已播完的那一条
       // 会被立刻再判一次「播完 → 切下一条」—— 就是「滑回去瞬间被弹走」。
+      //
+      // 但位置优先反过来也有个代价：**把进度拖到片尾，位置同样会「到片尾」**。
+      // 所以再加一道 [endGuard]：只认「自己走过去的」片尾，跳过去的要等它真播够
+      // 一段时间才算数（见 FeedEndGuard 的说明）。
+      endGuard.observe(posMs)
       val ended = if (durMs > 0L) {
-        posMs >= durMs - earlyFireMs
+        posMs >= durMs - earlyFireMs && endGuard.allowsEnd()
       } else {
-        active.playbackState == Player.STATE_ENDED && posMs >= FEED_RESTART_HEAD_TOLERANCE_MS
+        active.playbackState == Player.STATE_ENDED &&
+          posMs >= FEED_RESTART_HEAD_TOLERANCE_MS && endGuard.allowsEnd()
       }
       if (ended) {
         if (!endHandled) {
@@ -724,8 +752,13 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     // `eof-reached` 在 `seek 0` 生效之后还要过一拍才复位；这段时间里位置已经在开头、
     // 却仍会读到「已到片尾」。所以位置能拿到时以位置为准 —— 否则滑回刚播完的那条，
     // 心跳会再切一次（「滑回来瞬间弹走」）。
+    //
+    // 与 ExoPlayer 那条同源的问题：`seek` 到片尾会让 mpv 立刻给出 `eof-reached`，
+    // 光看它同样会把「拖到底」读成「播完」。这里同样交给 [endGuard] 判「是不是
+    // 自己播过去的」—— 两条内核对这道闸门的口径保持一致。
     val mpvAtHead = dur > 0.0 && pos < 1.0
-    if (mpvEngine.reachedEnd() && !endHandled && !mpvAtHead) {
+    endGuard.observe((pos * 1000.0).toLong())
+    if (mpvEngine.reachedEnd() && !endHandled && !mpvAtHead && endGuard.allowsEnd()) {
       endHandled = true
       viewModel.onPlaybackEnded((dur * 1000.0).toLong())
     }
@@ -938,6 +971,8 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
       mpvRetriedIndex = -1
       mpvVisible = true
       endHandled = false
+      // 换了一张片子：闸门累计清零（与 ExoPlayer 那条路同一口径）
+      endGuard.reset()
       loadStartedAt = SystemClock.elapsedRealtime()
       mpvEngine.play(item.url)
       mpvResumeSec[index]?.takeIf { it > 1.0 }?.let { resumeMpvAt(it) }
@@ -1049,14 +1084,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     // 下一次拖动的第一下要立即跟手，不能因为上一轮的 140ms 窗口还没过而被吞掉
     lastPreviewSeekSec = -1.0
     applySeek(sec)
-  }
-
-  private fun applySeek(sec: Double) {
-    if (mpvIndex == viewModel.index) {
-      mpvEngine.seekTo(sec)
-      return
-    }
-    pool.active()?.seekTo((sec * 1000.0).toLong().coerceAtLeast(0L))
+    if (seekParkedAtEnd) viewModel.showHint(FEED_END_HINT)
   }
 
   override fun reload(url: String, resumeSec: Double) {
@@ -1316,26 +1344,41 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     val now = SystemClock.elapsedRealtime()
     if (now - lastPreviewCommitAt < SEEK_PREVIEW_INTERVAL_MS) return
     lastPreviewCommitAt = now
-    if (mpvIndex == viewModel.index) {
-      mpvEngine.seekTo(targetMs / 1000.0)
-      return
-    }
-    pool.active()?.seekTo(targetMs)
+    applySeek(targetMs / 1000.0)
   }
 
   override fun commitSeek(targetMs: Long) {
-    if (mpvIndex == viewModel.index) {
-      mpvEngine.seekTo(targetMs / 1000.0)
-      if (wasPlayingBeforeSeek) mpvEngine.setPaused(false)
-      wasPlayingBeforeSeek = false
-      gestureUi.endSeek()
-      return
+    // 松手的落点无条件下发（不走 120ms 节流），并且与预览走同一个入口 ——
+    // 见 applySeek：所有 seek 都必须在那里给闸门记一笔，漏一处就等于没装闸门。
+    applySeek(targetMs / 1000.0)
+    if (wasPlayingBeforeSeek) {
+      if (mpvIndex == viewModel.index) mpvEngine.setPaused(false) else pool.active()?.playWhenReady = true
     }
-    val player = pool.active()
-    player?.seekTo(targetMs)
-    if (wasPlayingBeforeSeek) player?.playWhenReady = true
     wasPlayingBeforeSeek = false
     gestureUi.endSeek()
+    // 停在片尾是「有意为之」，但屏幕上什么都没有发生，得给一句话说明
+    if (seekParkedAtEnd) viewModel.showHint(FEED_END_HINT)
+  }
+
+  /**
+   * 所有 seek 的唯一出口（手势预览 / 手势松手 / 底部滑块的预览与松手）。
+   *
+   * 除了真正搬动播放头，还要给 [endGuard] 记一笔 —— 两个内核在跳到片尾时都会立刻
+   * 报「播完」，不记账就会把「拖到底」当成「看完了」而自动翻页。
+   *
+   * 落点是否已在片尾也在这里判：mpv 按 `absolute+keyframes` 落地，拖到片尾会停在
+   * 最后一个关键帧上，后面还剩小半个 GOP 真的会播出去 —— 只靠「走够路程」那条判据
+   * 挡不住它，得让这一轮整个判死。
+   */
+  private fun applySeek(sec: Double) {
+    val targetMs = (sec * 1000.0).toLong().coerceAtLeast(0L)
+    seekParkedAtEnd = FeedEndGuard.isInEndZone(targetMs, durationMs)
+    endGuard.onSeek(parkedAtEnd = seekParkedAtEnd)
+    if (mpvIndex == viewModel.index) {
+      mpvEngine.seekTo(sec)
+      return
+    }
+    pool.active()?.seekTo(targetMs)
   }
 
   override fun requestEdgeBack() {
