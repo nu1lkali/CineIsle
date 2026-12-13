@@ -47,6 +47,7 @@ import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySkeletonGrid
 import app.marlboroadvance.mpvex.ui.browser.emby.components.FavoriteHeartIcon
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -135,6 +136,11 @@ data class EmbyTagItemsScreen(
       initialFirstVisibleItemScrollOffset = restored?.scrollOffset ?: 0,
     )
     val gridSource = gridState.pagingSource()
+
+    // 中文字幕丝带：与媒体库 / 演员作品页同一套判定（见 components.ChineseSubtitleRibbonIndex）。
+    // 这一页跨库（类型 / 标签 / 工作室下的条目来自各个库），判定逐条按 ParentId 认库。
+    // 分页列表每次追加都是新的 List 实例，所以续页加载后索引会跟着重算。
+    val chineseRibbon = rememberChineseSubtitleRibbonIndex(page.items, server)
 
     /** 本页的加载器：三个维度只差一个 ViewModel 方法 */
     val loader: suspend (Int, Int) -> PagedResult<EmbyItem> = pageLoader@{ start, limit ->
@@ -379,6 +385,7 @@ data class EmbyTagItemsScreen(
                   progress = null,
                   isFavorite = item.UserData?.IsFavorite == true,
                   fillWidth = true,
+                  chineseSubtitle = item in chineseRibbon,
                   onClick = {
                     item.Id?.let { id ->
                       backStack.add(EmbyDetailScreen(itemId = id, title = item.Name ?: ""))

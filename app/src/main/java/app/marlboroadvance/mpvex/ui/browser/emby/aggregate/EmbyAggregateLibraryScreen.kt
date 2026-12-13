@@ -65,6 +65,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyCardStyle
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyItemActionsDialog
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySkeletonGrid
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.browser.emby.components.runEmbyLibraryAction
 import app.marlboroadvance.mpvex.ui.browser.emby.photo.EmbyPhotoGridScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.playbackProgress
@@ -132,6 +133,12 @@ data class EmbyAggregateLibraryScreen(
 
     val gridState = rememberLazyGridState()
     val isRefreshing = remember { mutableStateOf(false) }
+
+    // 中文字幕丝带：判定统一走 components.ChineseSubtitleRibbonIndex。
+    // 聚合库是**多个成员库 / 可能跨服务器**归并出来的网格，条目归属的库（甚至服务器）
+    // 无法在客户端可靠还原，所以这里传 null：只按路径标记判，不做「按库收窄」——
+    // 与 ChineseSubtitleBadgeScope「认不出库就放行」同一条原则。
+    val chineseRibbon = rememberChineseSubtitleRibbonIndex(items, null)
 
     // 长按条目 → 操作菜单（扫描 / 刷新元数据），与媒体库页同一套
     var actionTarget by remember { mutableStateOf<EmbyItem?>(null) }
@@ -278,6 +285,7 @@ data class EmbyAggregateLibraryScreen(
                       imageUrl = server?.let { embyVm.imageUrl(it, item, "Primary", 480) },
                       progress = playbackProgress(item),
                       isFavorite = item.UserData?.IsFavorite == true,
+                      chineseSubtitle = item in chineseRibbon,
                       onClick = {
                         openAggregateItem(
                           backStack = backStack,

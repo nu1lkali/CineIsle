@@ -5162,7 +5162,18 @@ android {
     //    逐条按条目的 ParentId 认库，认不出（单集挂在季下、服务端给的是目录）就按
     //    ChineseSubtitleBadgeScope 的「认不出就放行」处理，避免拿季 Id 比勾选集合而误伤。
     //    判定结果按网格 key（Id ?: Name）预先算成集合，卡片侧只做一次查表。
-    versionCode = 4074
+    // 4075（1.7.11 同轮追加，重构）：中文字幕丝带的判定收成一个共用入口。
+    //    丝带要同时满足「标记命中路径」「条目所在库在显示范围内」两件事，这两件散在
+    //    ChineseSubtitleMarks / ChineseSubtitleFilter / ChineseSubtitleBadgeScope /
+    //    EmbyClient.libraryNameIndex 四处；每多接一个页面就多一份复制，漏一环就出现
+    //    「同一部片在媒体库有丝带、进别的页就没有」。现在统一为
+    //    components.rememberChineseSubtitleRibbonIndex(items, server)：
+    //    - 逐条按条目 ParentId 认库，认不出（季 Id / 普通目录）就放行；
+    //    - 跨服务器集合（聚合库 / 聚合搜索）传 null，只按路径判；
+    //    - 结果按 Id ?: Name 落地成集合，卡片侧只查表。
+    //    接入：演员作品、收藏、类型/标签条目、发现页（相似推荐 + 连播网格）、
+    //    聚合库、聚合搜索。直播频道不接 —— 频道没有字幕文件，路径是流地址，判定恒空。
+    versionCode = 4075
     versionName = "1.7.11"
 
     vectorDrawables {

@@ -62,6 +62,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySectionHeader
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySkeletonSection
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyWideCard
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -264,6 +265,10 @@ object EmbyDiscoverScreen : Screen {
             )
           }
           item {
+            // 丝带索引按「这一批相似条目」单独算：similar 是 entry 列表，
+            // 每次换种子都会换成新实例，索引随之重算（见 components.ChineseSubtitleRibbonIndex）。
+            val similarItems = remember(similar) { similar.map { it.item } }
+            val similarRibbon = rememberChineseSubtitleRibbonIndex(similarItems, server)
             LazyRow(
               contentPadding = PaddingValues(horizontal = 16.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -277,6 +282,7 @@ object EmbyDiscoverScreen : Screen {
                   progress = item.UserData?.PlayedPercentage?.takeIf { !item.UserData.Played }
                     ?.let { it / 100.0 }?.toFloat(),
                   isFavorite = item.UserData?.IsFavorite == true,
+                  chineseSubtitle = item in similarRibbon,
                   // 理由只在本地算法下有 —— 服务端算法我们不知道它凭什么排的
                   badgeText = entry.reason(),
                   onClick = {
@@ -388,6 +394,8 @@ private fun EmbyChunkedPosterGrid(
   onClick: (EmbyItem) -> Unit,
 ) {
   val cols = columns.coerceIn(2, 6)
+  // 中文字幕丝带：整页共用一份判定结果（见 components.ChineseSubtitleRibbonIndex）
+  val chineseRibbon = rememberChineseSubtitleRibbonIndex(items, server)
   Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -409,6 +417,7 @@ private fun EmbyChunkedPosterGrid(
             // 网格里必须 fillWidth：否则卡片会用 style.width 的固定宽度，
             // 一行三个时总宽度对不上屏幕，卡片会被挤出去。
             fillWidth = true,
+            chineseSubtitle = item in chineseRibbon,
             onClick = { onClick(item) },
             modifier = Modifier.weight(1f),
           )

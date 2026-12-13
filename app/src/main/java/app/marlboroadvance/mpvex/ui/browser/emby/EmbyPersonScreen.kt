@@ -73,9 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleBadgeScope
-import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleFilter
-import app.marlboroadvance.mpvex.domain.emby.ChineseSubtitleMarks
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.domain.emby.EmbyUserData
@@ -86,6 +83,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySkeletonGrid
 import app.marlboroadvance.mpvex.ui.browser.emby.components.FavoriteHeartIcon
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.ScrollToTopOnOrderChange
 import app.marlboroadvance.mpvex.ui.utils.animateToTop
@@ -183,37 +181,10 @@ data class EmbyPersonScreen(
     }
 
     // ── 「中文字幕」丝带 ──
-    // 与媒体库页走同一条判定链（标记配置 → 路径命中 → 角标显示范围），差别只在**归属库**：
-    // 媒体库页手里有整条导航链的根 Id，而这一页是**跨库**的作品集合，没有「当前库」可言，
-    // 所以逐条按条目的 ParentId 认库。
-    // ⚠️ ParentId 认不出是库时（单集挂在「季」下、服务端给的是普通目录）交给
-    //    ChineseSubtitleBadgeScope 的「认不出就放行」处理 —— 拿一个季 Id 去比勾选集合，
-    //    只会比出「不在勾选里」而误伤。库 Id 索引来自 /Views 的进程级缓存，零网络请求。
-    // 结果按网格 key（Id ?: Name）落地：卡片那侧一次哈希查表，不再重复扫路径。
-    val chineseMarksRaw by browserPreferences.embyChineseSubtitleMarks.collectAsState()
-    val chineseMarks = remember(chineseMarksRaw) {
-      ChineseSubtitleMarks.fromJson(chineseMarksRaw).also { ChineseSubtitleFilter.configure(it) }
-    }
-    val badgeScoped by browserPreferences.embyChineseSubtitleBadgeScoped.collectAsState()
-    val badgeLibraries by browserPreferences.embyChineseSubtitleBadgeLibraries.collectAsState()
-    val chineseRibbonKeys = remember(items, chineseMarks, badgeScoped, badgeLibraries, server) {
-      val current = server ?: return@remember emptySet<String>()
-      val knownLibraryIds = EmbyClient.libraryNameIndex(current).byId.keys
-      items.asSequence()
-        .filter { ChineseSubtitleFilter.matches(it) }
-        .filter { item ->
-          ChineseSubtitleBadgeScope.isVisible(
-            scoped = badgeScoped,
-            enabledKeys = badgeLibraries,
-            serverId = current.id,
-            userId = current.userId,
-            libraryId = item.ParentId,
-            isKnownLibrary = item.ParentId?.let { it in knownLibraryIds } == true,
-          )
-        }
-        .map { it.Id ?: it.Name ?: "" }
-        .toSet()
-    }
+    // 判定统一走 components.ChineseSubtitleRibbonIndex：与媒体库页同一套标记配置，
+    // 跨库列表则逐条按条目 ParentId 认库（认不出就放行）。结果按网格 key 落地，
+    // 卡片侧只做一次查表。
+    val chineseRibbon = rememberChineseSubtitleRibbonIndex(items, server)
 
     val gridState = rememberLazyGridState(
       // 离开时的落点：首帧就带着快照里的数据，这里给的下标才有意义（见 EmbyFacetMemory）
@@ -635,7 +606,7 @@ data class EmbyPersonScreen(
                   progress = null,
                   isFavorite = item.UserData?.IsFavorite == true,
                   fillWidth = true,
-                  chineseSubtitle = (item.Id ?: item.Name ?: "") in chineseRibbonKeys,
+                  chineseSubtitle = item in chineseRibbon,
                   modifier = Modifier.animateItem(),
                   onClick = {
                     item.Id?.let { id ->

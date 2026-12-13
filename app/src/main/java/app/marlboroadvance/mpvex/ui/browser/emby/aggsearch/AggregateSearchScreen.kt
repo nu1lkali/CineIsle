@@ -75,6 +75,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyCardStyle
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchTabRow
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySearchTopBar
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.browser.emby.playbackProgress
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import kotlinx.coroutines.launch
@@ -246,6 +247,10 @@ object AggregateSearchScreen : Screen {
               }
             }
           val counts = remember(flatItems) { EmbySearchTab.countByTab(flatItems) }
+          // 中文字幕丝带：聚合搜索是**多服务器**结果，条目归属的库无法可靠还原，
+          // 所以传 null（只按路径标记判，不做按库收窄 —— 同 ChineseSubtitleBadgeScope
+          // 的「认不出库就放行」）。合并 / 分组两种视图共用这一份索引。
+          val chineseRibbon = rememberChineseSubtitleRibbonIndex(flatItems, null)
 
           EmbySearchTabRow(
             counts = counts,
@@ -322,6 +327,7 @@ object AggregateSearchScreen : Screen {
                     AggregateCard(
                       entry = entry,
                       cardStyle = cardStyle,
+                      chineseSubtitle = entry.primary.item in chineseRibbon,
                       imageUrl = { hit -> embyVm.imageUrl(hit.server, hit.item, "Primary", 480) },
                       title = { hit -> embyVm.displayTitle(hit.item) },
                       onClick = { openHit(entry.primary) },
@@ -342,6 +348,7 @@ object AggregateSearchScreen : Screen {
                         // 走同一套卡片代码，不额外分叉
                         entry = AggregateEntry(key = "${hit.serverId}:${hit.itemId}", hits = listOf(hit)),
                         cardStyle = cardStyle,
+                        chineseSubtitle = hit.item in chineseRibbon,
                         imageUrl = { h -> embyVm.imageUrl(h.server, h.item, "Primary", 480) },
                         title = { h -> embyVm.displayTitle(h.item) },
                         onClick = { openHit(hit) },
@@ -691,6 +698,8 @@ private fun SectionHeader(section: AggregateSection) {
 private fun AggregateCard(
   entry: AggregateEntry,
   cardStyle: EmbyCardStyle,
+  /** 这条是否画「中文字幕」丝带（判定见 components.ChineseSubtitleRibbonIndex） */
+  chineseSubtitle: Boolean,
   imageUrl: (ServerHit) -> String?,
   title: (ServerHit) -> String,
   onClick: () -> Unit,
@@ -703,6 +712,7 @@ private fun AggregateCard(
     imageUrl = imageUrl(hit),
     progress = playbackProgress(hit.item),
     isFavorite = hit.item.UserData?.IsFavorite == true,
+    chineseSubtitle = chineseSubtitle,
     onClick = onClick,
     style = cardStyle,
     badgeText = if (entry.serverCount > 1) "${entry.serverCount} 台" else null,

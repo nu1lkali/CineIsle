@@ -95,6 +95,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyCardStyle
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMaintainButton
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbySkeletonGrid
+import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberChineseSubtitleRibbonIndex
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.ScrollToTopOnOrderChange
 import kotlinx.coroutines.launch
@@ -304,6 +305,11 @@ fun EmbyFavoritesScreen() {
   val visibleItems = remember(filteredItems, sort, sortAsc, randomSeed, favoriteTimes) {
     sort.apply(filteredItems, sortAsc, randomSeed, favoriteTimes)
   }
+
+  // 中文字幕丝带：与媒体库 / 演员作品页同一套判定（见 components.ChineseSubtitleRibbonIndex）。
+  // 收藏页跨多个库、没有「当前库」，判定逐条按条目 ParentId 认库，认不出就放行。
+  // 只对「影片」tab 生效：人物与类型 / 工作室条目没有播放路径，判出来必然为空。
+  val chineseRibbon = rememberChineseSubtitleRibbonIndex(visibleItems, server)
 
   // ── 多选模式（批量操作）──
   // 长按任意卡片进入；选中集合存条目 Id；退出时清空。
@@ -911,6 +917,7 @@ fun EmbyFavoritesScreen() {
               onLongClick = { toggleSelection(item.Id) },
               style = EmbyCardStyle.POSTER,
               fillWidth = true,
+              chineseSubtitle = item in chineseRibbon,
               // 条目位移动画：切排序 / 取消收藏时平滑重排
               modifier = Modifier.animateItem(),
             )
