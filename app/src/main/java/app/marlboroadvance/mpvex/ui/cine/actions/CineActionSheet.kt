@@ -380,6 +380,8 @@ fun CineActionSheetHost(
       onDismissRequest = ::close,
       posterUrl = viewModel.imageUrl(current, media.item, "Primary", 1080) ?: media.thumbUrl,
       backdropUrl = viewModel.imageUrl(current, media.item, "Backdrop", 1600),
+      // 演员头像挂在「人员」条目上，必须走 server 另拼地址
+      server = current,
     )
 
     // 删除保留居中确认框：不可逆操作要有一次「停下来看清楚」的阻断，

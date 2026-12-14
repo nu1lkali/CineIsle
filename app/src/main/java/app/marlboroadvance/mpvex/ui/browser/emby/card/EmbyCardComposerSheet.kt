@@ -56,11 +56,14 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImageLoader
 import app.marlboroadvance.mpvex.ui.browser.emby.photo.PhotoStorage
 import app.marlboroadvance.mpvex.ui.cine.card.CineCardContent
 import app.marlboroadvance.mpvex.ui.cine.card.CineCardLabels
+import app.marlboroadvance.mpvex.ui.cine.card.CineCardPerson
 import app.marlboroadvance.mpvex.ui.cine.card.CineCardRenderer
 import app.marlboroadvance.mpvex.ui.cine.card.CineCardStyle
 import app.marlboroadvance.mpvex.ui.cine.card.buildCardContent
+import app.marlboroadvance.mpvex.ui.cine.card.cardCastPeople
 import app.marlboroadvance.mpvex.ui.cine.card.cardFileName
 import app.marlboroadvance.mpvex.ui.cine.card.decodeCardBitmap
+import app.marlboroadvance.mpvex.ui.cine.card.loadCardCast
 import app.marlboroadvance.mpvex.ui.cine.toCineMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -72,7 +75,7 @@ import java.io.ByteArrayOutputStream
  * 经典 UI 的「生成卡片」面板：预览 + 选样式 + 模糊封面 + 存相册。
  *
  * ## 为什么另起一份，而不是复用 Cine 那个面板
- * 版式渲染器（[CineCardRenderer]）是共用的 —— 同一套 11 种卡片、同样的像素规则，
+ * 版式渲染器（[CineCardRenderer]）是共用的 —— 同一套 10 种卡片、同样的像素规则，
  * 两套 UI 存出来的成品必须一模一样。但**外壳**不能共用：Cine 那套面板长在
  * `CineTheme` 子树里（玻璃底、Cine 字阶、Cine 主按钮），而经典 UI 根本不在那个子树里，
  * 硬塞进去要么取不到主题、要么把经典页面染成 Cine 的观感。
@@ -114,6 +117,7 @@ internal fun EmbyCardComposerSheet(
   var blurCover by remember { mutableStateOf(false) }
   var poster by remember(item) { mutableStateOf<Bitmap?>(null) }
   var backdrop by remember(item) { mutableStateOf<Bitmap?>(null) }
+  var cast by remember(item) { mutableStateOf<List<CineCardPerson>>(emptyList()) }
   var coverMissing by remember(item) { mutableStateOf(false) }
   var rendered by remember { mutableStateOf<Bitmap?>(null) }
   var saving by remember { mutableStateOf(false) }
@@ -128,7 +132,8 @@ internal fun EmbyCardComposerSheet(
   )
 
   // 图只取一次：换样式 / 勾模糊都只是重画，不重新下载
-  LaunchedEffect(posterUrl, backdropUrl) {
+  LaunchedEffect(posterUrl, backdropUrl, server.id) {
+    val people = cardCastPeople(item)
     val loaded = withContext(Dispatchers.IO) {
       val cover = posterUrl?.let { url ->
         EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap)
@@ -136,20 +141,24 @@ internal fun EmbyCardComposerSheet(
       val back = backdropUrl
         ?.takeIf { it != posterUrl }
         ?.let { url -> EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap) }
-      cover to back
+      // 演员头像跟封面一起下：面板打开一次就全齐，换样式不再发请求
+      val castList = if (people.isEmpty()) emptyList() else loadCardCast(server, people)
+      Triple(cover, back, castList)
     }
     poster = loaded.first
     backdrop = loaded.second
+    cast = loaded.third
     coverMissing = loaded.first == null
   }
 
-  LaunchedEffect(style, blurCover, poster, backdrop) {
+  LaunchedEffect(style, blurCover, poster, backdrop, cast) {
     val content: CineCardContent = buildCardContent(
       media = media,
       poster = poster,
       backdrop = backdrop,
       blurCover = blurCover,
       labels = labels,
+      cast = cast,
     )
     rendered = withContext(Dispatchers.Default) { CineCardRenderer.render(style, content) }
   }
@@ -263,7 +272,7 @@ internal fun EmbyCardComposerSheet(
         )
       }
 
-      // ── 样式：横向一排，十一种 ──
+      // ── 样式：横向一排，十种 ──
       Spacer(Modifier.height(16.dp))
       Row(
         modifier = Modifier

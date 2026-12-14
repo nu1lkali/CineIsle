@@ -1454,7 +1454,7 @@ data class EmbyDetailScreen(
       )
     }
 
-    // ── 生成卡片：与 Cine UI 共用同一个渲染器（11 种版式 / 模糊 / 存相册）──
+    // ── 生成卡片：与 Cine UI 共用同一个渲染器（10 种版式 / 模糊 / 存相册）──
     // 外壳是经典 UI 的 Material 抽屉，因为本页不在 CineTheme 子树里
     val cardItem = item
     val cardServer = server
@@ -2521,7 +2521,7 @@ private fun DetailBody(
                 },
               )
             }
-            // 生成卡片：给这条媒体做一张可分享的图片卡（11 种版式 + 可模糊封面），
+            // 生成卡片：给这条媒体做一张可分享的图片卡（10 种版式 + 可模糊封面），
             // 与 Cine UI 用同一个渲染器。照片 / 相册 / 演员不做 —— 卡片是影视条目的分享物。
             // ⚠️ 位置在「已播放」之后、转码 / 删除之前：菜单可滚动，排到末尾等于没有入口。
             val cardType = item.Type?.lowercase()

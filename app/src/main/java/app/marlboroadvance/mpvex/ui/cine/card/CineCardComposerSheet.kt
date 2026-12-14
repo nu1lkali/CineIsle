@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.marlboroadvance.mpvex.R
+import app.marlboroadvance.mpvex.domain.emby.EmbyServer
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImageLoader
 import app.marlboroadvance.mpvex.ui.browser.emby.photo.PhotoStorage
 import app.marlboroadvance.mpvex.ui.cine.CineMediaUi
@@ -70,7 +71,7 @@ import java.io.ByteArrayOutputStream
  * 卡片要按固定像素导出（1080 级），而 Compose 截屏只能拿到屏幕上那块的大小 ——
  * 在高密度屏上导出会跟着 density 变，低密度屏又不够清晰。这里用
  * [CineCardRenderer] 直接画到 Bitmap：预览显示的是**成品本身**，所见即所存。
- * 代价是版式得手写坐标，但十一套风格反而因此能排得比 Compose 更自由。
+ * 代价是版式得手写坐标，但十套模板反而因此能排得比 Compose 更自由。
  */
 @Composable
 internal fun CineCardComposerSheet(
@@ -85,6 +86,14 @@ internal fun CineCardComposerSheet(
    */
   posterUrl: String? = media.posterUrl,
   backdropUrl: String? = media.heroUrl,
+  /**
+   * 当前服务器 —— 只用来拼**演员头像**地址，不参与别的逻辑。
+   *
+   * 头像存在「人员」这个条目上（`/Items/{personId}/Images/Primary`），跟媒体的
+   * `Primary` 是两条完全不同的路，所以必须要拿到 server；拿不到就退化成
+   * 「首字圆片」，卡片照样能出。
+   */
+  server: EmbyServer? = null,
 ) {
   val colors = CineTheme.colors
   val type = CineTheme.type
@@ -99,6 +108,7 @@ internal fun CineCardComposerSheet(
   var blurCover by remember { mutableStateOf(false) }
   var poster by remember(media.id) { mutableStateOf<Bitmap?>(null) }
   var backdrop by remember(media.id) { mutableStateOf<Bitmap?>(null) }
+  var cast by remember(media.id) { mutableStateOf<List<CineCardPerson>>(emptyList()) }
   var coverMissing by remember(media.id) { mutableStateOf(false) }
   var rendered by remember { mutableStateOf<Bitmap?>(null) }
   var saving by remember { mutableStateOf(false) }
@@ -113,27 +123,36 @@ internal fun CineCardComposerSheet(
   )
 
   // 图片只取一次：换样式 / 勾模糊都只是重画，不重新下载
-  LaunchedEffect(media.id, posterUrl, backdropUrl) {
+  LaunchedEffect(media.id, posterUrl, backdropUrl, server?.id) {
+    val people = cardCastPeople(media.item)
     val loaded = withContext(Dispatchers.IO) {
       val cover = (posterUrl ?: media.thumbUrl)
         ?.let { url -> EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap) }
       val back = backdropUrl
         ?.takeIf { it != posterUrl }
         ?.let { url -> EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap) }
-      cover to back
+      // 演员头像跟封面一起下：面板打开一次就全齐，换样式不再发请求
+      val castList = if (people.isEmpty() || server == null) {
+        emptyList()
+      } else {
+        loadCardCast(server, people)
+      }
+      Triple(cover, back, castList)
     }
     poster = loaded.first
     backdrop = loaded.second
+    cast = loaded.third
     coverMissing = loaded.first == null
   }
 
-  LaunchedEffect(style, blurCover, poster, backdrop) {
+  LaunchedEffect(style, blurCover, poster, backdrop, cast) {
     val content = buildCardContent(
       media = media,
       poster = poster,
       backdrop = backdrop,
       blurCover = blurCover,
       labels = labels,
+      cast = cast,
     )
     rendered = withContext(Dispatchers.Default) { CineCardRenderer.render(style, content) }
   }
@@ -266,7 +285,7 @@ internal fun CineCardComposerSheet(
         )
       }
 
-      // ── 样式：横向一排，数量到十一种，不折成网格（网格会挤走预览）──
+      // ── 样式：横向一排，数量到十种，不折成网格（网格会挤走预览）──
       Spacer(Modifier.height(16.dp))
       Row(
         modifier = Modifier

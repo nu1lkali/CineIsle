@@ -254,7 +254,7 @@ fun EmbyMediaActionsDialog(
       },
     )
 
-    // 生成卡片：与 Cine UI 共用同一个渲染器（11 种版式 / 模糊 / 存相册），
+    // 生成卡片：与 Cine UI 共用同一个渲染器（10 种版式 / 模糊 / 存相册），
     // 只是外壳换成经典 UI 的 Material 抽屉 —— 两套 UI 都得有，不能只做一套
     MediaPage.CARD -> EmbyCardComposerSheet(
       viewModel = viewModel,
@@ -482,7 +482,7 @@ private fun EmbyMediaActionMenu(
             }
           },
         )
-        // 生成卡片：给这条媒体做一张可分享的图片卡（11 种版式 + 模糊封面）。
+        // 生成卡片：给这条媒体做一张可分享的图片卡（10 种版式 + 模糊封面）。
         // ⚠️ 位置很关键：排在「已播放」后面、第 3 项 —— 菜单限高可滚动，
         //   排到末尾用户根本翻不到（真机反馈过「找不到入口」）。
         DropdownMenuItem(
