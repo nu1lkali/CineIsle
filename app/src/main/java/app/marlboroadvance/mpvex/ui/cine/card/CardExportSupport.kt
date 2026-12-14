@@ -19,6 +19,19 @@ import java.time.format.DateTimeFormatter
  */
 
 /**
+ * 预览区横滑切换模板：正数向外、负数往前，**到头回卷**。
+ *
+ * [step] 是手势累计位移换算出来的档数（约 90px 一档）；放在共用文件里，
+ * 两套 UI 才不会出现「Cine 能滑、经典滑不动」的分叉。
+ */
+internal fun shiftCardStyle(current: CineCardStyle, step: Int): CineCardStyle {
+  val entries = CineCardStyle.entries
+  val from = entries.indexOf(current)
+  val to = (from + step % entries.size + entries.size) % entries.size
+  return entries[to]
+}
+
+/**
  * 解码卡片用的图：限制最大边长，避免把 4K 原图整张读进内存。
  *
  * `inSampleSize` 是 2 的幂，先按目标宽度算出采样倍率再解码 —— 卡片最大只要 1920 高，

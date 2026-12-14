@@ -181,6 +181,9 @@ internal fun buildCardContent(
     ?.Name
   val isEpisode = item.Type.equals("Episode", ignoreCase = true)
   val (code, title) = splitCode(media.wideTitle)
+  // Emby 的 fanart / Backdrop 是横版，正好贴合卡片图位；竖版 Primary 塞进横槽
+  // 会被裁到认不出。有 fanart 就优先拿它当封面，没有才退回 Primary。
+  val primaryArt = backdrop ?: poster
 
   return CineCardContent(
     title = title,
@@ -194,7 +197,7 @@ internal fun buildCardContent(
     badge = media.badge?.text,
     director = director,
     studio = studio,
-    cover = if (blurCover && poster != null) softBlur(poster) else poster,
+    cover = if (blurCover && primaryArt != null) softBlur(primaryArt) else primaryArt,
     backdrop = if (blurCover && backdrop != null) softBlur(backdrop, 12) else backdrop,
     cast = cast,
     blurCover = blurCover,
@@ -348,6 +351,12 @@ private fun Canvas.drawPosterCard(w: Int, h: Int, c: CineCardContent, accent: In
   }
 
   drawText(c.brand, pad, brandBaseline, textPaint(26f, argb(0.55f, Color.WHITE), SANS_MEDIUM, 0.34f))
+  c.stars?.let {
+    drawStars(
+      fw - pad - 34f * 1.12f * 5f, brandBaseline - 66f, it, 34f,
+      accent, argb(0.28f, Color.WHITE),
+    )
+  }
   c.rating?.let {
     val paint = textPaint(58f, accent, SANS_BOLD)
     paint.textAlign = Paint.Align.RIGHT
@@ -449,6 +458,12 @@ private fun Canvas.drawTicketCard(w: Int, h: Int, c: CineCardContent, accent: In
   val stubLabel = textPaint(24f, argb(0.5f, INK), SANS_MEDIUM, 0.2f)
   stubLabel.textAlign = Paint.Align.CENTER
   drawText(c.kicker.uppercase(), (stubX + fw) / 2f, thumb.bottom + 54f, stubLabel)
+  c.stars?.let {
+    drawStars(
+      (stubX + fw) / 2f - 26f * 1.12f * 5f / 2f, thumb.bottom + 132f,
+      it, 26f, darken(accent, 0.7f), argb(0.25f, INK),
+    )
+  }
 }
 
 /** 3 · 毛玻璃：虚化背景 + 半透明面板 + 圆角缩略图 */
@@ -579,13 +594,13 @@ private fun Canvas.drawMidnightCard(w: Int, h: Int, c: CineCardContent, accent: 
   metaPaint.textAlign = Paint.Align.CENTER
   drawParagraph(c.meta, fw / 2f, metaTop, fw - 240f, metaPaint, 1)
 
-  // 演员：居中一排，只画头像不写名字 —— 这一版所有字都居中，名字会把节奏打乱。
-  // 两行标题时这里放不下，直接整排不画（信息已经够多，不硬塞）
-  val castTop = metaTop + 34f
-  if (c.cast.isNotEmpty() && castTop + 72f <= fh - 246f) {
+  // 演员：居中一排，头像下带名字（用户反馈「午夜看不到头像」——旧的守卫太严，
+  // 两行标题时整排都不画了；现在缩到 64px 并只要求放得下这一排）
+  val castTop = metaTop + 30f
+  if (c.cast.isNotEmpty() && castTop + 100f <= fh - 236f) {
     drawCastRow(
-      c.cast, fw / 2f, castTop, 72f, 18f, fw - 240f, 5,
-      argb(0.30f, Color.WHITE), argb(0.70f, Color.WHITE), false, Paint.Align.CENTER,
+      c.cast, fw / 2f, castTop, 64f, 16f, fw - 200f, 5,
+      argb(0.30f, Color.WHITE), argb(0.70f, Color.WHITE), true, Paint.Align.CENTER,
     )
   }
 
@@ -678,9 +693,18 @@ private fun Canvas.drawPaperCard(w: Int, h: Int, c: CineCardContent, accent: Int
   drawRect(pad, fh - 132f, fw - pad, fh - 130f, fill(argb(0.20f, INK)))
   val foot = textPaint(24f, argb(0.44f, INK), SANS_MEDIUM, 0.2f)
   drawText(c.badge?.uppercase() ?: c.kicker.uppercase(), pad, fh - 84f, foot)
-  val footRight = textPaint(24f, argb(0.44f, INK), SANS_MEDIUM, 0.2f)
-  footRight.textAlign = Paint.Align.RIGHT
-  drawText(c.year ?: c.labels.rating, fw - pad, fh - 84f, footRight)
+  if (c.stars != null || c.rating != null) {
+    drawRatingRow(
+      c.stars, c.rating, fw - pad, fh - 84f, 26f,
+      darken(accent, 0.7f), argb(0.22f, INK), argb(0.44f, INK), Paint.Align.RIGHT,
+    )
+  } else {
+    c.year?.let {
+      val paint = textPaint(24f, argb(0.44f, INK), SANS_MEDIUM, 0.2f)
+      paint.textAlign = Paint.Align.RIGHT
+      drawText(it, fw - pad, fh - 84f, paint)
+    }
+  }
 }
 
 /**
@@ -706,7 +730,9 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
   )
 
   val brandBaseline = fh - 62f
-  val creditLast = fh - 210f
+  // 演员头像带名字要占约 86px：把演职员两行整体上移，别让名字压到品牌行
+  val castTop = fh - 178f
+  val creditLast = fh - 262f
   val creditFirst = creditLast - (credits.size - 1).coerceAtLeast(0) * 40f
   val metaBaseline = creditFirst - 56f
   val titleLast = metaBaseline - 76f
@@ -746,11 +772,19 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
     )
   }
 
-  // 演员：色带里空间有限，只画 56px 的头像、不写名字 —— 主角名字标题里已经有了
+  // 演员：色带里空间有限，只画 56px 的头像，但**保留名字**（用户反馈看不到是谁）
   if (c.cast.isNotEmpty()) {
     drawCastRow(
-      c.cast, pad, fh - 150f, 56f, 14f, fw - pad * 2 - 320f, 5,
-      argb(0.26f, INK), argb(0.58f, INK), false,
+      c.cast, pad, castTop, 56f, 14f, fw - pad * 2 - 320f, 5,
+      argb(0.26f, INK), argb(0.58f, INK), true,
+    )
+  }
+
+  // 星级：大字版原来只有数字，没有星星
+  c.stars?.let {
+    drawStars(
+      fw - pad - 30f * 1.12f * 5f, fh - 132f, it, 30f,
+      darken(accent, 0.55f), argb(0.26f, INK),
     )
   }
 
@@ -811,31 +845,37 @@ private fun Canvas.drawBrutalCard(w: Int, h: Int, c: CineCardContent, accent: In
   // 荧光块：评分 / 年份，粗野风里唯一允许的「贴纸」
   val chipTop = metaTop + 46f
   val chipText = c.rating?.let { "★ $it" } ?: c.year
+  var chipRight = panel.left + 40f
   if (chipText != null) {
     val chipPaint = textPaint(34f, INK, MONO, 0.06f)
     val chipW = chipPaint.measureText(chipText) + 48f
     val chip = RectF(panel.left + 40f, chipTop, panel.left + 40f + chipW, chipTop + 66f)
+    chipRight = chip.right
     drawRect(RectF(chip.left + 8f, chip.top + 8f, chip.right + 8f, chip.bottom + 8f), fill(INK))
     drawRect(chip, fill(BRUTAL_ACID))
     drawRect(chip, stroke(INK, 5f))
     drawText(chipText, chip.left + 24f, chip.top + 46f, chipPaint)
   }
+  c.stars?.let {
+    drawStars(chipRight + 24f, chipTop + 46f, it, 26f, darken(accent, 0.55f), argb(0.28f, INK))
+  }
 
-  // 类型标签：粗野风的方框贴纸（参考图里唯一用硬边框的标签）
-  val tagH = drawTagPills(
-    splitTags(c.genres), panel.left + 40f, chipTop + 66f + 16f, panel.width() - 80f,
-    26f, INK, BRUTAL_PANEL, INK,
-  )
-
-  // 演员：荧光块下方那一段空白，粗野风里就该这么用。
-  // ⚠️ 两行标题时 meta/荧光块整体下移，这里就没地方了 —— 放不下就整排不画，
-  //    绝不和底部的「导演 / 条码」挤在同一行
+  // 演员先占位（头像 + 名字），标签放它下面；原来是标签先占位，
+  // 两行标题时守卫直接把整排演员挤没了
   val castBlockH = 92f * (1f + 0.27f * 2f)
-  val castTop = chipTop + 66f + 18f + (if (tagH > 0f) tagH + 14f else 0f)
-  if (c.cast.isNotEmpty() && castTop + castBlockH <= panel.bottom - 96f) {
+  val castTop = chipTop + 66f + 18f
+  val castShown = c.cast.isNotEmpty() && castTop + castBlockH <= panel.bottom - 168f
+  if (castShown) {
     drawCastRow(
-      c.cast, panel.left + 40f, castTop, 92f, 20f, panel.width() - 80f, 5,
+      c.cast, panel.left + 40f, castTop, 84f, 18f, panel.width() - 80f, 5,
       argb(0.30f, INK), argb(0.62f, INK), true,
+    )
+  }
+  val tagTop = castTop + (if (castShown) castBlockH + 8f else 0f)
+  if (tagTop + 62f <= panel.bottom - 96f) {
+    drawTagPills(
+      splitTags(c.genres), panel.left + 40f, tagTop, panel.width() - 80f,
+      26f, INK, BRUTAL_PANEL, INK,
     )
   }
 
@@ -929,10 +969,16 @@ private fun Canvas.drawWindowCard(w: Int, h: Int, c: CineCardContent, accent: In
     statusY + 48f,
     statusPaint,
   )
+  c.stars?.let {
+    drawStars(
+      win.right - 48f - 22f * 1.12f * 5f - 76f, statusY + 48f,
+      it, 22f, accent, argb(0.20f, Color.WHITE),
+    )
+  }
   c.rating?.let {
     val paint = textPaint(26f, accent, MONO, 0.06f)
     paint.textAlign = Paint.Align.RIGHT
-    drawText("★ $it", win.right - 48f, statusY + 48f, paint)
+    drawText(it, win.right - 48f, statusY + 48f, paint)
   }
 }
 
@@ -1016,19 +1062,20 @@ private fun Canvas.drawTweetCard(
   val tagY = bodyFirst + body.drop + body.size * 1.34f + 12f
   drawText(ellipsize(tagText, tagPaint, box.width() - 80f), inner, tagY, tagPaint)
 
-  // 主演：头像排在正文与配图之间，不写名字（动态卡的正文就是标题本身，名字会抢戏）
+  // 主演：头像排在正文与配图之间，**头像下带名字**（用户反馈推文版看不到是谁）
   val castUsed = drawCastRow(
     c.cast, inner, tagY + 52f, 60f, 16f, box.width() - 80f, 5,
     if (dark) argb(0.26f, Color.WHITE) else argb(0.16f, INK),
     if (dark) argb(0.70f, Color.WHITE) else argb(0.55f, INK),
-    false,
+    true,
   )
 
   // 图位收成近方形：竖版封面按 contain 摆进去能占到约 2/3 宽，
   // 若沿用整宽横条，封面就只剩中间窄窄一条，等于又回到「看不清封面」的老问题
   val artTop = if (castUsed > 0f) tagY + 52f + castUsed + 14f else tagY + 40f
   val artW = min(box.width() - 80f, 470f)
-  val art = RectF(inner, artTop, inner + artW, artTop + 470f)
+  // 头像带上名字多占约 32px，图位相应收短，免得把底部统计行顶出卡片
+  val art = RectF(inner, artTop, inner + artW, artTop + 420f)
   drawCoverSlot(c.cover ?: c.backdrop, art, 20f, accent)
 
   val ruleY = art.bottom + 36f

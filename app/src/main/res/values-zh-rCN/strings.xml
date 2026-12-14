@@ -1404,7 +1404,7 @@
   <string name="cine_card_style">样式</string>
   <string name="cine_card_style_count">%1$d / %2$d</string>
   <string name="cine_card_blur_cover">模糊封面</string>
-  <string name="cine_card_blur_cover_hint">封面较花时，模糊后标题更好认</string>
+  <string name="cine_card_blur_cover_hint">部分封面尺度较大，分享前请留意</string>
   <string name="cine_card_save">保存到相册</string>
   <string name="cine_card_saved">卡片已保存到相册</string>
   <string name="cine_card_rendering">正在生成…</string>

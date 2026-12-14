@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -142,7 +144,8 @@ internal fun CineCardComposerSheet(
     poster = loaded.first
     backdrop = loaded.second
     cast = loaded.third
-    coverMissing = loaded.first == null
+    // fanart 也能当封面：只有横竖图都没有才算缺图
+    coverMissing = loaded.first == null && loaded.second == null
   }
 
   LaunchedEffect(style, blurCover, poster, backdrop, cast) {
@@ -240,7 +243,18 @@ internal fun CineCardComposerSheet(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(previewHeight),
+          .height(previewHeight)
+          // 横滑切模板：预览本身就是成品图，手势只改样式、不重新下载素材
+          .pointerInput(Unit) {
+            var drag = 0f
+            detectHorizontalDragGestures(
+              onHorizontalDrag = { _, amount -> drag += amount },
+              onDragEnd = {
+                val steps = (drag / 90f).toInt()
+                if (steps != 0) style = shiftCardStyle(style, -steps)
+              },
+            )
+          },
         contentAlignment = Alignment.Center,
       ) {
         val bitmap = rendered

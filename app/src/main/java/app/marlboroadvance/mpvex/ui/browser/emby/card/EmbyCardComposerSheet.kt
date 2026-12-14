@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +66,7 @@ import app.marlboroadvance.mpvex.ui.cine.card.cardCastPeople
 import app.marlboroadvance.mpvex.ui.cine.card.cardFileName
 import app.marlboroadvance.mpvex.ui.cine.card.decodeCardBitmap
 import app.marlboroadvance.mpvex.ui.cine.card.loadCardCast
+import app.marlboroadvance.mpvex.ui.cine.card.shiftCardStyle
 import app.marlboroadvance.mpvex.ui.cine.toCineMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -148,7 +151,8 @@ internal fun EmbyCardComposerSheet(
     poster = loaded.first
     backdrop = loaded.second
     cast = loaded.third
-    coverMissing = loaded.first == null
+    // fanart 也能当封面：只有横竖图都没有才算缺图
+    coverMissing = loaded.first == null && loaded.second == null
   }
 
   LaunchedEffect(style, blurCover, poster, backdrop, cast) {
@@ -229,7 +233,18 @@ internal fun EmbyCardComposerSheet(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(previewHeight),
+          .height(previewHeight)
+          // 与 Cine 面板同一套横滑逻辑，两套 UI 的预览手势必须一致
+          .pointerInput(Unit) {
+            var drag = 0f
+            detectHorizontalDragGestures(
+              onHorizontalDrag = { _, amount -> drag += amount },
+              onDragEnd = {
+                val steps = (drag / 90f).toInt()
+                if (steps != 0) style = shiftCardStyle(style, -steps)
+              },
+            )
+          },
         contentAlignment = Alignment.Center,
       ) {
         val bitmap = rendered
