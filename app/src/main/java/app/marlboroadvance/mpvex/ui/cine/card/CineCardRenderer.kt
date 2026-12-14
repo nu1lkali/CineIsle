@@ -181,9 +181,10 @@ internal fun buildCardContent(
     ?.Name
   val isEpisode = item.Type.equals("Episode", ignoreCase = true)
   val (code, title) = splitCode(media.wideTitle)
-  // Emby 的 fanart / Backdrop 是横版，正好贴合卡片图位；竖版 Primary 塞进横槽
-  // 会被裁到认不出。有 fanart 就优先拿它当封面，没有才退回 Primary。
-  val primaryArt = backdrop ?: poster
+  // 两种图各归其位：cover 恒为竖版 Primary（海报），backdrop 恒为横版 fanart。
+  // 具体某个图位用哪张，交给渲染时的 coverFor(框比例) 判定 —— 不能在这里揉成一张，
+  // 否则竖框会塞进横 fanart（上下留白），横框会塞进竖海报（裁到认不出）。
+  val primaryArt = poster ?: backdrop
 
   return CineCardContent(
     title = title,
@@ -274,6 +275,18 @@ internal object CineCardRenderer {
 // ───────────────────────────── 各风格版式 ─────────────────────────────
 
 /**
+ * 按目标图框比例挑图：横框用 fanart（横版），竖框 / 近方形用 Primary（竖海报）。
+ * 缺哪张就用另一张兜底。
+ *
+ * 阈值取 1.25 而不是 1.0：推文图框近方形（470×420），塞横 fanart 会上下留白，
+ * 塞竖海报反而能占住大部分；只有明显横的框（大字横幅 / 粗野大图）才交给 fanart。
+ */
+private fun CineCardContent.coverFor(dst: RectF): Bitmap? {
+  val wide = dst.width() > dst.height() * 1.25f
+  return if (wide) (backdrop ?: cover) else (cover ?: backdrop)
+}
+
+/**
  * 1 · 海报：图铺满，底部压暗，标题压在图上。
  *
  * ⚠️ 文字块**从底部往上堆**：先定品牌行，再往上排导演 → meta → 标题。
@@ -283,7 +296,7 @@ private fun Canvas.drawPosterCard(w: Int, h: Int, c: CineCardContent, accent: In
   val fw = w.toFloat()
   val fh = h.toFloat()
   drawColor(INK_DEEP)
-  val art = c.cover ?: c.backdrop
+  val art = c.coverFor(RectF(0f, 0f, fw, fh))
   if (art != null) {
     drawCoverSlot(art, RectF(0f, 0f, fw, fh), 0f, accent)
   } else {
@@ -447,8 +460,9 @@ private fun Canvas.drawTicketCard(w: Int, h: Int, c: CineCardContent, accent: In
 
   // 存根：小封面 + 条码 + 品牌
   val thumb = RectF(stubX + 64f, 96f, fw - 64f, 96f + 440f)
-  drawCoverSlot(c.cover, thumb, 10f, accent)
-  if (c.cover != null) {
+  val thumbArt = c.coverFor(thumb)
+  drawCoverSlot(thumbArt, thumb, 10f, accent)
+  if (thumbArt != null) {
     drawRoundRect(thumb, 10f, 10f, stroke(argb(0.18f, INK), 3f))
   }
   drawBarcode(RectF(stubX + 64f, fh - 250f, fw - 64f, fh - 150f), c.title, argb(0.72f, INK))
@@ -496,7 +510,7 @@ private fun Canvas.drawGlassCard(w: Int, h: Int, c: CineCardContent, accent: Int
   drawLine(panel.left + 40f, panel.top + 1.5f, panel.right - 40f, panel.top + 1.5f, stroke(argb(0.55f, Color.WHITE), 2f))
 
   val thumb = RectF(panel.left + 44f, panel.top + 44f, panel.left + 344f, panel.top + 474f)
-  drawCoverSlot(c.cover, thumb, 26f, accent)
+  drawCoverSlot(c.coverFor(thumb), thumb, 26f, accent)
   drawRoundRect(thumb, 26f, 26f, stroke(argb(0.28f, Color.WHITE), 2f))
 
   val textX = thumb.right + 44f
@@ -571,7 +585,7 @@ private fun Canvas.drawMidnightCard(w: Int, h: Int, c: CineCardContent, accent: 
   // 否则「两行标题 + 一排头像」会顶到香槟细线
   val coverW = 420f
   val cover = RectF(fw / 2f - coverW / 2f, 178f, fw / 2f + coverW / 2f, 178f + coverW * 1.5f)
-  drawCoverSlot(c.cover, cover, 0f, accent)
+  drawCoverSlot(c.coverFor(cover), cover, 0f, accent)
   drawRect(cover, stroke(argb(0.26f, Color.WHITE), 2f))
 
   // 番号：参考图的「鎏金大字」就在这个位置，比把它塞进标题里显眼得多
@@ -646,7 +660,7 @@ private fun Canvas.drawPaperCard(w: Int, h: Int, c: CineCardContent, accent: Int
   }
 
   val cover = RectF(pad, 500f, pad + 400f, 1140f)
-  drawCoverSlot(c.cover, cover, 0f, accent)
+  drawCoverSlot(c.coverFor(cover), cover, 0f, accent)
   drawRect(cover, stroke(argb(0.22f, INK), 2f))
   // 番号压一枚印章在封面下沿（参考图「素箋」就是这么处理编号的）
   c.code?.let {
@@ -743,7 +757,7 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
   val split = min(fh * 0.62f, titleFirst - codeTop - 140f)
 
   drawColor(BOLD_DARK)
-  drawCoverSlot(c.cover ?: c.backdrop, RectF(0f, 0f, fw, split), 0f, accent)
+  drawCoverSlot(c.coverFor(RectF(0f, 0f, fw, split)), RectF(0f, 0f, fw, split), 0f, accent)
   // 图与色带的接缝压一道暗：标题第一行贴着接缝，不压会糊在图上
   vGradient(split - 180f, split, Color.TRANSPARENT, argb(0.92f, BOLD_DARK))
   drawRect(0f, split, fw, fh, fill(accent))
@@ -828,7 +842,7 @@ private fun Canvas.drawBrutalCard(w: Int, h: Int, c: CineCardContent, accent: In
 
   val photo = RectF(panel.left + 40f, panel.top + barH + 40f, panel.right - 40f, panel.top + barH + 40f + 500f)
   drawRect(RectF(photo.left + 14f, photo.top + 14f, photo.right + 14f, photo.bottom + 14f), fill(INK))
-  drawCoverSlot(c.cover, photo, 0f, accent)
+  drawCoverSlot(c.coverFor(photo), photo, 0f, accent)
   drawRect(photo, stroke(INK, 6f))
 
   val title = fitTitle(
@@ -919,7 +933,7 @@ private fun Canvas.drawWindowCard(w: Int, h: Int, c: CineCardContent, accent: In
   )
 
   val cover = RectF(win.left + 48f, win.top + barH + 48f, win.left + 48f + 400f, win.top + barH + 48f + 560f)
-  drawCoverSlot(c.cover, cover, 12f, accent)
+  drawCoverSlot(c.coverFor(cover), cover, 12f, accent)
   drawRoundRect(cover, 12f, 12f, stroke(argb(0.14f, Color.WHITE), 2f))
 
   val textX = cover.right + 48f
@@ -1076,7 +1090,7 @@ private fun Canvas.drawTweetCard(
   val artW = min(box.width() - 80f, 470f)
   // 头像带上名字多占约 32px，图位相应收短，免得把底部统计行顶出卡片
   val art = RectF(inner, artTop, inner + artW, artTop + 420f)
-  drawCoverSlot(c.cover ?: c.backdrop, art, 20f, accent)
+  drawCoverSlot(c.coverFor(art), art, 20f, accent)
 
   val ruleY = art.bottom + 36f
   drawRect(inner, ruleY, box.right - 40f, ruleY + 1.5f, fill(line))

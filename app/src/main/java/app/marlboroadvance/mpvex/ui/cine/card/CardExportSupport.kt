@@ -19,15 +19,15 @@ import java.time.format.DateTimeFormatter
  */
 
 /**
- * 预览区横滑切换模板：正数向外、负数往前，**到头回卷**。
+ * 预览区横滑切换模板：正数往后、负数往前，**到头停住不回卷**。
  *
- * [step] 是手势累计位移换算出来的档数（约 90px 一档）；放在共用文件里，
+ * [step] 恒为 ±1（一次手势最多切一档，跟划多远无关）；放在共用文件里，
  * 两套 UI 才不会出现「Cine 能滑、经典滑不动」的分叉。
  */
 internal fun shiftCardStyle(current: CineCardStyle, step: Int): CineCardStyle {
   val entries = CineCardStyle.entries
   val from = entries.indexOf(current)
-  val to = (from + step % entries.size + entries.size) % entries.size
+  val to = (from + step).coerceIn(0, entries.lastIndex)
   return entries[to]
 }
 

@@ -240,9 +240,13 @@ internal fun EmbyCardComposerSheet(
             detectHorizontalDragGestures(
               onHorizontalDrag = { _, amount -> drag += amount },
               onDragEnd = {
-                val steps = (drag / 90f).toInt()
-                if (steps != 0) style = shiftCardStyle(style, -steps)
+                // 一次手势最多切一档：快滑累积位移很大，按档数换算会连跳好几张
+                if (kotlin.math.abs(drag) >= 48f) {
+                  style = shiftCardStyle(style, if (drag < 0f) 1 else -1)
+                }
+                drag = 0f
               },
+              onDragCancel = { drag = 0f },
             )
           },
         contentAlignment = Alignment.Center,

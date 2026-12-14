@@ -5222,8 +5222,13 @@ android {
     //     ① 预览区支持左右横滑切换模板；② 封面优先取 Emby fanart 横版图，横条图位不再切到认不出；
     //     ③ 午夜 / 粗野 / 推文模板补演员头像与名称，更多模板显示评分星级，大字模板演员显示姓名；
     //     ④ 模糊封面说明改为「部分封面尺度较大，分享前请留意」。
-    versionCode = 4083
-    versionName = "1.7.17"
+    // versionName 1.7.18 / 4084（修复轮，末段 +1）：1.7.17 两处硬伤返工 ——
+    //     ① 封面按图框比例选图（coverFor）：竖框用竖版 Primary、横框才用 fanart。
+    //        1.7.17 把所有图位都换成横 fanart，竖框只能 contain 居中、上下留白，等于没法看；
+    //     ② 横滑一次手势只切一档、到头停住不回卷。旧逻辑按位移算多档且首尾回卷，
+    //        从第一张左滑会直接绕到第十张，下标乱跳。
+    versionCode = 4084
+    versionName = "1.7.18"
 
     vectorDrawables {
       useSupportLibrary = true
