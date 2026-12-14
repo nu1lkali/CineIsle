@@ -5195,8 +5195,13 @@ android {
     //     友盟三件套（U-App 统计 / U-APM 性能 / U-Push 推送）。依赖仍只打进 standard / playstore，
     //     fdroid 不含任何上报 SDK；接入层改走反射（`UmengReporter`），初始化照旧在同意隐私政策
     //     之后执行。隐私政策升到 1.1 并改写第三方 SDK 章节，老用户下次启动需要重新确认。
-    versionCode = 4077
-    versionName = "1.7.12"
+    // versionName 1.7.13 / 4078（功能轮，末段 +1）：新增「生成卡片」——把当前媒体排成一张
+    //     信息图，可保存到系统相册。十一套版式按画布比例与排版结构区分（满版海报 / 电影票 /
+    //     胶片 / 杂志 / 极简 / 终端 / 黑胶 / 竖屏 / 拼贴 / 榜单 / 拍立得），版式由
+    //     `CineCardRenderer` 直接画进 Bitmap（预览即成品，导出不随屏幕密度变）。面板带封面
+    //     模糊开关；入口挂在详情页「更多」与媒体库长按共用的动作面板里。
+    versionCode = 4078
+    versionName = "1.7.13"
 
     vectorDrawables {
       useSupportLibrary = true

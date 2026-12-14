@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.HeartBroken
 import androidx.compose.material.icons.rounded.Replay
@@ -72,6 +73,7 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.runOneTapScrape
 import app.marlboroadvance.mpvex.ui.cine.CineMediaUi
 import app.marlboroadvance.mpvex.ui.cine.CinePlayController
 import app.marlboroadvance.mpvex.ui.cine.CineTheme
+import app.marlboroadvance.mpvex.ui.cine.card.CineCardComposerSheet
 import app.marlboroadvance.mpvex.ui.cine.rememberCineScreenHeightDp
 import app.marlboroadvance.mpvex.ui.theme.LocalCardCorner
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
@@ -142,8 +144,8 @@ data class CineActionExtras(
   val onPlayExternal: (() -> Unit)? = null,
 )
 
-/** 主菜单之外的「二级页」：与 Classic 的 `MediaPage` 一一对应 */
-private enum class CineActionPage { MENU, IDENTIFY, AUTO_SCRAPE, REFRESH, EDIT_METADATA, EDIT_IMAGES, DELETE }
+/** 主菜单之外的「二级页」：与 Classic 的 `MediaPage` 一一对应（`CARD` 是本项目独有） */
+private enum class CineActionPage { MENU, IDENTIFY, AUTO_SCRAPE, REFRESH, EDIT_METADATA, EDIT_IMAGES, DELETE, CARD }
 
 /**
  * 渲染长按菜单。页面只需要把它摆在组合末尾（与页面同层），然后
@@ -367,6 +369,13 @@ fun CineActionSheetHost(
         close()
         onChanged()
       },
+    )
+
+    // 生成卡片：预览态要反复换样式，所以它自己是一层带预览的抽屉，
+    // 而不是像刮削 / 刷新那样「点完就执行」的一次性动作
+    CineActionPage.CARD -> CineCardComposerSheet(
+      media = media,
+      onDismissRequest = ::close,
     )
 
     // 删除保留居中确认框：不可逆操作要有一次「停下来看清楚」的阻断，
@@ -697,6 +706,12 @@ private fun CineActionMenu(
               icon = Icons.Filled.Autorenew,
               label = stringResource(R.string.cine_action_refresh_metadata),
               onClick = { onOpenPage(CineActionPage.REFRESH) },
+            )
+            // 生成卡片：把这条片子做成一张可保存的图（详情页「更多」与媒体库长按共用这一项）
+            CineSheetActionRow(
+              icon = Icons.Filled.Share,
+              label = stringResource(R.string.cine_action_generate_card),
+              onClick = { onOpenPage(CineActionPage.CARD) },
             )
           }
           CineSheetActionRow(
