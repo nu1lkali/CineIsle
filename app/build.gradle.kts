@@ -5191,8 +5191,12 @@ android {
     //     reset()。落点在片尾松手时提示「已到片尾，上滑看下一条」。
     //     主播放器（PlayerActivity.handleEndOfFile）同一机制仍在，本轮未改 ——
     //     那里是显式「自动下一集」设置 + 片尾倒计时卡片，语义不同。
-    versionCode = 4076
-    versionName = "1.7.11"
+    // versionName 1.7.12 / 4077（功能轮，末段 +1）：第三方能力换供应商 —— 腾讯 Bugly 换成
+    //     友盟三件套（U-App 统计 / U-APM 性能 / U-Push 推送）。依赖仍只打进 standard / playstore，
+    //     fdroid 不含任何上报 SDK；接入层改走反射（`UmengReporter`），初始化照旧在同意隐私政策
+    //     之后执行。隐私政策升到 1.1 并改写第三方 SDK 章节，老用户下次启动需要重新确认。
+    versionCode = 4077
+    versionName = "1.7.12"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -5216,12 +5220,14 @@ android {
     buildConfigField("String", "DANDAN_APP_ID", "\"${localSecret("dandan.appId")}\"")
     buildConfigField("String", "DANDAN_APP_SECRET", "\"${localSecret("dandan.appSecret")}\"")
 
-    // ── Bugly 崩溃上报的 App ID（可选，同样刻意不硬编码）──
-    // 从 local.properties 读（.gitignore 已忽略），仓库与 APK 都不会出现写死的凭据。
-    // 没配也能编也能跑：字段为空串 ⇒ 运行时整块跳过初始化，崩溃上报自然不工作。
-    // App Key 刻意不进 BuildConfig：Android 端 SDK 只认 App ID，Key 是符号表上传
-    // 等离线环节用的，塞进包只会多一处能被反编译读到的位置（详见 CrashReporter.kt）。
-    buildConfigField("String", "BUGLY_APP_ID", "\"${localSecret("bugly.appId")}\"")
+    // ── 友盟 U-App / U-APM / U-Push 的公共配置（可选，**不硬编码密钥**）──
+    // AppKey 与渠道名都不是密钥（它们会随包分发、可被反编译读到），所以写成常量；
+    // 渠道名固定 GitHub —— 本工程只从 GitHub Release 分发，后台按渠道拆数据时能直接对上。
+    // ⭐ Message Secret **刻意不进包、不进仓库**：它只用于服务端「推送到达 / 点击」回查，
+    //    客户端 SDK 初始化完全不需要；把它塞进 APK 等于把服务端凭据交给反编译者。
+    //    需要回查时用环境变量 UMENG_PUSH_MESSAGE_SECRET 传，见发布脚本。
+    buildConfigField("String", "UMENG_APP_KEY", "\"6b1f45bf6705f5232664237e\"")
+    buildConfigField("String", "UMENG_CHANNEL", "\"GitHub\"")
   }
 
   flavorDimensions += "distribution"
@@ -5232,8 +5238,8 @@ android {
       isDefault = true
       buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "true")
       buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "false")
-      // Bugly：自有渠道的分发包含崩溃上报（见文件末尾的风味专属依赖）
-      buildConfigField("boolean", "ENABLE_BUGLY", "true")
+      // 友盟：自有渠道的分发包含统计 / APM / 推送（见文件末尾的风味专属依赖）
+      buildConfigField("boolean", "ENABLE_UMENG", "true")
     }
 
     create("playstore") {
@@ -5241,7 +5247,7 @@ android {
       versionNameSuffix = "-playstore"
       buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "false")
       buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "true")
-      buildConfigField("boolean", "ENABLE_BUGLY", "true")
+      buildConfigField("boolean", "ENABLE_UMENG", "true")
     }
 
     create("fdroid") {
@@ -5249,9 +5255,9 @@ android {
       versionNameSuffix = "-fdroid"
       buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "false")
       buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "false")
-      // ⚠️ F-Droid 的分发要求不含第三方上报 / 追踪 SDK，这个风味**不打包** Bugly：
-      //    依赖是风味专属的（没有 crashreport.aar），代码侧走反射调用 ⇒ 缺类即空转。
-      buildConfigField("boolean", "ENABLE_BUGLY", "false")
+      // ⚠️ F-Droid 的分发要求不含第三方统计 / 上报 SDK，这个风味**不打包**友盟：
+      //    依赖是风味专属的（根本没有 umsdk 坐标），代码侧走反射调用 ⇒ 缺类即空转。
+      buildConfigField("boolean", "ENABLE_UMENG", "false")
 
       ndk {
         // 与 splits 的 ABI 过滤互斥：单包模式（-Pabi / -Parm64Only）下必须留空，否则 AGP 直接报配置冲突
@@ -5631,17 +5637,25 @@ dependencies {
     androidTestImplementation(libs.truth)
     androidTestImplementation(libs.room.testing)
 
-    // ── Bugly 崩溃上报（**风味专属**，只进 standard / playstore）──
-    // 走 Maven Central 官方坐标（`com.tencent.bugly:crashreport`）：4.0.0 起 jar 与 so
-    // 合并发布，一个依赖就带齐 Java/Native 两条上报链路，不必再单独引 nativecrashreport。
-    // 版本钉在 4.1.9.7（与官方控制台下载包同版本），不用 `latest.release`——
-    // 那种写法让构建结果随仓库状态漂移，出问题无法回溯。
-    // 为什么用 `标准Implementation` 而不是 `implementation`：fdroid 风味按 F-Droid 的
-    // 分发要求不能带第三方上报 SDK，写成全局会让 fdroid 包也被塞进 libBugly_Native.so。
-    // 代码侧因此走反射调用（`CrashReporter`），缺类即空转 —— 编译期不依赖本坐标。
-    // SO 架构由本项目的 abiFilters / splits 决定（单包模式只打 arm64-v8a），无需另配。
-    "standardImplementation"(libs.bugly.crashreport)
-    "playstoreImplementation"(libs.bugly.crashreport)
+    // ── 友盟 U-App / U-APM / U-Push（**风味专属**，只进 standard / playstore）──
+    // 走 Maven Central 官方坐标（`com.umeng.umsdk:*`）。四个坐标分工：
+    //   common  → 统计与APM共用的基础库（UMConfigure）；
+    //   asms    → 统计的采集/上报链路（缺它统计只初始化不上报）；
+    //   apm     → U-APM 崩溃/卡顿/启动耗时，随 common 自动初始化，无需额外调用；
+    //   push    → U-Push 推送（含厂商通道适配，但不含各家厂商 SDK 本体）。
+    // ⚠️ 版本**钉死**，不用 `+`/`latest.release`：动态版本让构建结果随仓库漂移，
+    //    出问题无法回溯（官方集成脚本默认写 `+`，这里改掉）。
+    // ⚠️ 为什么是 `标准Implementation` 而不是 `implementation`：fdroid 风味按 F-Droid 的
+    //    分发要求不能带第三方统计/上报 SDK，写成全局会把 umsdk 也塞进 fdroid 包。
+    //    代码侧因此走反射调用（`UmengReporter`），缺类即空转 —— 编译期不依赖这些坐标。
+    "standardImplementation"(libs.umeng.common)
+    "standardImplementation"(libs.umeng.asms)
+    "standardImplementation"(libs.umeng.apm)
+    "standardImplementation"(libs.umeng.push)
+    "playstoreImplementation"(libs.umeng.common)
+    "playstoreImplementation"(libs.umeng.asms)
+    "playstoreImplementation"(libs.umeng.apm)
+    "playstoreImplementation"(libs.umeng.push)
 }
 
 /*
@@ -5711,7 +5725,7 @@ fun localSecret(key: String): String {
       ?.trim()
       .orEmpty()
     // 只放行字母数字、下划线与连字符：AppId / AppKey 本来就只由这些字符组成
-    // （Bugly 的 App Key 形如 `060e3085-b529-41c0-8413-e725147dc261`，带连字符）。
+    // （第三方平台下发的 App Key 常见形如 `060e3085-b529-41c0-8413-e725147dc261`，带连字符）。
     // 这几种字符在 Java 字符串字面量里都不需要转义，所以放行它们是安全的。
     if (line.isNotEmpty() && line.all { it.isLetterOrDigit() || it == '_' || it == '-' }) line else ""
   } catch (e: Exception) {

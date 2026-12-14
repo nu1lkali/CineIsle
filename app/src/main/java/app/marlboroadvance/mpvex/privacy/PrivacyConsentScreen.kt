@@ -180,7 +180,7 @@ fun PrivacyConsentScreen(
             Spacer(modifier = Modifier.height(10.dp))
             ConsentPoint(text = "没有自建后台，媒体内容不会上传到开发者服务器")
             Spacer(modifier = Modifier.height(10.dp))
-            ConsentPoint(text = "崩溃上报与媒体扫描在您同意后才初始化")
+            ConsentPoint(text = "使用统计、崩溃上报、消息推送与媒体扫描在您同意后才初始化")
           }
         }
 

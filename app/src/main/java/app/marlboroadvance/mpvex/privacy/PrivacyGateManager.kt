@@ -27,7 +27,7 @@ package app.marlboroadvance.mpvex.privacy
 object PrivacyGateManager {
 
   /** 当前《隐私政策》版本。正文变化时递增。 */
-  const val PRIVACY_POLICY_VERSION = "1.0"
+  const val PRIVACY_POLICY_VERSION = "1.1"
 
   /** 当前《用户服务协议》版本。正文变化时递增。 */
   const val USER_AGREEMENT_VERSION = "1.0"

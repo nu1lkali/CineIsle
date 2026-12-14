@@ -120,13 +120,25 @@
     native <methods>;
 }
 
-# ── Bugly 崩溃上报 ──
-# 只打进 standard / playstore 两个风味（fdroid 没有这个包，-dontwarn 兜住 R8 的缺类告警）。
-# 保留整包的理由有三条：
-#  1. 初始化走反射（presentation/crash/CrashReporter.kt），R8 看不到静态引用，
-#     不 keep 就会把整个包当成无用代码删掉，反射直接 ClassNotFound；
-#  2. 原生崩溃模块由 .so 通过 JNI 按类名 / 方法名回调，混淆或裁剪都会断链；
-#  3. SDK 内部大量用反射读 strategy 的 getter，名字必须原样。
--keep class com.tencent.bugly.** { *; }
--keepclassmembers class com.tencent.bugly.** { *; }
--dontwarn com.tencent.bugly.**
+# ── 友盟 U-App / U-APM / U-Push ──
+# 只打进 standard / playstore 两个风味（fdroid 没有这些包，-dontwarn 兜住 R8 的缺类告警）。
+# 保留整包的理由：
+#  1. 初始化走反射（presentation/analytics/UmengReporter.kt），R8 看不到静态引用，
+#     不 keep 会把整个包当成无用代码删掉，反射直接 ClassNotFound；
+#  2. U-APM 的崩溃采集由 .so / 系统回调按类名回调，裁剪或改名都会断链；
+#  3. SDK 内部大量反射读配置与渠道信息，名字必须原样。
+-keep class com.umeng.** { *; }
+-keepclassmembers class com.umeng.** { *; }
+-dontwarn com.umeng.**
+# 推送的厂商通道适配层（小米 / 华为 / OPPO / vivo / 荣耀）是被反射加载的
+-keep class org.android.agoo.** { *; }
+-dontwarn org.android.agoo.**
+-keep class com.taobao.** { *; }
+-dontwarn com.taobao.**
+# 友盟内部依赖的重打包类 / 埋点辅助类，同样是按名字加载的
+-keep class org.repackage.** { *; }
+-keep class com.uyumao.** { *; }
+# SDK 用 JSONObject 构造重打包对象的泛型入口，构造器不能改名
+-keepclassmembers class * {
+    public <init> (org.json.JSONObject);
+}

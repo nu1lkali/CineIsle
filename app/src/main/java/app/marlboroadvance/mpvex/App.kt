@@ -8,8 +8,8 @@ import app.marlboroadvance.mpvex.di.FileManagerModule
 import app.marlboroadvance.mpvex.di.PreferencesModule
 import app.marlboroadvance.mpvex.domain.network.FOLDER_COVER_CACHE_VERSION
 import app.marlboroadvance.mpvex.presentation.crash.ComposeCoroutineGuard
+import app.marlboroadvance.mpvex.presentation.analytics.UmengReporter
 import app.marlboroadvance.mpvex.presentation.crash.CrashActivity
-import app.marlboroadvance.mpvex.presentation.crash.CrashReporter
 import app.marlboroadvance.mpvex.presentation.crash.GlobalExceptionHandler
 import app.marlboroadvance.mpvex.privacy.AppStartupCoordinator
 import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
@@ -170,8 +170,8 @@ class App : Application() {
    *
    * ## 顺序仍然有讲究
    *
-   * - [CrashReporter.init] 必须排在上面的 `setDefaultUncaughtExceptionHandler` 之后，
-   *   否则 Bugly 会把自己挂成默认处理器，把本项目的崩溃页顶掉。
+   * - [UmengReporter.init] 必须排在上面的 `setDefaultUncaughtExceptionHandler` 之后，
+   *   否则第三方 SDK 会把自己挂成默认处理器，把本项目的崩溃页顶掉。
    * - FastThumbnails 的原生初始化仍然保留「安全模式」闸门（[lastBootStuck]），
    *   逻辑一字未改，只是执行时机从「开机」变成「同意后」。
    *
@@ -180,10 +180,10 @@ class App : Application() {
   private fun runConsentedStartup(lastBootStuck: Boolean) {
     trace("consented startup begin")
 
-    // ── 崩溃上报（Bugly）──
-    // 内部已 runCatching、未配 App ID 或风味不含 SDK 时静默跳过，不会拖住启动。
-    CrashReporter.init(this)
-    trace("crash reporter init done")
+    // ── 友盟（U-App 统计 / U-APM 性能 / U-Push 推送）──
+    // 内部已 runCatching、风味不含 SDK（fdroid）或未配 AppKey 时静默跳过，不会拖住启动。
+    UmengReporter.init(this)
+    trace("umeng init done")
 
     // Emby 封面图的磁盘缓存层（TTL 7 天 / 上限 256MB，设置页可查看占用与清除）
     app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImageLoader.init(this)

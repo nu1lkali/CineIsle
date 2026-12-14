@@ -1,9 +1,5 @@
 [versions]
 agp = "9.4.0"
-# Bugly 崩溃上报。4.0.0 起 jar 与 so 合并发布，只引 crashreport 一个坐标即可
-# （4.0.0 之前还要额外引 com.tencent.rqd:nativecrashreport）。
-# 4.1.9.7 与官方控制台下载包 crashreport-4.1.9.7.aar 同一版本。
-bugly = "4.1.9.7"
 commonsNet = "3.13.0"
 smbj = "0.14.0"
 kotlin = "2.3.20"
@@ -78,12 +74,27 @@ telephoto = "0.19.0"
 #    没引 coil-gif / coil-svg / coil-video —— 项目用不到，多引只增体积。
 coil = "3.6.3"
 
+# ── 友盟 SDK（U-App 统计 / U-APM / U-Push）──
+# ⚠️ 版本一律钉死，禁止写 `+` 或 `latest.release`：动态版本会让构建结果随仓库
+#    状态漂移（官方集成脚本默认就写 `+`，已在接入时改掉）。
+#   common 10.0.2  ：UMConfigure 基础库，统计与 APM 共用
+#   asms   1.8.7.2 ：统计采集/上报链路
+#   apm    2.1.0   ：U-APM 崩溃/卡顿/启动耗时（随 common 自动初始化）
+#   push   7.0.4   ：U-Push（不含各家厂商通道 SDK 本体）
+umeng-common = "10.0.2"
+umeng-asms = "1.8.7.2"
+umeng-apm = "2.1.0"
+umeng-push = "7.0.4"
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 commons-net = { module = "commons-net:commons-net", version.ref = "commonsNet" }
-# 崩溃上报：Maven Central 上的官方坐标，AAR 内含 classes.jar + 5 个 ABI 的 libBugly_Native.so
-bugly-crashreport = { module = "com.tencent.bugly:crashreport", version.ref = "bugly" }
+# 友盟：四个坐标都来自 Maven Central（com.umeng.umsdk）。只进 standard / playstore，
+# fdroid 风味不引（F-Droid 政策），代码侧反射调用 ⇒ 缺类即空转。
+umeng-common = { module = "com.umeng.umsdk:common", version.ref = "umeng-common" }
+umeng-asms = { module = "com.umeng.umsdk:asms", version.ref = "umeng-asms" }
+umeng-apm = { module = "com.umeng.umsdk:apm", version.ref = "umeng-apm" }
+umeng-push = { module = "com.umeng.umsdk:push", version.ref = "umeng-push" }
 smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
 lazycolumnscrollbar = { module = "com.github.nanihadesuka:LazyColumnScrollbar", version.ref = "lazycolumnscrollbar" }
 nanohttpd = { module = "org.nanohttpd:nanohttpd", version.ref = "nanohttpd" }
