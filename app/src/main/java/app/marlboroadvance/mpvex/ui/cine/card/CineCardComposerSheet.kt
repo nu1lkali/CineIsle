@@ -1,7 +1,6 @@
 package app.marlboroadvance.mpvex.ui.cine.card
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,8 +57,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * 「生成卡片」面板：预览 + 选样式 + 首选项 + 存相册。
@@ -79,6 +76,15 @@ import java.time.format.DateTimeFormatter
 internal fun CineCardComposerSheet(
   media: CineMediaUi,
   onDismissRequest: () -> Unit,
+  /**
+   * 封面 / 背景图地址，默认取 [CineMediaUi] 里那份**列表用**的缩略地址。
+   *
+   * ⚠️ 列表图是按卡片尺寸（420 / 720 宽）要的，直接拿去画 1080 宽的成品等于放大糊图。
+   * 调用方手上有 ViewModel 时应该显式传一份大图地址（见 `CineActionSheet`），
+   * 这样导出的卡片才是真清晰；没有大图地址时退回缩略图，功能不受影响。
+   */
+  posterUrl: String? = media.posterUrl,
+  backdropUrl: String? = media.heroUrl,
 ) {
   val colors = CineTheme.colors
   val type = CineTheme.type
@@ -107,12 +113,12 @@ internal fun CineCardComposerSheet(
   )
 
   // 图片只取一次：换样式 / 勾模糊都只是重画，不重新下载
-  LaunchedEffect(media.id) {
+  LaunchedEffect(media.id, posterUrl, backdropUrl) {
     val loaded = withContext(Dispatchers.IO) {
-      val cover = (media.posterUrl ?: media.thumbUrl)
+      val cover = (posterUrl ?: media.thumbUrl)
         ?.let { url -> EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap) }
-      val back = media.heroUrl
-        ?.takeIf { it != media.posterUrl }
+      val back = backdropUrl
+        ?.takeIf { it != posterUrl }
         ?.let { url -> EmbyImageLoader.downloadBytes(url)?.let(::decodeCardBitmap) }
       cover to back
     }
@@ -370,44 +376,6 @@ private fun CardStyleChip(
 }
 
 /**
- * 相册文件名：`<片名>_card_20261214_101500.png`。
- *
- * 用 ASCII 的 `card` 而不是「卡片」：文件名要经过 MediaStore 与各家相册，
- * 混排中文不是所有 provider 都稳；片名本身保持原样（用户认的就是它）。
+ * 文件名与解码都在 [CardExportSupport]（`CardExportSupport.kt`）：
+ * 经典 UI 的同一份面板也要用，两处各写一遍迟早会漂。
  */
-private fun cardFileName(title: String): String {
-  val safe = title
-    .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
-    .trim('_')
-    .take(40)
-    .ifBlank { "media" }
-  val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-  return "${safe}_card_$stamp.png"
-}
-
-/**
- * 解码卡片用的图：限制最大边长，避免把 4K 原图整张读进内存。
- *
- * `inSampleSize` 是 2 的幂，先按目标宽度算出采样倍率再解码 —— 卡片最大只要 1920 高，
- * 再大的原图对成品没有任何帮助，只多占内存。
- */
-private fun decodeCardBitmap(bytes: ByteArray): Bitmap? {
-  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-  BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-  var sample = 1
-  while (
-    bounds.outWidth / (sample * 2) >= CARD_DECODE_WIDTH ||
-    bounds.outHeight / (sample * 2) >= CARD_DECODE_HEIGHT
-  ) {
-    sample *= 2
-  }
-  val options = BitmapFactory.Options().apply {
-    inSampleSize = sample
-    inPreferredConfig = Bitmap.Config.ARGB_8888
-  }
-  return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }.getOrNull()
-}
-
-/** 卡片里图的最大用途是 1080 宽满版，解码到 1400 已经有余量 */
-private const val CARD_DECODE_WIDTH = 1400
-private const val CARD_DECODE_HEIGHT = 2000

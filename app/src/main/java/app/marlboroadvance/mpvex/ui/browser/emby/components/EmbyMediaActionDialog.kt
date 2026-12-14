@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
@@ -89,6 +90,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyUserData
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPersonScreen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.PersonMergeScreen
+import app.marlboroadvance.mpvex.ui.browser.emby.card.EmbyCardComposerSheet
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
 import app.marlboroadvance.mpvex.ui.utils.FormSheet
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
@@ -252,6 +254,15 @@ fun EmbyMediaActionsDialog(
       },
     )
 
+    // 生成卡片：与 Cine UI 共用同一个渲染器（11 种版式 / 模糊 / 存相册），
+    // 只是外壳换成经典 UI 的 Material 抽屉 —— 两套 UI 都得有，不能只做一套
+    MediaPage.CARD -> EmbyCardComposerSheet(
+      viewModel = viewModel,
+      server = server,
+      item = item,
+      onDismissRequest = onDismissRequest,
+    )
+
     // 删除是唯一保留居中弹窗的操作：它是不可逆的，需要一个「停下来看清楚」的
     // 阻断式确认，而不是顺手就能往下拖掉的底部抽屉
     MediaPage.DELETE -> AlertDialog(
@@ -277,7 +288,7 @@ fun EmbyMediaActionsDialog(
   }
 }
 
-private enum class MediaPage { MAIN, EDIT_METADATA, EDIT_IMAGES, IDENTIFY, AUTO_SCRAPE, REFRESH, DELETE }
+private enum class MediaPage { MAIN, EDIT_METADATA, EDIT_IMAGES, IDENTIFY, AUTO_SCRAPE, REFRESH, DELETE, CARD }
 
 /**
  * 把 Toast 里的**可变部分**（匹配到的片名）按显示宽度提前裁掉。
@@ -470,6 +481,14 @@ private fun EmbyMediaActionMenu(
               onChanged(item.copy(UserData = (item.UserData ?: EmbyUserData()).copy(Played = !isPlayed)))
             }
           },
+        )
+        // 生成卡片：给这条媒体做一张可分享的图片卡（11 种版式 + 模糊封面）。
+        // ⚠️ 位置很关键：排在「已播放」后面、第 3 项 —— 菜单限高可滚动，
+        //   排到末尾用户根本翻不到（真机反馈过「找不到入口」）。
+        DropdownMenuItem(
+          text = { Text("生成卡片") },
+          leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+          onClick = { onOpen(MediaPage.CARD) },
         )
         // 媒体库长按快速合并：只在当前列表里找到 >=2 个同番号条目时出现。
         // 点开不是立刻合并，而是选择抽屉 + 二次确认。

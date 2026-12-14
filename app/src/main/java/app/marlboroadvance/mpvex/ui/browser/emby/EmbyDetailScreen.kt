@@ -171,6 +171,7 @@ import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.player.engine.EngineKind
 import app.marlboroadvance.mpvex.presentation.components.ConfirmDialog
 import app.marlboroadvance.mpvex.presentation.components.pullrefresh.PullRefreshBox
+import app.marlboroadvance.mpvex.ui.browser.emby.card.EmbyCardComposerSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.components.DetailSubtitleCard
 import app.marlboroadvance.mpvex.ui.browser.emby.components.DetailSubtitleSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyIdentifyDialog
@@ -248,6 +249,8 @@ data class EmbyDetailScreen(
     // 「更多」菜单里的刮削 / 刷新元数据：改为与媒体库长按菜单同一套的抽屉式实现
     var showIdentifySheet by remember { mutableStateOf(false) }
     var showRefreshSheet by remember { mutableStateOf(false) }
+    // 「更多 → 生成卡片」：卡片面板是带预览的编辑态，独立开关（与 Cine UI 同一套渲染器）
+    var showCardSheet by remember { mutableStateOf(false) }
     // 「用外部播放器打开」：null = 弹窗没开；非 null = 这份候选列表
     var externalPlayers by remember { mutableStateOf<List<ExternalPlayerOption>?>(null) }
     var externalLastKey by remember { mutableStateOf("") }
@@ -1211,6 +1214,7 @@ data class EmbyDetailScreen(
               onRefreshMetadata = { showRefreshSheet = true },
               onScrapeMetadata = { showIdentifySheet = true },
               onEditMetadata = { showEditMeta = true },
+              onGenerateCard = { showCardSheet = true },
               onPersonClick = { pid, pname, tag ->
                 pushChild(
                   EmbyPersonScreen(personId = pid, personName = pname, personImageTag = tag),
@@ -1447,6 +1451,19 @@ data class EmbyDetailScreen(
             },
           )
         },
+      )
+    }
+
+    // ── 生成卡片：与 Cine UI 共用同一个渲染器（11 种版式 / 模糊 / 存相册）──
+    // 外壳是经典 UI 的 Material 抽屉，因为本页不在 CineTheme 子树里
+    val cardItem = item
+    val cardServer = server
+    if (showCardSheet && cardItem != null && cardServer != null) {
+      EmbyCardComposerSheet(
+        viewModel = viewModel,
+        server = cardServer,
+        item = cardItem,
+        onDismissRequest = { showCardSheet = false },
       )
     }
 
@@ -1790,6 +1807,8 @@ private fun DetailBody(
   onEditMetadata: () -> Unit,
   onScrapeMetadata: () -> Unit,
   onRefreshMetadata: () -> Unit,
+  /** 「更多 → 生成卡片」：打开卡片面板（预览 / 选样式 / 模糊封面 / 存相册） */
+  onGenerateCard: () -> Unit = {},
   /** 点演职员头像：进「演员作品」页（personId / 名字 / 头像 tag） */
   onPersonClick: (personId: String, personName: String, imageTag: String?) -> Unit,
   /**
@@ -2499,6 +2518,19 @@ private fun DetailBody(
                 onClick = {
                   onMoreMenuChange(false)
                   onToggleDislike()
+                },
+              )
+            }
+            // 生成卡片：给这条媒体做一张可分享的图片卡（11 种版式 + 可模糊封面），
+            // 与 Cine UI 用同一个渲染器。照片 / 相册 / 演员不做 —— 卡片是影视条目的分享物。
+            // ⚠️ 位置在「已播放」之后、转码 / 删除之前：菜单可滚动，排到末尾等于没有入口。
+            val cardType = item.Type?.lowercase()
+            if (cardType != "photo" && cardType != "photoalbum" && cardType != "person") {
+              DropdownMenuItem(
+                text = { Text("生成卡片") },
+                onClick = {
+                  onMoreMenuChange(false)
+                  onGenerateCard()
                 },
               )
             }

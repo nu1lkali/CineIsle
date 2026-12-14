@@ -372,10 +372,14 @@ fun CineActionSheetHost(
     )
 
     // 生成卡片：预览态要反复换样式，所以它自己是一层带预览的抽屉，
-    // 而不是像刮削 / 刷新那样「点完就执行」的一次性动作
+    // 而不是像刮削 / 刷新那样「点完就执行」的一次性动作。
+    // ⚠️ 图要按**导出尺寸**重新拼地址：`media.posterUrl` 是列表用的 420 宽缩略图，
+    //   直接拿去画 1080 宽的成品等于放大糊图（真机上一眼能看出来）。
     CineActionPage.CARD -> CineCardComposerSheet(
       media = media,
       onDismissRequest = ::close,
+      posterUrl = viewModel.imageUrl(current, media.item, "Primary", 1080) ?: media.thumbUrl,
+      backdropUrl = viewModel.imageUrl(current, media.item, "Backdrop", 1600),
     )
 
     // 删除保留居中确认框：不可逆操作要有一次「停下来看清楚」的阻断，

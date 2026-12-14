@@ -5202,8 +5202,15 @@ android {
     //     模糊开关；入口挂在详情页「更多」与媒体库长按共用的动作面板里。
     //     versionCode 4079：同版本重建 —— 入口从维护组（首屏外，需滚动）上移到「播放」组，
     //     4078 那个包未发布，直接作废。
-    versionCode = 4079
-    versionName = "1.7.13"
+    // versionName 1.7.14 / 4080（功能轮，末段 +1）：生成卡片补齐经典 UI —— 1.7.13 只接了
+    //     Cine 那套界面，经典界面的详情页「更多」与媒体库长按菜单都没有入口。本轮：
+    //     ① 经典长按菜单加「生成卡片」（排第 3 项，首屏可见）；② 详情页「更多」加同名入口；
+    //     ③ 新增 `ui/browser/emby/card/EmbyCardComposerSheet`：与 Cine 共用同一个渲染器，
+    //        外壳换成 Material 抽屉（经典页面不在 CineTheme 子树里，硬塞会取不到主题）；
+    //     ④ 两套面板的封面改按导出尺寸重新拼地址（1080 / 1600），此前用的是列表缩略图
+    //        （420 宽），1080 宽的成品等于放大糊图。
+    versionCode = 4080
+    versionName = "1.7.14"
 
     vectorDrawables {
       useSupportLibrary = true
