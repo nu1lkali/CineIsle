@@ -583,6 +583,16 @@ private fun CineActionMenu(
               )
             }
           }
+          // 生成卡片：分享向动作，跟「播放」同组放在最上面。
+          // ⚠️ 不要挪回维护组（识别 / 刮削 / 刷新）：菜单限高 64% 屏高且可滚动，
+          //    排到第 12 项时首屏根本看不到，用户会以为没有这个入口（已经在真机上被这样反馈过）。
+          if (isPlayable) {
+            CineSheetActionRow(
+              icon = Icons.Filled.Share,
+              label = stringResource(R.string.cine_action_generate_card),
+              onClick = { onOpenPage(CineActionPage.CARD) },
+            )
+          }
           // 详情页里「详情」项点下去只会回到自己，那不画它
           if (!fromDetail) {
             CineSheetActionRow(
@@ -706,12 +716,6 @@ private fun CineActionMenu(
               icon = Icons.Filled.Autorenew,
               label = stringResource(R.string.cine_action_refresh_metadata),
               onClick = { onOpenPage(CineActionPage.REFRESH) },
-            )
-            // 生成卡片：把这条片子做成一张可保存的图（详情页「更多」与媒体库长按共用这一项）
-            CineSheetActionRow(
-              icon = Icons.Filled.Share,
-              label = stringResource(R.string.cine_action_generate_card),
-              onClick = { onOpenPage(CineActionPage.CARD) },
             )
           }
           CineSheetActionRow(

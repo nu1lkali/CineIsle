@@ -5200,7 +5200,9 @@ android {
     //     胶片 / 杂志 / 极简 / 终端 / 黑胶 / 竖屏 / 拼贴 / 榜单 / 拍立得），版式由
     //     `CineCardRenderer` 直接画进 Bitmap（预览即成品，导出不随屏幕密度变）。面板带封面
     //     模糊开关；入口挂在详情页「更多」与媒体库长按共用的动作面板里。
-    versionCode = 4078
+    //     versionCode 4079：同版本重建 —— 入口从维护组（首屏外，需滚动）上移到「播放」组，
+    //     4078 那个包未发布，直接作废。
+    versionCode = 4079
     versionName = "1.7.13"
 
     vectorDrawables {
