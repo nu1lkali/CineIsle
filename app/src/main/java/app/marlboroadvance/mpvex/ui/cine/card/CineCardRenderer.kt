@@ -129,6 +129,12 @@ internal data class CineCardContent(
   val blurCover: Boolean,
   val labels: CineCardLabels,
   val brand: String,
+  /**
+   * 番号 / 编号（`GVH-892` 这类）。从标题前缀里抽出来，**从标题里删掉**，
+   * 版式可以把它单独当大字排 —— 否则标题第一行永远是那串编号，等于浪费一行。
+   * 非此类条目为 null，版式按「没有就不画」处理。
+   */
+  val code: String? = null,
 ) {
   /** `2023 · 剧情 / 冒险 · 1 小时 47 分`（缺项自动消失） */
   val meta: String
@@ -174,9 +180,11 @@ internal fun buildCardContent(
     .firstOrNull { !it.Name.isNullOrBlank() }
     ?.Name
   val isEpisode = item.Type.equals("Episode", ignoreCase = true)
+  val (code, title) = splitCode(media.wideTitle)
 
   return CineCardContent(
-    title = media.wideTitle,
+    title = title,
+    code = code,
     kicker = if (isEpisode) media.episodeTag else media.typeLabel,
     series = if (isEpisode) item.SeriesName?.takeUnless { it.isBlank() } else null,
     year = item.ProductionYear?.toString(),
@@ -197,6 +205,28 @@ internal fun buildCardContent(
 
 /** 卡片上的产品署名。写成常量而不是 string 资源：它是标识，不参与本地化 */
 private const val CARD_BRAND = "CINEISLE"
+
+/**
+ * 标题前缀里的番号：`GVH-892` / `abp123` / `SSIS 001`。
+ *
+ * 只认**行首**且后面紧跟空白或结束，避免把 `Blade Runner 2049` 这类正常片名当编号。
+ */
+private val CODE_PATTERN = Regex("""^([A-Za-z]{2,6})[\s\-_]?(\d{2,5})(?=$|[\s\-_：:·，,】\[])""")
+
+/**
+ * 拆出番号与正文标题。
+ *
+ * @return 编号（统一成「字母-数字」大写形式）与去掉编号后的标题；抽不到时编号为 null、
+ *   标题原样返回。正文只剩空串时退回原标题 —— 有些条目的标题就是一个编号。
+ */
+private fun splitCode(raw: String): Pair<String?, String> {
+  val match = CODE_PATTERN.find(raw.trim()) ?: return null to raw
+  val code = "${match.groupValues[1].uppercase()}-${match.groupValues[2]}"
+  val rest = raw.trim()
+    .substring(match.range.last + 1)
+    .trimStart(' ', '-', '_', '：', ':', '·', '，', ',', '【', '[')
+  return code to rest.ifBlank { raw }
+}
 
 /** `1 小时 47 分` / `47 分钟`；取不到时长返回 null */
 private fun runtimeLabel(ticks: Long?): String? {
@@ -252,7 +282,7 @@ private fun Canvas.drawPosterCard(w: Int, h: Int, c: CineCardContent, accent: In
   drawColor(INK_DEEP)
   val art = c.cover ?: c.backdrop
   if (art != null) {
-    drawCover(art, RectF(0f, 0f, fw, fh))
+    drawCoverSlot(art, RectF(0f, 0f, fw, fh), 0f, accent)
   } else {
     vGradient(0f, fh, darken(accent, 0.5f), INK_DEEP)
   }
@@ -268,29 +298,29 @@ private fun Canvas.drawPosterCard(w: Int, h: Int, c: CineCardContent, accent: In
     drawText(it.uppercase(), fw - pad, 88f + 38f, badgePaint)
   }
 
-  val titlePaint = textPaint(102f, WHITE, SANS_BOLD)
   val metaPaint = textPaint(36f, argb(0.86f, Color.WHITE), SANS_MEDIUM, 0.05f)
   val dirPaint = textPaint(30f, argb(0.62f, Color.WHITE), SANS_NORMAL, 0.04f)
-  val titleGap = titlePaint.textSize * 1.18f
   val metaGap = metaPaint.textSize * 1.26f
   val contentW = fw - pad * 2
-  val titleLines = wrapLines(c.title, titlePaint, contentW, 2)
+  val title = fitTitle(c.title, POSTER_TITLE, contentW, gapFactor = 1.18f)
   val metaLines = wrapLines(c.metaOrKicker, metaPaint, contentW, 2)
 
   val brandBaseline = fh - 84f
-  // 从下往上：品牌行 → 导演 → meta → 标题
+  // 从下往上：品牌行 → 导演 → meta → 标题 →（有番号时）番号行
   var cursor = brandBaseline - 56f
   val directorBaseline = c.director?.let { cursor.also { cursor -= 48f } }
   val metaLast = cursor
   val metaFirst = metaLast - (metaLines.size - 1) * metaGap
   val titleLast = metaFirst - 66f
-  val titleFirst = titleLast - (titleLines.size - 1) * titleGap
+  val titleFirst = titleLast - title.drop
+  val codeBaseline = titleFirst - title.size * 0.98f - 34f
 
   // 演员头像：海报上半部本来就是空的，正好站一排人。放不下就整排不画，
   // 免得压在标题上面
   if (c.cast.isNotEmpty()) {
     val blockH = 96f * (1f + 0.27f * 2f)
-    val castTop = titleFirst - 132f - blockH
+    val ceiling = if (c.code != null) codeBaseline - 30f else titleFirst - 60f
+    val castTop = ceiling - blockH
     if (castTop > 240f) {
       drawCastRow(
         c.cast, pad, castTop, 96f, 24f, contentW, 5,
@@ -299,8 +329,14 @@ private fun Canvas.drawPosterCard(w: Int, h: Int, c: CineCardContent, accent: In
     }
   }
 
-  drawRect(pad, titleFirst - 104f, pad + 96f, titleFirst - 96f, fill(accent))
-  drawLines(titleLines, pad, titleFirst, titleGap, titlePaint)
+  // 番号单独一行（参考图的做法）：它是这张卡最硬的识别特征，塞在标题里等于白占一行
+  c.code?.let {
+    val codePaint = textPaint(title.size * 0.46f, accent, SANS_BOLD, 0.12f)
+    drawText(it, pad, codeBaseline, codePaint)
+    drawRect(pad, titleFirst - title.size * 0.92f, pad + 96f, titleFirst - title.size * 0.92f + 8f, fill(accent))
+  } ?: drawRect(pad, titleFirst - title.size * 0.92f, pad + 96f, titleFirst - title.size * 0.92f + 8f, fill(accent))
+
+  drawTitle(title, pad, titleFirst)
   drawLines(metaLines, pad, metaFirst, metaGap, metaPaint)
   directorBaseline?.let { baseline ->
     drawText(
@@ -337,19 +373,20 @@ private fun Canvas.drawTicketCard(w: Int, h: Int, c: CineCardContent, accent: In
   val contentRight = stubX - pad
   val contentW = contentRight - pad
   drawText(c.kicker.uppercase(), pad, 150f, textPaint(28f, argb(0.62f, INK), SANS_MEDIUM, 0.24f))
-  c.badge?.let {
+  (c.code ?: c.badge)?.let {
     val paint = textPaint(28f, darken(accent, 0.7f), SANS_MEDIUM, 0.16f)
     paint.textAlign = Paint.Align.RIGHT
     drawText(it, contentRight, 150f, paint)
   }
 
-  val titlePaint = textPaint(118f, INK, SERIF_BOLD)
-  val titleGap = titlePaint.textSize * 1.2f
-  val titleLines = wrapLines(c.title, titlePaint, contentW, 2)
-  drawLines(titleLines, pad, 300f, titleGap, titlePaint)
+  val title = fitTitle(
+    c.title, TICKET_TITLE, contentW,
+    typeface = SERIF_BOLD, color = INK, gapFactor = 1.2f,
+  )
+  drawTitle(title, pad, 300f, SERIF_BOLD, INK)
 
   // 标题块下沿 → 剧名（有才画）→ 演员头像 → 撕口虚线，位置随行数走，不写死
-  var baseline = 300f + (titleLines.size - 1) * titleGap + 40f
+  var baseline = 300f + title.drop + 40f
   c.series?.let {
     baseline = drawParagraph(
       it, pad, baseline, contentW, textPaint(30f, argb(0.55f, INK), SERIF_ITALIC), 1,
@@ -401,11 +438,9 @@ private fun Canvas.drawTicketCard(w: Int, h: Int, c: CineCardContent, accent: In
 
   // 存根：小封面 + 条码 + 品牌
   val thumb = RectF(stubX + 64f, 96f, fw - 64f, 96f + 440f)
+  drawCoverSlot(c.cover, thumb, 10f, accent)
   if (c.cover != null) {
-    drawArt(c.cover, thumb, 10f, accent)
     drawRoundRect(thumb, 10f, 10f, stroke(argb(0.18f, INK), 3f))
-  } else {
-    drawArt(null, thumb, 10f, accent)
   }
   drawBarcode(RectF(stubX + 64f, fh - 250f, fw - 64f, fh - 150f), c.title, argb(0.72f, INK))
   val centerPaint = textPaint(26f, argb(0.55f, INK), SANS_MEDIUM, 0.3f)
@@ -433,7 +468,8 @@ private fun Canvas.drawGlassCard(w: Int, h: Int, c: CineCardContent, accent: Int
   vGradient(fh * 0.42f, fh, Color.TRANSPARENT, argb(0.46f, Color.BLACK))
 
   val pad = 64f
-  drawText(c.kicker.uppercase(), pad, 118f, textPaint(26f, argb(0.82f, Color.WHITE), SANS_MEDIUM, 0.26f))
+  val topLine = listOfNotNull(c.code, c.kicker.takeUnless { it.isBlank() }).joinToString("  ·  ")
+  drawText(topLine.uppercase(), pad, 118f, textPaint(26f, argb(0.82f, Color.WHITE), SANS_MEDIUM, 0.26f))
   val brandTop = textPaint(26f, argb(0.82f, Color.WHITE), SANS_MEDIUM, 0.26f)
   brandTop.textAlign = Paint.Align.RIGHT
   drawText(c.brand, fw - pad, 118f, brandTop)
@@ -445,18 +481,16 @@ private fun Canvas.drawGlassCard(w: Int, h: Int, c: CineCardContent, accent: Int
   drawLine(panel.left + 40f, panel.top + 1.5f, panel.right - 40f, panel.top + 1.5f, stroke(argb(0.55f, Color.WHITE), 2f))
 
   val thumb = RectF(panel.left + 44f, panel.top + 44f, panel.left + 344f, panel.top + 474f)
-  drawArt(c.cover, thumb, 26f, accent)
+  drawCoverSlot(c.cover, thumb, 26f, accent)
   drawRoundRect(thumb, 26f, 26f, stroke(argb(0.28f, Color.WHITE), 2f))
 
   val textX = thumb.right + 44f
   val textW = panel.right - 44f - textX
-  val titlePaint = textPaint(62f, WHITE, SANS_BOLD)
-  val titleGap = titlePaint.textSize * 1.2f
-  val titleLines = wrapLines(c.title, titlePaint, textW, 2)
-  val titleFirst = panel.top + 44f + titlePaint.textSize * 0.95f
-  drawLines(titleLines, textX, titleFirst, titleGap, titlePaint)
+  val title = fitTitle(c.title, GLASS_TITLE, textW, gapFactor = 1.2f)
+  val titleFirst = panel.top + 44f + title.size * 0.95f
+  drawTitle(title, textX, titleFirst)
 
-  val metaTop = titleFirst + titleLines.size * titleGap + 6f
+  val metaTop = titleFirst + title.drop + title.size * 1.2f + 6f
   val metaPaint = textPaint(30f, argb(0.82f, Color.WHITE), SANS_MEDIUM, 0.04f)
   val metaLines = wrapLines(c.meta, metaPaint, textW, 2)
   drawLines(metaLines, textX, metaTop, metaPaint.textSize * 1.26f, metaPaint)
@@ -492,6 +526,7 @@ private fun Canvas.drawGlassCard(w: Int, h: Int, c: CineCardContent, accent: Int
     c.rating?.let { "★ $it" },
     c.year,
     c.runtime,
+    c.genres,
   ).joinToString("  ·  ")
   if (pillText.isNotBlank()) {
     val pillPaint = textPaint(28f, argb(0.92f, Color.WHITE), SANS_MEDIUM, 0.04f)
@@ -521,17 +556,25 @@ private fun Canvas.drawMidnightCard(w: Int, h: Int, c: CineCardContent, accent: 
   // 否则「两行标题 + 一排头像」会顶到香槟细线
   val coverW = 420f
   val cover = RectF(fw / 2f - coverW / 2f, 178f, fw / 2f + coverW / 2f, 178f + coverW * 1.5f)
-  drawArt(c.cover, cover, 0f, accent)
+  drawCoverSlot(c.cover, cover, 0f, accent)
   drawRect(cover, stroke(argb(0.26f, Color.WHITE), 2f))
 
-  val titlePaint = textPaint(64f, WHITE, SERIF_BOLD)
-  titlePaint.textAlign = Paint.Align.CENTER
-  val titleGap = titlePaint.textSize * 1.22f
-  val titleLines = wrapLines(c.title, titlePaint, fw - 200f, 2)
-  val titleFirst = cover.bottom + 88f
-  drawLines(titleLines, fw / 2f, titleFirst, titleGap, titlePaint)
+  // 番号：参考图的「鎏金大字」就在这个位置，比把它塞进标题里显眼得多
+  var titleFirst = cover.bottom + 88f
+  c.code?.let {
+    val codePaint = textPaint(52f, accent, SANS_BOLD, 0.16f)
+    codePaint.textAlign = Paint.Align.CENTER
+    drawText(it, fw / 2f, titleFirst - 26f, codePaint)
+    titleFirst += 58f
+  }
 
-  val metaTop = titleFirst + titleLines.size * titleGap + 4f
+  val title = fitTitle(
+    c.title, MIDNIGHT_TITLE, fw - 200f,
+    typeface = SERIF_BOLD, color = WHITE, gapFactor = 1.22f,
+  )
+  drawTitle(title, fw / 2f, titleFirst, SERIF_BOLD, WHITE, align = Paint.Align.CENTER)
+
+  val metaTop = titleFirst + title.drop + title.size * 1.22f + 4f
   val metaPaint = textPaint(28f, argb(0.60f, Color.WHITE), SANS_MEDIUM, 0.20f)
   metaPaint.textAlign = Paint.Align.CENTER
   drawParagraph(c.meta, fw / 2f, metaTop, fw - 240f, metaPaint, 1)
@@ -549,19 +592,17 @@ private fun Canvas.drawMidnightCard(w: Int, h: Int, c: CineCardContent, accent: 
   val ruleY = fh - 232f
   drawRect(fw / 2f - 60f, ruleY, fw / 2f + 60f, ruleY + 1.5f, fill(argb(0.34f, accent)))
 
-  c.stars?.let { score ->
-    val starSize = 34f
-    val rowW = starSize * 1.12f * 5f
-    drawStars(fw / 2f - rowW / 2f, fh - 158f, score, starSize, accent, argb(0.24f, Color.WHITE))
-    c.rating?.let {
-      val paint = textPaint(34f, argb(0.86f, Color.WHITE), SANS_MEDIUM, 0.06f)
+  if (c.stars != null || c.rating != null) {
+    drawRatingRow(
+      c.stars, c.rating, fw / 2f, fh - 150f, 34f,
+      accent, argb(0.24f, Color.WHITE), argb(0.86f, Color.WHITE), Paint.Align.CENTER,
+    )
+  } else {
+    c.year?.let {
+      val paint = textPaint(34f, argb(0.7f, Color.WHITE), SANS_MEDIUM, 0.2f)
       paint.textAlign = Paint.Align.CENTER
-      drawText("$it / 10", fw / 2f, fh - 96f, paint)
+      drawText(it, fw / 2f, fh - 110f, paint)
     }
-  } ?: c.year?.let {
-    val paint = textPaint(34f, argb(0.7f, Color.WHITE), SANS_MEDIUM, 0.2f)
-    paint.textAlign = Paint.Align.CENTER
-    drawText(it, fw / 2f, fh - 110f, paint)
   }
 }
 
@@ -578,19 +619,28 @@ private fun Canvas.drawPaperCard(w: Int, h: Int, c: CineCardContent, accent: Int
   drawText(c.brand, fw - pad, 112f, brandPaint)
   drawRect(pad, 144f, fw - pad, 146f, fill(argb(0.30f, INK)))
 
-  val titlePaint = textPaint(92f, INK, SERIF_BOLD)
-  val titleGap = titlePaint.textSize * 1.18f
-  val titleLines = wrapLines(c.title, titlePaint, fw - pad * 2, 2)
-  drawLines(titleLines, pad, 300f, titleGap, titlePaint)
+  val title = fitTitle(
+    c.title, PAPER_TITLE, fw - pad * 2,
+    typeface = SERIF_BOLD, color = INK, gapFactor = 1.18f,
+  )
+  drawTitle(title, pad, 300f, SERIF_BOLD, INK)
 
-  val seriesTop = 300f + titleLines.size * titleGap + 4f
+  val seriesTop = 300f + title.drop + title.size * 1.18f + 4f
   c.series?.let {
     drawParagraph(it, pad, seriesTop, fw - pad * 2, textPaint(30f, argb(0.52f, INK), SERIF_ITALIC), 1)
   }
 
   val cover = RectF(pad, 500f, pad + 400f, 1140f)
-  drawArt(c.cover, cover, 0f, accent)
+  drawCoverSlot(c.cover, cover, 0f, accent)
   drawRect(cover, stroke(argb(0.22f, INK), 2f))
+  // 番号压一枚印章在封面下沿（参考图「素箋」就是这么处理编号的）
+  c.code?.let {
+    val stampPaint = textPaint(28f, WHITE, SANS_MEDIUM, 0.10f)
+    val stampW = stampPaint.measureText(it) + 40f
+    val stamp = RectF(cover.right - stampW - 18f, cover.bottom - 58f, cover.right - 18f, cover.bottom - 6f)
+    drawRect(stamp, fill(darken(accent, 0.78f)))
+    drawText(it, stamp.left + 20f, stamp.top + 36f, stampPaint)
+  }
 
   val rows = listOfNotNull(
     c.year?.let { c.labels.year to it },
@@ -644,9 +694,10 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
   val fh = h.toFloat()
   val pad = 72f
 
-  val titlePaint = textPaint(124f, INK, SANS_BLACK)
-  val titleGap = titlePaint.textSize * 1.04f
-  val titleLines = wrapLines(c.title.uppercase(), titlePaint, fw - pad * 2, 2)
+  val title = fitTitle(
+    c.title, BOLD_TITLE, fw - pad * 2,
+    typeface = SANS_BLACK, color = INK, gapFactor = 1.04f, transform = { it.uppercase() },
+  )
   val metaPaint = textPaint(32f, argb(0.72f, INK), SANS_MEDIUM, 0.02f)
   val creditPaint = textPaint(26f, argb(0.58f, INK), SANS_MEDIUM, 0.06f)
   val credits = listOfNotNull(
@@ -659,13 +710,14 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
   val creditFirst = creditLast - (credits.size - 1).coerceAtLeast(0) * 40f
   val metaBaseline = creditFirst - 56f
   val titleLast = metaBaseline - 76f
-  val titleFirst = titleLast - (titleLines.size - 1) * titleGap
-  // 接缝必须落在「标题字顶」之上：124px 的 cap 高约 109，只留 96 时
-  // 两行标题的上一行会探到图上（深色字压深色图，等于糊掉）
-  val split = min(fh * 0.62f, titleFirst - 140f)
+  val titleFirst = titleLast - title.drop
+  // 番号单独占一行（参考图「撞色」的大号编号）；没有番号时不留空
+  val codeTop = if (c.code != null) title.size * 0.72f else 0f
+  // 接缝必须落在「编号/标题字顶」之上：否则深色字会探到图上，等于糊掉
+  val split = min(fh * 0.62f, titleFirst - codeTop - 140f)
 
   drawColor(BOLD_DARK)
-  drawArt(c.cover ?: c.backdrop, RectF(0f, 0f, fw, split), 0f, accent)
+  drawCoverSlot(c.cover ?: c.backdrop, RectF(0f, 0f, fw, split), 0f, accent)
   // 图与色带的接缝压一道暗：标题第一行贴着接缝，不压会糊在图上
   vGradient(split - 180f, split, Color.TRANSPARENT, argb(0.92f, BOLD_DARK))
   drawRect(0f, split, fw, fh, fill(accent))
@@ -678,7 +730,12 @@ private fun Canvas.drawBoldCard(w: Int, h: Int, c: CineCardContent, accent: Int)
     drawText(it.uppercase(), fw - pad, 108f, paint)
   }
 
-  drawLines(titleLines, pad, titleFirst, titleGap, titlePaint)
+  c.code?.let {
+    val codePaint = textPaint(title.size * 0.78f, darken(accent, 0.55f), SANS_BLACK, 0.02f)
+    drawText(it, pad, split + title.size * 0.72f + 20f, codePaint)
+  }
+
+  drawTitle(title, pad, titleFirst, SANS_BLACK, INK)
   drawParagraph(c.meta, pad, metaBaseline, fw - pad * 2 - 300f, metaPaint, 1)
   credits.forEachIndexed { index, line ->
     drawText(
@@ -725,23 +782,29 @@ private fun Canvas.drawBrutalCard(w: Int, h: Int, c: CineCardContent, accent: In
   val barH = 96f
   drawRect(RectF(panel.left, panel.top, panel.right, panel.top + barH), fill(INK))
   val barText = textPaint(26f, WHITE, MONO, 0.18f)
-  drawText(ellipsize(c.kicker.uppercase(), barText, panel.width() * 0.6f), panel.left + 36f, panel.top + 62f, barText)
+  drawText(
+    ellipsize((c.code ?: c.kicker).uppercase(), barText, panel.width() * 0.5f),
+    panel.left + 36f,
+    panel.top + 62f,
+    barText,
+  )
   val barBrand = textPaint(26f, BRUTAL_ACID, MONO, 0.18f)
   barBrand.textAlign = Paint.Align.RIGHT
   drawText(c.brand, panel.right - 36f, panel.top + 62f, barBrand)
 
   val photo = RectF(panel.left + 40f, panel.top + barH + 40f, panel.right - 40f, panel.top + barH + 40f + 500f)
   drawRect(RectF(photo.left + 14f, photo.top + 14f, photo.right + 14f, photo.bottom + 14f), fill(INK))
-  drawArt(c.cover, photo, 0f, accent)
+  drawCoverSlot(c.cover, photo, 0f, accent)
   drawRect(photo, stroke(INK, 6f))
 
-  val titlePaint = textPaint(80f, INK, SANS_BLACK)
-  val titleGap = titlePaint.textSize * 1.08f
-  val titleLines = wrapLines(c.title, titlePaint, panel.width() - 80f, 2)
+  val title = fitTitle(
+    c.title, BRUTAL_TITLE, panel.width() - 80f,
+    typeface = SANS_BLACK, color = INK, gapFactor = 1.08f,
+  )
   val titleFirst = photo.bottom + 92f
-  drawLines(titleLines, panel.left + 40f, titleFirst, titleGap, titlePaint)
+  drawTitle(title, panel.left + 40f, titleFirst, SANS_BLACK, INK)
 
-  val metaTop = titleFirst + titleLines.size * titleGap + 8f
+  val metaTop = titleFirst + title.drop + title.size * 1.08f + 8f
   val metaPaint = textPaint(26f, argb(0.62f, INK), MONO, 0.10f)
   drawParagraph(c.metaOrKicker, panel.left + 40f, metaTop, panel.width() - 80f, metaPaint, 1)
 
@@ -758,11 +821,17 @@ private fun Canvas.drawBrutalCard(w: Int, h: Int, c: CineCardContent, accent: In
     drawText(chipText, chip.left + 24f, chip.top + 46f, chipPaint)
   }
 
+  // 类型标签：粗野风的方框贴纸（参考图里唯一用硬边框的标签）
+  val tagH = drawTagPills(
+    splitTags(c.genres), panel.left + 40f, chipTop + 66f + 16f, panel.width() - 80f,
+    26f, INK, BRUTAL_PANEL, INK,
+  )
+
   // 演员：荧光块下方那一段空白，粗野风里就该这么用。
   // ⚠️ 两行标题时 meta/荧光块整体下移，这里就没地方了 —— 放不下就整排不画，
   //    绝不和底部的「导演 / 条码」挤在同一行
   val castBlockH = 92f * (1f + 0.27f * 2f)
-  val castTop = chipTop + 66f + 18f
+  val castTop = chipTop + 66f + 18f + (if (tagH > 0f) tagH + 14f else 0f)
   if (c.cast.isNotEmpty() && castTop + castBlockH <= panel.bottom - 96f) {
     drawCastRow(
       c.cast, panel.left + 40f, castTop, 92f, 20f, panel.width() - 80f, 5,
@@ -803,25 +872,23 @@ private fun Canvas.drawWindowCard(w: Int, h: Int, c: CineCardContent, accent: In
   val namePaint = textPaint(22f, argb(0.62f, Color.WHITE), MONO, 0.02f)
   namePaint.textAlign = Paint.Align.CENTER
   drawText(
-    ellipsize(c.title.lowercase() + ".mkv", namePaint, win.width() * 0.5f),
+    ellipsize((c.code ?: c.title).lowercase() + ".mkv", namePaint, win.width() * 0.5f),
     win.centerX(),
     win.top + 45f,
     namePaint,
   )
 
   val cover = RectF(win.left + 48f, win.top + barH + 48f, win.left + 48f + 400f, win.top + barH + 48f + 560f)
-  drawArt(c.cover, cover, 12f, accent)
+  drawCoverSlot(c.cover, cover, 12f, accent)
   drawRoundRect(cover, 12f, 12f, stroke(argb(0.14f, Color.WHITE), 2f))
 
   val textX = cover.right + 48f
   val textW = win.right - 48f - textX
-  val titlePaint = textPaint(56f, WHITE, SANS_BOLD)
-  val titleGap = titlePaint.textSize * 1.2f
-  val titleLines = wrapLines(c.title, titlePaint, textW, 2)
+  val title = fitTitle(c.title, WINDOW_TITLE, textW, gapFactor = 1.2f)
   val titleFirst = win.top + barH + 128f
-  drawLines(titleLines, textX, titleFirst, titleGap, titlePaint)
+  drawTitle(title, textX, titleFirst)
 
-  val metaTop = titleFirst + titleLines.size * titleGap + 6f
+  val metaTop = titleFirst + title.drop + title.size * 1.2f + 6f
   drawParagraph(c.meta, textX, metaTop, textW, textPaint(28f, argb(0.66f, Color.WHITE), SANS_MEDIUM, 0.04f), 1)
 
   val ruleY = metaTop + 52f
@@ -922,24 +989,32 @@ private fun Canvas.drawTweetCard(
   )
 
   val handlePaint = textPaint(26f, muted, SANS_NORMAL, 0.02f)
-  drawText("@cineisle", nameX, inner + 88f, handlePaint)
+  val handle = listOfNotNull(
+    c.code?.let { "@" + it.lowercase() },
+    c.studio,
+    c.kicker.takeUnless { it.isBlank() },
+  ).joinToString("  ·  ")
+  drawText(ellipsize(handle, handlePaint, box.width() - 220f), nameX, inner + 88f, handlePaint)
 
-  // 右上角三点：不画平台标志，避免借用他人商标
-  val dotPaint = fill(muted)
-  repeat(3) { index ->
-    drawCircle(box.right - 48f, inner + 26f + index * 13f, 4.2f, dotPaint)
-  }
+  // 右上角：星级 + 分数（参考图的推文卡把评分放在这里，比三个装饰点有用）
+  drawRatingRow(
+    c.stars, c.rating, box.right - 48f, inner + 56f, 26f,
+    accent, if (dark) argb(0.28f, Color.WHITE) else argb(0.20f, INK),
+    if (dark) argb(0.86f, Color.WHITE) else argb(0.72f, INK),
+    Paint.Align.RIGHT,
+  )
 
-  val bodyPaint = textPaint(38f, text, SANS_NORMAL)
-  val bodyGap = bodyPaint.textSize * 1.34f
-  val bodyLines = wrapLines(c.title, bodyPaint, box.width() - 80f, 2)
+  val body = fitTitle(
+    c.title, TWEET_TITLE, box.width() - 80f,
+    typeface = SANS_NORMAL, color = text, gapFactor = 1.34f,
+  )
   val bodyFirst = inner + 200f
-  drawLines(bodyLines, inner, bodyFirst, bodyGap, bodyPaint)
-  val bodyBottom = bodyFirst + (bodyLines.size - 1) * bodyGap
+  drawTitle(body, inner, bodyFirst, SANS_NORMAL, text)
 
-  val tagPaint = textPaint(34f, accent, SANS_MEDIUM, 0f)
-  val tagY = bodyBottom + 64f
-  drawText(ellipsize(c.metaOrKicker, tagPaint, box.width() - 80f), inner, tagY, tagPaint)
+  val tagText = splitTags(c.genres).take(4).joinToString("  ") { "#$it" }.ifBlank { c.metaOrKicker }
+  val tagPaint = textPaint(32f, accent, SANS_MEDIUM, 0f)
+  val tagY = bodyFirst + body.drop + body.size * 1.34f + 12f
+  drawText(ellipsize(tagText, tagPaint, box.width() - 80f), inner, tagY, tagPaint)
 
   // 主演：头像排在正文与配图之间，不写名字（动态卡的正文就是标题本身，名字会抢戏）
   val castUsed = drawCastRow(
@@ -949,9 +1024,12 @@ private fun Canvas.drawTweetCard(
     false,
   )
 
+  // 图位收成近方形：竖版封面按 contain 摆进去能占到约 2/3 宽，
+  // 若沿用整宽横条，封面就只剩中间窄窄一条，等于又回到「看不清封面」的老问题
   val artTop = if (castUsed > 0f) tagY + 52f + castUsed + 14f else tagY + 40f
-  val art = RectF(inner, artTop, box.right - 40f, artTop + 470f)
-  drawArt(c.cover ?: c.backdrop, art, 20f, accent)
+  val artW = min(box.width() - 80f, 470f)
+  val art = RectF(inner, artTop, inner + artW, artTop + 470f)
+  drawCoverSlot(c.cover ?: c.backdrop, art, 20f, accent)
 
   val ruleY = art.bottom + 36f
   drawRect(inner, ruleY, box.right - 40f, ruleY + 1.5f, fill(line))
@@ -1000,6 +1078,23 @@ private val TWEET_DARK_TEXT = 0xFFE7E9EA.toInt()
 private val TWEET_DARK_MUTED = 0xFF8B98A5.toInt()
 private val TWEET_DARK_LINE = 0xFF2F3336.toInt()
 private val FALLBACK_ACCENT = 0xFFC8A464.toInt()
+
+/**
+ * 各版式的标题字号阶梯（**必须从大到小**）。
+ *
+ * 第一档是「理想字号」，后面每档约 -8%：长标题先靠缩字容下，
+ * 缩到最小还放不下才交给省略号。阶梯留 4 档是实测出来的 ——
+ * 再细分，用户也看不出 2% 的差别，只是多测几次字宽。
+ */
+private val POSTER_TITLE = floatArrayOf(102f, 94f, 86f, 78f)
+private val TICKET_TITLE = floatArrayOf(118f, 108f, 98f, 88f)
+private val GLASS_TITLE = floatArrayOf(62f, 56f, 50f, 46f)
+private val MIDNIGHT_TITLE = floatArrayOf(64f, 58f, 52f, 46f)
+private val PAPER_TITLE = floatArrayOf(92f, 84f, 76f, 68f)
+private val BOLD_TITLE = floatArrayOf(124f, 112f, 100f, 90f)
+private val BRUTAL_TITLE = floatArrayOf(80f, 72f, 64f, 58f)
+private val WINDOW_TITLE = floatArrayOf(56f, 51f, 46f, 42f)
+private val TWEET_TITLE = floatArrayOf(38f, 34f, 31f, 28f)
 
 private val SANS_NORMAL = Typeface.create("sans-serif", Typeface.NORMAL)
 private val SANS_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1103,6 +1198,179 @@ private fun Canvas.clipRound(dst: RectF, radius: Float, block: () -> Unit) {
   clipPath(Path().apply { addRoundRect(dst, radius, radius, Path.Direction.CW) })
   block()
   restore()
+}
+
+/**
+ * 封面槽：**整张封面必须看得见** —— 这是「生成卡片」的第一眼。
+ *
+ * 只做等比裁切铺满（[drawCover]）时，一个 2:3 的竖版海报塞进 16:10 的横条里，
+ * 上下会被切掉 60%，用户看到的就是一条糊掉的花边，认不出是哪部片。
+ *
+ * 所以分两档：
+ * - 槽比例与图比例接近（±20% 内）→ 直接裁切铺满，视野损失可以忽略，画面最干净；
+ * - 差得多 → 槽位刷一层淡淡的强调色，**整张**封面按 contain 居中摆上去，
+ *   四周露出卡面底色（像把一张海报贴在卡上）。不做「虚化 + 重压暗」：
+ *   实测那会变成两条黑杠，比裁掉封面还难看。
+ */
+private fun Canvas.drawCoverSlot(src: Bitmap?, dst: RectF, radius: Float, accent: Int) {
+  if (dst.width() <= 0f || dst.height() <= 0f) return
+  if (src == null) {
+    drawArt(null, dst, radius, accent)
+    return
+  }
+  val srcAspect = src.width.toFloat() / src.height
+  val dstAspect = dst.width() / dst.height()
+  val close = srcAspect >= dstAspect * 0.80f && srcAspect <= dstAspect * 1.22f
+  clipRound(dst, radius) {
+    if (close) {
+      drawCover(src, dst)
+    } else {
+      // 横槽放竖海报时，不要铺「虚化 + 重压暗」——实测出来就是两条黑杠，
+      // 比裁掉封面还难看。改成给槽位刷一层淡淡的强调色，把整张封面摆在中间，
+      // 四周露出卡面底色，像把一张海报贴在卡上（参考图推文 / 粗野的做法）。
+      drawRect(dst, fill(argb(0.10f, accent)))
+      val scale = min(dst.width() / src.width, dst.height() / src.height)
+      val dw = src.width * scale
+      val dh = src.height * scale
+      val left = dst.centerX() - dw / 2f
+      val top = dst.centerY() - dh / 2f
+      drawBitmap(src, null, RectF(left, top, left + dw, top + dh), imagePaint())
+      drawRoundRect(
+        RectF(left, top, left + dw, top + dh), 12f, 12f,
+        stroke(argb(0.22f, darken(accent, 0.4f)), 2f),
+      )
+    }
+  }
+}
+
+/** 标题排版结果：最终字号 + 断好的行 + 行距 */
+private class CardTitle(val size: Float, val lines: List<String>, val gap: Float) {
+  /** 首行基线到末行基线的距离（单行为 0） */
+  val drop: Float get() = (lines.size - 1).coerceAtLeast(0) * gap
+}
+
+/**
+ * 长标题的优雅退让：**先缩字号，缩到底再省略号**。
+ *
+ * 为什么不是直接「2 行 + 省略号」：`【FANZA限定】ボクだけが知っている同級生の…` 这种
+ * 标题砍在第二行，用户看到的是半句话，等于没标题。先按 -8% 一档往下试，
+ * 通常缩一到两档就能整句放下（版式也还撑得住），实在放不下才截断。
+ *
+ * [sizes] 必须**从大到小**；[maxLines] 固定 2（三行标题会把下方的信息区挤爆）。
+ */
+private fun fitTitle(
+  text: String,
+  sizes: FloatArray,
+  maxWidth: Float,
+  maxLines: Int = 2,
+  typeface: Typeface = SANS_BOLD,
+  color: Int = WHITE,
+  letterSpacing: Float = 0f,
+  gapFactor: Float = 1.2f,
+  transform: (String) -> String = { it },
+): CardTitle {
+  val source = transform(text)
+  var fallback: CardTitle? = null
+  sizes.forEach { size ->
+    val paint = textPaint(size, color, typeface, letterSpacing)
+    val (lines, overflow) = wrapMeasured(source, paint, maxWidth, maxLines)
+    val title = CardTitle(size, lines, size * gapFactor)
+    if (!overflow) return title
+    fallback = title
+  }
+  return fallback ?: CardTitle(sizes.last(), emptyList(), sizes.last() * gapFactor)
+}
+
+/** 按 [CardTitle] 排版落笔（字号从 title.size 取，别再自己造一支 paint） */
+private fun Canvas.drawTitle(
+  title: CardTitle,
+  x: Float,
+  firstBaseline: Float,
+  typeface: Typeface = SANS_BOLD,
+  color: Int = WHITE,
+  letterSpacing: Float = 0f,
+  align: Paint.Align = Paint.Align.LEFT,
+) {
+  val paint = textPaint(title.size, color, typeface, letterSpacing)
+  paint.textAlign = align
+  drawLines(title.lines, x, firstBaseline, title.gap, paint)
+}
+
+/** `剧情 / 冒险 / 悬疑` → 三颗胶囊的文案 */
+private fun splitTags(genres: String?): List<String> = genres
+  ?.split('/', '·', ',', '，')
+  ?.map { it.trim() }
+  ?.filter { it.isNotEmpty() }
+  .orEmpty()
+
+/**
+ * 标签胶囊排（参考图的共同元素之一）：细描边、小圆角、单行。
+ *
+ * 放不下就**少放一颗**而不是把字压扁 —— 半颗被切掉的胶囊比只有两颗更难看。
+ * @return 实际占用的高度（没画任何东西时为 0）
+ */
+private fun Canvas.drawTagPills(
+  tags: List<String>,
+  x: Float,
+  y: Float,
+  maxWidth: Float,
+  textSize: Float,
+  fg: Int,
+  bg: Int,
+  border: Int? = null,
+): Float {
+  if (tags.isEmpty()) return 0f
+  val paint = textPaint(textSize, fg, SANS_MEDIUM, 0.02f)
+  val padX = textSize * 0.62f
+  val h = textSize * 2.05f
+  var cx = x
+  val right = x + maxWidth
+  tags.forEach { tag ->
+    val w = paint.measureText(tag) + padX * 2f
+    if (cx + w > right) return@forEach
+    val rect = RectF(cx, y, cx + w, y + h)
+    drawRoundRect(rect, h / 2f, h / 2f, fill(bg))
+    border?.let { drawRoundRect(rect, h / 2f, h / 2f, stroke(it, 2f)) }
+    drawText(tag, cx + padX, y + h * 0.66f, paint)
+    cx += w + textSize * 0.42f
+  }
+  return if (cx > x) h else 0f
+}
+
+/**
+ * 星级 + 分数 + 评价数（参考图的另一样共同元素）。
+ *
+ * 分数按 10 分制给，星按 5 颗给 —— 只画星不写分数，用户没法比较；
+ * 只写分数不画星，卡片就没有「评分」这个视觉锚点。
+ */
+private fun Canvas.drawRatingRow(
+  stars: Float?,
+  rating: String?,
+  x: Float,
+  baseline: Float,
+  starSize: Float,
+  starColor: Int,
+  emptyColor: Int,
+  textColor: Int,
+  align: Paint.Align = Paint.Align.LEFT,
+) {
+  if (stars == null && rating == null) return
+  val scorePaint = textPaint(starSize * 0.95f, textColor, SANS_MEDIUM, 0.02f)
+  val scoreLabel = rating?.let { "$it / 10" }
+  val starsW = if (stars != null) starSize * 1.12f * 5f else 0f
+  val scoreW = scoreLabel?.let { scorePaint.measureText(it) + starSize * 0.36f } ?: 0f
+  val totalW = starsW + scoreW
+  val startX = when (align) {
+    Paint.Align.CENTER -> x - totalW / 2f
+    Paint.Align.RIGHT -> x - totalW
+    else -> x
+  }
+  if (stars != null) {
+    drawStars(startX, baseline, stars, starSize, starColor, emptyColor)
+  }
+  if (scoreLabel != null) {
+    drawText(scoreLabel, startX + starsW + starSize * 0.36f, baseline, scorePaint)
+  }
 }
 
 /** 身份角标：细描边胶囊（不用实心，实心会盖住封面的第一眼） */
@@ -1214,8 +1482,26 @@ private fun Canvas.drawCastRow(
  * （空格 / 间隔号 / 斜杠）。中文没有空格，回退成按字断行 —— 卡片标题大多很短，
  * 这个粒度足够了。
  */
-private fun wrapLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int): List<String> {
-  if (text.isBlank() || maxLines <= 0) return emptyList()
+/** @see wrapMeasured */
+private fun wrapLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int): List<String> =
+  wrapMeasured(text, paint, maxWidth, maxLines).first
+
+/**
+ * 按宽度断行，并**如实报告有没有被截掉**。
+ *
+ * ⚠️ 旧版最大的坑：截断只是「不再往下排」，末行本身是放得下的，所以
+ * [ellipsize] 判不出超出、什么也没加 —— 长标题会硬生生断在半句上，连省略号都没有。
+ * 现在只要后面还有字，末行一律强制补「…」（先为省略号腾出宽度再截字）。
+ *
+ * @return 断好的行 + 是否截断（[fitTitle] 靠它决定要不要换小一号字）
+ */
+private fun wrapMeasured(
+  text: String,
+  paint: Paint,
+  maxWidth: Float,
+  maxLines: Int,
+): Pair<List<String>, Boolean> {
+  if (text.isBlank() || maxLines <= 0) return emptyList<String>() to false
   val lines = ArrayList<String>(maxLines)
   var start = 0
   val measured = FloatArray(1)
@@ -1231,11 +1517,21 @@ private fun wrapLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int
     start = end
     while (start < text.length && text[start] == ' ') start++
   }
-  if (start < text.length && lines.isNotEmpty()) {
-    val lastIndex = lines.lastIndex
-    lines[lastIndex] = ellipsize(lines[lastIndex], paint, maxWidth)
+  val overflow = start < text.length
+  if (overflow && lines.isNotEmpty()) {
+    lines[lines.lastIndex] = ellipsizeForced(lines.last(), paint, maxWidth)
   }
-  return lines
+  return lines to overflow
+}
+
+/** 一定带上省略号：先给「…」让出宽度，再从尾部删字 */
+private fun ellipsizeForced(text: String, paint: Paint, maxWidth: Float): String {
+  val suffix = "…"
+  val suffixW = paint.measureText(suffix)
+  if (paint.measureText(text) + suffixW <= maxWidth) return text + suffix
+  var end = text.length
+  while (end > 1 && paint.measureText(text, 0, end) + suffixW > maxWidth) end--
+  return text.substring(0, end).trimEnd() + suffix
 }
 
 /** @return 下一行的基线位置（调用方直接接着写下一段） */
