@@ -373,6 +373,44 @@ open class PlayerActivity :
     null
 
   /**
+   * 当前这一场 Emby 会话的令牌。
+   *
+   * 与 [embyReporterObserver] 成对：`singleTask` 复用时必须把**旧令牌**传给
+   * `EmbyPlaybackReporter.stop(token)`，不能无参调用 —— 无参会把新旧两个会话的
+   * 全局字段当成同一场结算，旧会话的 Stopped 会挂到新条目上。
+   */
+  private var embyReporterToken: Any? = null
+
+  /**
+   * 本次播放请求代次：**每收到一次新的播放请求就递增**。
+   *
+   * ⚠️ 与 [playbackFileGeneration] 分工不同：那个只在 `FILE_LOADED` 时递增，
+   * 这里挂掉的「第一次 loadfile 还没跑完、第二次请求已经到了」的窗口里它根本不变。
+   * 后台 `loadfile` 协程必须在真正调用 `PlayerLib.command` 前比对它，
+   * 否则旧请求的 `loadfile` 会晚到并把新视频顶掉 —— 表现就是串台 / 闪退。
+   */
+  private var playbackLoadGeneration = 0
+
+  /**
+   * 最近一次播放请求对应的 Emby 条目 Id / 媒体源 Id。
+   *
+   * 为什么必须有它：单条 Emby 播放（`emby_single_launch`）时队列平行数组按设计为空，
+   * 而新文件在 `FILE_LOADED` 之前 mpv `path` 还是上一场 STRM 视频 ——
+   * 若只靠 `path` 反查，就会把新条目认成上一场的 STRM 条目。
+   */
+  private var pendingEmbyItemId: String? = null
+  private var pendingEmbyMediaSourceId: String? = null
+  private var pendingEmbyLibraryId: String? = null
+
+  /**
+   * 当前 `loadfile` 之前、新文件尚未 `FILE_LOADED` 的窗口。
+   *
+   * `true` 时 [currentEmbyItemId] 优先使用本次请求的 [pendingEmbyItemId]，
+   * 不允许读 mpv 旧 `path`。
+   */
+  private var awaitingFileLoadForPendingEmby = false
+
+  /**
    * 与 [playlist] 同序的 Emby 剧集原始序号（`"2005"` = S02E05；空串 = 不是剧集）。
    *
    * ⚠️ 只给**弹幕匹配**用：弹幕库的集号是「第几集」，而 [playlistIndex] 是「队列里的第几个」。
@@ -1126,13 +1164,25 @@ open class PlayerActivity :
    * 否则服务端会一直挂着一条「正在播放」。stop 之后再 add，{onCreate} 会带**新令牌**
    * 重新 `start(source)`，旧令牌的收尾请求一律被拒。
    */
-  private fun startEmbyReporting(source: Intent) {
-    runCatching {
-      embyReporterObserver?.let {
-        lifecycle.removeObserver(it)
+  private fun stopOldEmbyReporter() {
+    embyReporterObserver?.let { oldObserver ->
+      lifecycle.removeObserver(oldObserver)
+      // ⚠️ 必须带旧令牌：无参 stop 会把当前全局会话无条件清掉/结算，
+      // 若此时新会话已建立，旧 observe 的收尾会错算到新条目上。
+      val oldToken = embyReporterToken
+      if (oldToken != null) {
+        app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.stop(oldToken)
+      } else {
         app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.stop()
       }
-      embyReporterObserver = null
+    }
+    embyReporterObserver = null
+    embyReporterToken = null
+  }
+
+  private fun startEmbyReporting(source: Intent) {
+    runCatching {
+      stopOldEmbyReporter()
 
       // ⭐ 上报器必须知道「现在播的是队列里的第几条」：开了「预解析直链（302）」之后
       //    mpv 的 path 是网盘 CDN 的地址，里面没有 `/Videos/{id}/stream` 可反查，
@@ -1150,8 +1200,15 @@ open class PlayerActivity :
       // 路径反查 —— 那条路只在非 Emby 播放时会被用到，而那时 `start()` 根本没接管上报，
       // provider 不会被调用。
       app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.idProvider = {
-        playlistItemIds.getOrNull(playlistIndex)?.takeIf { it.isNotBlank() }
-          ?: currentEmbyItemId()
+        // ⭐ 新文件尚未 FILE_LOADED 时，idProvider 必须优先用本次请求的 pending itemId，
+        // 不能先读 currentEmbyItemId()（它会读旧 mpv path，把上一场 STRM 视频认成当前条目）。
+        if (awaitingFileLoadForPendingEmby) {
+          pendingEmbyItemId?.takeIf { it.isNotBlank() }
+        } else {
+          playlistItemIds.getOrNull(playlistIndex)?.takeIf { it.isNotBlank() }
+            ?: pendingEmbyItemId?.takeIf { it.isNotBlank() }
+            ?: currentEmbyItemId()
+        }
       }
       // 队列下标：多版本连播时队列里**多个项共用同一个 ItemId**，只凭 ItemId 无法判断
       // 「现在是同片的第几个版本」—— 上报器据此取到正确的那一项（版本 Id 也按下标取）。
@@ -1163,6 +1220,7 @@ open class PlayerActivity :
         app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
           .EmbyPlaybackLifecycleObserver(source)
       embyReporterObserver = observer
+      embyReporterToken = observer.playbackToken
       lifecycle.addObserver(observer)
     }
   }
@@ -3435,17 +3493,23 @@ private fun cancelAutoplayCountdown() {
    * 顺序错位了（同一个坑见 [currentEmbyVersionProgressKey]）。
    */
   fun currentEmbyItemId(): String? {
-    // ① 首选：从 mpv 的 `path` 反查 —— 与队列顺序完全无关（换位 / 随机播放都不会错）
+    // ① 新 Intent 已到达但新文件还没 FILE_LOADED：mpv 的 `path` 仍是**上一条**（例如上一场
+    //    的 STRM 视频）。此时只能信本次请求的 pending itemId，绝不能读旧 path。
+    if (awaitingFileLoadForPendingEmby) {
+      return pendingEmbyItemId?.takeIf { it.isNotBlank() }
+    }
+    // ② 首选：从 mpv 的 `path` 反查 —— 与队列顺序完全无关（换位 / 随机播放都不会错）
     app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
       .parseItemIdFromPath(PlayerLib.getPropertyString("path"))
       ?.let { return it }
-    // ② 兜底：按当前下标取平行数组。
+    // ③ 兜底：按当前下标取平行数组。
     //    什么时候会走到这里：开了「预解析直链」时 path 已经是 302 之后的真实地址
     //    （网盘域名 / 别的主机），里面根本没有 `/Videos/{id}/stream` 可反查；
     //    ISO 走本地 Range 代理时 path 是 127.0.0.1 的地址，同样反查不到。
     //    平行数组在换位 / 删除时同步维护（见 movePlaylistItem / removePlaylistItem），
     //    所以这条路径依然对得上当前这一条。
     return playlistItemIds.getOrNull(playlistIndex)?.takeIf { it.isNotBlank() }
+      ?: pendingEmbyItemId?.takeIf { it.isNotBlank() }
   }
 
   /** 当前项发起播放时携带的媒体库 Id；未知或平行数组错位时返回 null。 */
@@ -3475,15 +3539,21 @@ private fun cancelAutoplayCountdown() {
   }
 
   fun currentEmbyMediaSourceId(): String? =
-    // 只在「平行数组与队列等长」时按下标取：单条播放（launchSingle）时数组只有 1 项、
-    // 而队列可能是随后自动生成的（N 项），那种情况下按下标取会张冠李戴。
-    playlistMediaSourceIds
-      .takeIf { playlist.isNotEmpty() && it.size == playlist.size }
-      ?.getOrNull(playlistIndex)
-      ?.takeIf { it.isNotBlank() }
-      ?: currentEmbyItemId()
-        ?.let { embyMediaSourceByItemId[it] }
+    // ① 新文件尚未加载：严格使用本次请求显式带来的媒体源，不读旧 path 映射。
+    if (awaitingFileLoadForPendingEmby) {
+      pendingEmbyMediaSourceId?.takeIf { it.isNotBlank() }
+    } else {
+      // ② 只在「平行数组与队列等长」时按下标取：单条播放（launchSingle）时数组只有 1 项、
+      //    而队列可能是随后自动生成的（N 项），那种情况下按下标取会张冠李戴。
+      playlistMediaSourceIds
+        .takeIf { playlist.isNotEmpty() && it.size == playlist.size }
+        ?.getOrNull(playlistIndex)
         ?.takeIf { it.isNotBlank() }
+        ?: currentEmbyItemId()
+          ?.let { embyMediaSourceByItemId[it] }
+          ?.takeIf { it.isNotBlank() }
+        ?: pendingEmbyMediaSourceId?.takeIf { it.isNotBlank() }
+    }
 
   /**
    * 从 intent 里取出「ItemId → 媒体源 Id」映射（多版本条目才有值）。
@@ -4153,6 +4223,8 @@ private fun cancelAutoplayCountdown() {
     when (eventId) {
       MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
         playbackFileGeneration++
+        // 新文件已经真正加载进 mpv：path 现在属于当前条目，待加载窗口结束。
+        awaitingFileLoadForPendingEmby = false
         directOutputFallbackApplied = false
         // 文件已经打开 ⇒ 起播看门狗收摊（它判的就是「到点还没 FILE_LOADED」）
         startupWatchJob?.cancel()
@@ -5453,6 +5525,14 @@ private fun cancelAutoplayCountdown() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
 
+    // ⭐⭐ 每收到一次新的播放请求就推进加载代次：之后所有旧的后台 loadfile 协程
+    // 在执行前都会比对它，旧任务直接丢弃，绝不覆盖新请求（串台 / 闪退的直接来源）。
+    val loadGeneration = ++playbackLoadGeneration
+    startupWatchJob?.cancel()
+    startupWatchJob = null
+    preloadJob?.cancel()
+    preloadJob = null
+
     // Update the intent first so getFileName uses the new intent data
     setIntent(intent)
 
@@ -5461,18 +5541,73 @@ private fun cancelAutoplayCountdown() {
     // 守卫条件（带没带播放内容）在方法内部统一处理，两处口径一致。
     if (redirectToPreferredEngine()) return
 
+    // ⭐ `play_error`：起播前已经判定死链（4xx）时，onCreate 会直接显示错误卡片。
+    //    复用时也必须同样截断 —— 否则死链 URL 会进入 mpv，404 触发 ytdl 子进程 → fdsan 崩溃。
+    val preflightError = intent.getStringExtra("play_error")
+    if (preflightError != null) {
+      // 先把旧会话收干净，避免上一场还在上报 / 轮询
+      stopOldEmbyReporter()
+      awaitingFileLoadForPendingEmby = false
+      pendingEmbyItemId = null
+      pendingEmbyMediaSourceId = null
+      pendingEmbyLibraryId = null
+      viewModel.onLoadingNewFile()
+      viewModel.showPlaybackError(preflightError)
+      return
+    }
+
     // 每个新 intent 都重新判定「从头播放」标记（不跨 intent 存活）
     playFromStartOnce = intent.getBooleanExtra("play_from_start", false)
     // 随机播放入口：整场从头放（连播切集也不恢复进度）
     playFromStartAllSession = intent.getBooleanExtra("play_from_start_all", false)
 
-    // Check if this intent has playlist information
-    val hasPlaylistExtras = intent.hasExtra("playlist_id") ||
-      intent.hasExtra("playlist")
-    // ⭐ Emby 单条起播：本页是 singleTask，复用时必须显式清掉上一场的队列状态。
+    // ⭐ 单条起播：本页是 singleTask，复用时必须显式清掉上一场的队列状态。
     // 否则 STRM 库播过之后，普通库的单条播放会沿用旧 playlist / ITEM_ID 表，
     // 查媒体源、字幕、上报都认着上一次那个 STRM 条目 —— 表现就是「播什么都串台」。
     val isEmbySingle = intent.getBooleanExtra("emby_single_launch", false)
+
+    // 请求内带 playlist extras：先确定它，再决定是否走「普通外部 Intent 清队列」分支。
+    val hasPlaylistExtras = intent.hasExtra("playlist_id") ||
+      intent.hasExtra("playlist")
+
+    // 请求内不带 playlist extras 时：普通外部 Intent 必须清掉上一场的 Emby 队列 / pending 状态，
+    // 否则上一场 STRM 队列的平行数组会残留并被当前 URI 沿用（单条播放串台的另一入口）。
+    if (!hasPlaylistExtras && !isEmbySingle) {
+      playlistId = null
+      playlistIndex = 0
+      playlistWindowOffset = 0
+      playlistTotalCount = -1
+      playlist = emptyList()
+      playlistTitles = emptyList()
+      playlistSeriesKeys = emptyList()
+      networkFilePaths = emptyList()
+      singleSeriesKey = null
+      playlistSeriesNames = emptyList()
+      singleSeriesName = null
+      playlistMediaSourceNames = emptyList()
+      playlistMediaSourceIds = emptyList()
+      playlistItemIds = emptyList()
+      playlistLibraryIds = emptyList()
+      embyMediaSourceByItemId = emptyMap()
+      viewModel.seriesKey = currentSeriesKey()
+      preloadRequestedForIndex = -1
+    }
+
+    // ⭐⭐ 每次新 Intent 都必须把「本次请求的 Emby 条目」显式记下来：
+    // - 单条播放（isEmbySingle）没有 playlist extras，平行数组按设计为空；
+    // - 新文件在 FILE_LOADED 之前 mpv path 仍是上一场的 STRM 视频。
+    // 若 pending 仍沿用上一场的值，单条播放会立刻串到上一场 STRM 条目。
+    pendingEmbyItemId = intent.getStringArrayListExtra(
+      app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.EXTRA_ITEM_IDS,
+    )?.firstOrNull()?.takeIf { it.isNotBlank() }
+    pendingEmbyMediaSourceId = intent.getStringArrayListExtra(
+      app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.EXTRA_MEDIA_SOURCE_ID,
+    )?.firstOrNull()?.takeIf { it.isNotBlank() }
+    pendingEmbyLibraryId = intent.getStringArrayListExtra(
+      app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter.EXTRA_LIBRARY_IDS,
+    )?.firstOrNull()?.takeIf { it.isNotBlank() }
+    // 本次请求已经进入「等待新文件加载完成」窗口：在此期间不允许再读旧 mpv path 认条目
+    awaitingFileLoadForPendingEmby = pendingEmbyItemId != null
 
     // 交接单带来的亮度（从 GSY 切回来）：存起来让下一次 onStart 消费。
     // ⚠️ 必须在下面处理 playlist 之前读 —— 两者互不相干，但顺序读起来更清楚。
@@ -5619,6 +5754,9 @@ private fun cancelAutoplayCountdown() {
       // Avoid blocking UI thread while mpv opens network streams (e.g., HLS).
       lifecycleScope.launch(Dispatchers.Default) {
         trimDiskCacheBeforeLoad()
+        // ⭐⭐ 只有仍是本次请求才能 loadfile：被更新的请求顶掉的旧协程必须直接丢弃，
+        // 否则上一场视频会在新请求之后晚到并覆盖画面（串台）。
+        if (loadGeneration != playbackLoadGeneration) return@launch
         PlayerLib.command("loadfile", uri)
       }
     }
@@ -6345,6 +6483,14 @@ private fun cancelAutoplayCountdown() {
       return
     }
 
+    // ⭐ 切集也算一次新的加载请求：推进代次，并取消上一集遗留的看门狗 / 预加载，
+    // 防止旧 loadfile 协程或旧延迟任务把新一集顶掉。
+    val loadGeneration = ++playbackLoadGeneration
+    startupWatchJob?.cancel()
+    startupWatchJob = null
+    preloadJob?.cancel()
+    preloadJob = null
+
     // 诊断：切集阶段落盘。
     // 「切下一集偶发闪退」这类问题在设备上是查不出堆栈的 —— 手机上的 logcat 应用
     // 非 root 读不到别的应用的日志（见 PlayerDiagLog 注释）。所以关键阶段各记一笔，
@@ -6472,6 +6618,8 @@ private fun cancelAutoplayCountdown() {
       // 删目录不会和 mpv 的写入打架。反过来（放到 file-loaded 之后）就会删掉
       // 它正在写的文件 —— 那正是「缓存开着却没效果 / 新一集开头卡顿」的来源。
       trimDiskCacheBeforeLoad()
+      // ⭐ 切集也推进加载代次：只允许最新一次加载落到 mpv。
+      if (loadGeneration != playbackLoadGeneration) return@launch
       PlayerLib.command("loadfile", playableUri)
     }
 

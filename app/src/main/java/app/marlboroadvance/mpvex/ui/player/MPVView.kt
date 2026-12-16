@@ -348,6 +348,12 @@ class MPVView(
 
     setupSubtitlesOptions()
     setupAudioOptions()
+
+    // ⭐ 兜底：禁用 mpv 内置 ytdl_hook。404/错误 URL 进入 mpv 时会触发它去执行
+    // yt-dlp / youtube-dl 子进程，子进程失败后在 fdsan 路径上引发 native SIGABRT 闪退。
+    // App 播放的是 Emby 直连流，不需要 YouTube 解析；preflight 已拦 4xx，这里再兜一层。
+    MPVLib.setOptionString("load-scripts", "no")
+    MPVLib.setOptionString("script-opts", "ytdl_hook=enabled=no")
   }
 
   override fun observeProperties() {

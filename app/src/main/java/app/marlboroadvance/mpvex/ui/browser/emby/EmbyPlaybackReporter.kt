@@ -329,6 +329,12 @@ object EmbyPlaybackReporter {
     if (sessionToken != null && sessionToken !== token) settlePreviousSession()
     // 认领这一场：之后只有拿着同一令牌的 stop 才能收尾
     sessionToken = token
+    // 上一场遗留的预热 / 待预热属于上一场条目，必须掐掉并清掉去重键，
+    // 否则新会话会拿旧队列的预热状态或旧 key 把新条目的预热点掉。
+    warmJob?.cancel()
+    warmJob = null
+    pendingWarm = null
+    warmedKeys.clear()
     serverId = sid
     itemIds = ids
     currentItemId = ids.firstOrNull()
@@ -611,17 +617,22 @@ object EmbyPlaybackReporter {
   private fun startWarm(itemId: String, mediaSourceId: String?) {
     val key = "$serverId:$itemId:${mediaSourceId.orEmpty()}"
     if (key in warmedKeys) return
+    val warmToken = sessionToken
+    val warmServerId = serverId
     warmedKeys.add(key)
     // 记录别无限长：一场播放的条目数有限，真到几千条时清一次（服务端本来就已缓存）
     if (warmedKeys.size > 512) warmedKeys.clear()
     warmJob = scope.launch {
       // 先让当前这条自己的缓冲跑起来，别跟它抢链路
       delay(WARM_DELAY_MS)
+      // 会话已换（singleTask 复用 / 新片起播）⇒ 旧预热必须废弃，不能拿旧条目的 server 去打
+      if (sessionToken !== warmToken) return@launch
       runCatching {
         val repository = get<EmbyRepository>(EmbyRepository::class.java)
-        val server = repository.getServer(serverId) ?: return@launch
+        val server = repository.getServer(warmServerId) ?: return@launch
         EmbyClient.warmStream(server, itemId, mediaSourceId = mediaSourceId)
       }
+      if (sessionToken !== warmToken) return@launch
       // 跑完再看有没有排队的：有就接着做（仍然只有一个在飞）
       val queued = pendingWarm
       pendingWarm = null
@@ -1077,6 +1088,10 @@ object EmbyPlaybackReporter {
      * 已经不是当前这一场了」，否则会拿新页面刚写进去的条目去发 Stopped。
      */
     private val token = Any()
+
+    /** 本场播放令牌；供播放页在 singleTask 复用时显式 `stop(oldToken)`。 */
+    internal val playbackToken: Any
+      get() = token
 
     override fun onCreate(owner: LifecycleOwner) {
       start(intent, token)
