@@ -1411,13 +1411,21 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
     mediaSourceId: String? = null,
   ): StrmDirectPlayInfo? {
     val itemId = item.Id ?: return null
-    // ⚠️ 严格准入：只有条目自身 Path 明确是 .strm 才允许取 STRM 直链。
-    // 旧实现是「Path 非空且非 .strm 才拒绝」—— Path 为 null / 空白的普通媒体会被放行，
-    // 进而把 PlaybackInfo.MediaSources[].Path（普通片源也可能是 http）当成 STRM 直链，
-    // 覆盖正常的 /Videos/{id}/stream，表现就是「非 STRM 库播成上一次的 STRM 条目」。
-    // 这里与上方 KDoc「只有条目 Path 确实是 .strm 才走」保持一致：
-    // 字段缺失一律回退普通流地址，绝不因为拿不到 Path 就放宽准入。
-    if (!StrmDirectLink.isStrmPath(item.Path)) return null
+    // ⚠️ 准入：条目自身 Path 必须是「明确的远程源」—— .strm 文件或 http(s) 代理地址。
+    // 两种都要收，因为用户库里既有 `/xxx/yyy.(mp4).strm`（Emby 存的 strm 文件路径），
+    // 也可能有直接把 strm 远端地址（http://.../smartstrm_fid/...）当 Path 存进库的条目；
+    // 后者同样要能取直链，否则多版本队列会回退到忽略 MediaSourceId 的 /Videos/{id}/stream。
+    //
+    // 真正的串台根因是 Path 为 null / 空白的普通媒体被旧逻辑放行：
+    // 旧判据「Path 非空且非 .strm 才拒绝」对空 Path 放行 → 误取 PlaybackInfo 的 Path 当直链。
+    // 现在空 Path 两种判据都不成立 ⇒ 一律回退普通流地址，不再污染非 STRM 库。
+    // 至于 Path 已经是 http(s) 的普通媒体：那本身就是远程源，走直链是正确行为，
+    // 且 strmDirectPlayInfo 内部只会取「当前 itemId」的 PlaybackInfo.Path，
+    // 不会串到上一次播放的条目。
+    val itemPath = item.Path
+    val isStrmFile = StrmDirectLink.isStrmPath(itemPath)
+    val isRemotePath = StrmDirectLink.directUrl(itemPath) != null
+    if (!isStrmFile && !isRemotePath) return null
     return withContext(Dispatchers.IO) {
       runCatching { repository.strmDirectPlayInfo(server, itemId, mediaSourceId) }.getOrNull()
     }
