@@ -5227,8 +5227,15 @@ android {
     //        1.7.17 把所有图位都换成横 fanart，竖框只能 contain 居中、上下留白，等于没法看；
     //     ② 横滑一次手势只切一档、到头停住不回卷。旧逻辑按位移算多档且首尾回卷，
     //        从第一张左滑会直接绕到第十张，下标乱跳。
-    versionCode = 4084
-    versionName = "1.7.18"
+    // versionName 1.7.19 / 4085（修复轮，末段 +1）：STRM 播放串台修复 ——
+    //     ① resolveStrmDirectUnconditional 收紧准入：只有条目自身 Path 明确是 .strm
+    //        才走 STRM 直链；旧逻辑对 Path 为空/空白的普通媒体放行，把 PlaybackInfo
+    //        的 Path 当直链覆盖 /Videos/{id}/stream，表现为播过 STRM 库后普通库播什么都串台。
+    //        单条播放、随机播放、多版本/分集队列共用此函数，一处收紧全部覆盖。
+    //     ② launchSingle 加 emby_single_launch 标记，PlayerActivity.onNewIntent 据此
+    //        清空上一场残留的 playlist / ItemId 平行数组，避免 singleTask 复用时串台。
+    versionCode = 4085
+    versionName = "1.7.19"
 
     vectorDrawables {
       useSupportLibrary = true

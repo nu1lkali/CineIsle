@@ -5469,6 +5469,10 @@ private fun cancelAutoplayCountdown() {
     // Check if this intent has playlist information
     val hasPlaylistExtras = intent.hasExtra("playlist_id") ||
       intent.hasExtra("playlist")
+    // ⭐ Emby 单条起播：本页是 singleTask，复用时必须显式清掉上一场的队列状态。
+    // 否则 STRM 库播过之后，普通库的单条播放会沿用旧 playlist / ITEM_ID 表，
+    // 查媒体源、字幕、上报都认着上一次那个 STRM 条目 —— 表现就是「播什么都串台」。
+    val isEmbySingle = intent.getBooleanExtra("emby_single_launch", false)
 
     // 交接单带来的亮度（从 GSY 切回来）：存起来让下一次 onStart 消费。
     // ⚠️ 必须在下面处理 playlist 之前读 —— 两者互不相干，但顺序读起来更清楚。
@@ -5523,6 +5527,27 @@ private fun cancelAutoplayCountdown() {
       viewModel.seriesKey = currentSeriesKey()
       // 换了播放队列，允许对新的下一集重新预加载
       preloadRequestedForIndex = -1
+    } else if (isEmbySingle) {
+      // ⭐ 单条播放（无 playlist extras）：清空上一场残留的全部队列状态，
+      // 让本场严格按新 intent 的单个 URI / ItemId 走，绝不继承旧队列的任何一项。
+      playlistId = null
+      playlistIndex = 0
+      playlistWindowOffset = 0
+      playlistTotalCount = -1
+      playlist = emptyList()
+      playlistTitles = emptyList()
+      playlistSeriesKeys = emptyList()
+      networkFilePaths = emptyList()
+      singleSeriesKey = intent.getStringExtra("emby_series_key")
+      playlistSeriesNames = emptyList()
+      singleSeriesName = intent.getStringExtra("emby_series_name")
+      playlistMediaSourceNames = emptyList()
+      playlistMediaSourceIds = emptyList()
+      playlistItemIds = emptyList()
+      playlistLibraryIds = emptyList()
+      embyMediaSourceByItemId = buildEmbyMediaSourceMap(intent)
+      viewModel.seriesKey = currentSeriesKey()
+      preloadRequestedForIndex = -1
     }
 
     // If playlist is empty but playlist_id is provided, load from database
@@ -5544,7 +5569,8 @@ private fun cancelAutoplayCountdown() {
     }
 
     // Auto-generate playlist from folder if playlist mode is enabled and no playlist_id
-    if (playlist.isEmpty() && playlistId == null && playerPreferences.playlistMode.get()) {
+    // ⭐ 排除 Emby 单条播放：它的 URI 是 http 流，不该被当成文件夹去扫。
+    if (!isEmbySingle && playlist.isEmpty() && playlistId == null && playerPreferences.playlistMode.get()) {
       val path = parsePathFromIntent(intent)
       if (path != null) {
         generatePlaylistFromFolder(path)

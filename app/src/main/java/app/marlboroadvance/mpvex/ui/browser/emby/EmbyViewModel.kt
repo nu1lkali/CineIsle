@@ -1411,8 +1411,13 @@ class EmbyViewModel(application: Application) : AndroidViewModel(application) {
     mediaSourceId: String? = null,
   ): StrmDirectPlayInfo? {
     val itemId = item.Id ?: return null
-    val itemPath = item.Path
-    if (!itemPath.isNullOrBlank() && !StrmDirectLink.isStrmPath(itemPath)) return null
+    // ⚠️ 严格准入：只有条目自身 Path 明确是 .strm 才允许取 STRM 直链。
+    // 旧实现是「Path 非空且非 .strm 才拒绝」—— Path 为 null / 空白的普通媒体会被放行，
+    // 进而把 PlaybackInfo.MediaSources[].Path（普通片源也可能是 http）当成 STRM 直链，
+    // 覆盖正常的 /Videos/{id}/stream，表现就是「非 STRM 库播成上一次的 STRM 条目」。
+    // 这里与上方 KDoc「只有条目 Path 确实是 .strm 才走」保持一致：
+    // 字段缺失一律回退普通流地址，绝不因为拿不到 Path 就放宽准入。
+    if (!StrmDirectLink.isStrmPath(item.Path)) return null
     return withContext(Dispatchers.IO) {
       runCatching { repository.strmDirectPlayInfo(server, itemId, mediaSourceId) }.getOrNull()
     }
@@ -2234,6 +2239,10 @@ private fun isLocalIsoProxyUrl(url: String): Boolean =
       setClass(getApplication(), PlayerActivity::class.java)
       putExtra("internal_launch", true)
       putExtra("launch_source", "emby")
+      // ⭐ 单条起播显式声明「无队列」：播放器页是 singleTask，复用时必须清掉上一场的
+      // playlist / ItemId 平行数组，否则 STRM 库播过之后，普通库的单条播放会沿用旧队列
+      // 去查 ItemId / 版本 / 字幕，表现就是「播什么都变成上一次那个 STRM 条目」。
+      putExtra("emby_single_launch", true)
       if (playbackError != null) putExtra("play_error", playbackError)
       putExtra("title", displayTitle(item))
       putExtra("filename", item.Name ?: displayTitle(item))
