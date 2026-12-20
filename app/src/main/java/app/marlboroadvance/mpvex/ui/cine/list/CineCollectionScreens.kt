@@ -72,6 +72,9 @@ import app.marlboroadvance.mpvex.ui.cine.rememberCinePlayController
 import app.marlboroadvance.mpvex.ui.cine.rememberCineWide
 import app.marlboroadvance.mpvex.ui.cine.toCineMedia
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteIntState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -103,13 +106,16 @@ fun CineFavoritesScreen(modifier: Modifier = Modifier) {
   val actionSheet = rememberCineActionSheetState()
   val scope = rememberCoroutineScope()
 
-  var tab by remember { mutableIntStateOf(0) }
-  var actors by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var actorsLoading by remember { mutableStateOf(false) }
-  var reloadTicket by remember { mutableIntStateOf(0) }
+  // 页面态全部随路由留存：切到演员 tab / 进详情返回后仍停在原 tab 与原位置
+  var tab by rememberRouteIntState("favorites.tab")
+  var actors by rememberRouteState("favorites.actors") { emptyList<EmbyItem>() }
+  var actorsLoading by rememberRouteState("favorites.actorsLoading") { false }
+  var reloadTicket by rememberRouteIntState("favorites.reloadTicket")
 
-  val page = remember { PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" }) }
-  val gridState = rememberLazyGridState()
+  val page = rememberRouteState("favorites.page") {
+    PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" })
+  }.value
+  val gridState = rememberRouteGridState("favorites.grid")
   val preloadDistance = rememberPredictivePreloadDistance(prefs)
 
   suspend fun loadPage(startIndex: Int, limit: Int): PagedResult<EmbyItem>? {
@@ -118,14 +124,26 @@ fun CineFavoritesScreen(modifier: Modifier = Modifier) {
     return PagedResult(result.items, result.totalCount, limit)
   }
 
+  // 首屏加载闸门：已加载页随路由留存，签名没变就不重拉（否则会清空列表并把位置顶回 0）
+  var loadSig by rememberRouteState<String?>("favorites.loadSig") { null }
   LaunchedEffect(server?.id, tab, reloadTicket) {
-    if (tab == 0) page.reload(::loadPage)
+    if (tab != 0) return@LaunchedEffect
+    val current = server ?: return@LaunchedEffect
+    val sig = "${current.id}|0|$reloadTicket"
+    if (loadSig == sig) return@LaunchedEffect
+    loadSig = sig
+    page.reload(::loadPage)
   }
 
-  // 演员 tab：换进来才拉（loadFavoritePersons 是全量拉一遍再过滤，开销不小）
+  // 演员 tab：换进来才拉（loadFavoritePersons 是全量拉一遍再过滤，开销不小）；
+  // 同一服务器已拉过就复用留存结果，返回本页不再重复全量拉。
+  var actorsSig by rememberRouteState<String?>("favorites.actorsSig") { null }
   LaunchedEffect(server?.id, tab) {
     val current = server ?: return@LaunchedEffect
     if (tab != 1) return@LaunchedEffect
+    val sig = "${current.id}|1"
+    if (actorsSig == sig) return@LaunchedEffect
+    actorsSig = sig
     actorsLoading = true
     actors = runCatching { viewModel.loadFavoritePersons(current) }.getOrDefault(emptyList())
     actorsLoading = false
@@ -286,6 +304,7 @@ private fun FavoritePeopleGrid(
     else -> {
       androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(columns),
+        state = rememberRouteGridState("favorites.peopleGrid"),
         modifier = modifier,
         contentPadding = PaddingValues(
           start = space.screenH,
@@ -363,9 +382,11 @@ fun CineHistoryScreen(modifier: Modifier = Modifier) {
   val actionSheet = rememberCineActionSheetState()
   val scope = rememberCoroutineScope()
 
-  var reloadTicket by remember { mutableIntStateOf(0) }
-  val page = remember { PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" }) }
-  val gridState = rememberLazyGridState()
+  var reloadTicket by rememberRouteIntState("history.reloadTicket")
+  val page = rememberRouteState("history.page") {
+    PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" })
+  }.value
+  val gridState = rememberRouteGridState("history.grid")
   val preloadDistance = rememberPredictivePreloadDistance(prefs)
 
   suspend fun loadPage(startIndex: Int, limit: Int): PagedResult<EmbyItem>? {
@@ -374,7 +395,15 @@ fun CineHistoryScreen(modifier: Modifier = Modifier) {
     return PagedResult(result.items, result.totalCount, limit)
   }
 
-  LaunchedEffect(server?.id, reloadTicket) { page.reload(::loadPage) }
+  // 首屏加载闸门：返回本页时沿用留存的已加载页与滚动位置，不重拉覆盖
+  var loadSig by rememberRouteState<String?>("history.loadSig") { null }
+  LaunchedEffect(server?.id, reloadTicket) {
+    val current = server ?: return@LaunchedEffect
+    val sig = "${current.id}|$reloadTicket"
+    if (loadSig == sig) return@LaunchedEffect
+    loadSig = sig
+    page.reload(::loadPage)
+  }
   page.AutoLoadMore(source = gridState.pagingSource(), distance = preloadDistance, loader = ::loadPage)
 
   val mediaUi = remember(server?.id, page.items) {

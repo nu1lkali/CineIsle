@@ -83,6 +83,9 @@ import app.marlboroadvance.mpvex.ui.cine.components.CineWideHeader
 import app.marlboroadvance.mpvex.ui.cine.components.CineWideRow
 import app.marlboroadvance.mpvex.ui.cine.components.LocalCineHaze
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteStateMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -143,7 +146,8 @@ fun CineHomeScreen(
 
   // 「首屏真的拉过一次」——用它区分「刚进来还没数据」与「服务器上就是空的」。
   // isLoading 单独不够：VM 的 init 里才刚 launch，第一帧 isLoading 还是 false。
-  var firstLoadDone by remember { mutableStateOf(false) }
+  // 路由级留存：返回首页不闪回骨架（首次加载标记随仓库保留）
+  var firstLoadDone by rememberRouteState("home.firstLoadDone") { false }
   LaunchedEffect(viewModel) {
     viewModel.awaitHomeLoaded()
     firstLoadDone = true
@@ -188,8 +192,8 @@ fun CineHomeScreen(
   // 收藏的本地覆盖：toggle 之后首页数据不会重拉，仅靠 item.UserData 里的旧值，
   // 图标会「点了没反应」。失败时回滚到服务器真值（toggleFavorite 内部已做回读确认）。
   // key 用条目 id：轮播换页之后，每一页的收藏态必须各自独立。
-  val favoriteOverrides = remember { mutableStateMapOf<String, Boolean>() }
-  var favoriteBusyId by remember { mutableStateOf<String?>(null) }
+  val favoriteOverrides = rememberRouteStateMap<String, Boolean>("home.favoriteOverrides")
+  var favoriteBusyId by rememberRouteState<String?>("home.favoriteBusyId") { null }
 
   val failureText = stringResource(R.string.cine_favorite_failed)
 
@@ -228,8 +232,8 @@ fun CineHomeScreen(
     }
   }
 
-  // ── 滚动：折叠进度 / 视差 / Dock 自动收起 ──
-  val listState = rememberLazyListState()
+  // ── 滚动：折叠进度 / 视差 / Dock 自动收起（位置跨详情压栈留存） ──
+  val listState = rememberRouteListState("home.list")
   val collapse by remember {
     derivedStateOf {
       if (listState.firstVisibleItemIndex > 0) {
@@ -291,7 +295,7 @@ fun CineHomeScreen(
     space.wideCardWidth
   }
 
-  val isRefreshing = remember { mutableStateOf(false) }
+  val isRefreshing = rememberRouteState("home.isRefreshing") { false }
   val noServer = firstLoadDone && server == null
   val hasAnyContent = resumeUi.isNotEmpty() || latestUi.isNotEmpty() || libraries.isNotEmpty()
   val showSkeleton = !firstLoadDone || (isLoading && !hasAnyContent)

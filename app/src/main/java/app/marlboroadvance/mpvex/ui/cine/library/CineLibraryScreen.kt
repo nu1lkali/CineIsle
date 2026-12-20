@@ -85,6 +85,10 @@ import app.marlboroadvance.mpvex.ui.cine.rememberCineWide
 import app.marlboroadvance.mpvex.ui.cine.toCineMedia
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.ScrollToTopOnOrderChange
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteIntState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -137,7 +141,8 @@ fun CineLibraryScreen(
   val categories = remember(collectionType, folderDive, includeItemTypes) {
     cineLibraryCategories(collectionType, folderDive, includeItemTypes)
   }
-  var categoryIndex by remember(libraryId) { mutableIntStateOf(0) }
+  // 分类 / 视图 / 排序面板等页面态随路由留存：进详情返回后仍停在原分类与原位置
+  var categoryIndex by rememberRouteIntState("library.categoryIndex")
   val category = categories.getOrElse(categoryIndex) { categories.first() }
 
   // 排序沿用 Classic 的偏好键：Cine 里选「评分」，切回 Classic 也是「评分」。
@@ -146,16 +151,18 @@ fun CineLibraryScreen(
   val sortOrder = if (sortBy == "SortName" || sortBy == "ProductionYear") "Ascending" else "Descending"
 
   var showSortSheet by remember { mutableStateOf(false) }
-  var listMode by remember(libraryId) { mutableStateOf(false) }
-  var reloadTicket by remember { mutableIntStateOf(0) }
+  var listMode by rememberRouteState("library.listMode") { false }
+  var reloadTicket by rememberRouteIntState("library.reloadTicket")
   // 长按玻璃菜单：与首页共用同一份实现（状态放页面这层，Host 挂在页面末尾）
   val actionSheet = rememberCineActionSheetState()
 
-  val page = remember(libraryId) { PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" }) }
-  val isRefreshing = remember { mutableStateOf(false) }
+  val page = rememberRouteState("library.page") {
+    PagedList<EmbyItem>(keyOf = { it.Id ?: it.Name ?: "" })
+  }.value
+  val isRefreshing = rememberRouteState("library.isRefreshing") { false }
 
-  val gridState: LazyGridState = rememberLazyGridState()
-  val listState = rememberLazyListState()
+  val gridState: LazyGridState = rememberRouteGridState("library.grid")
+  val listState = rememberRouteListState("library.list")
   val preloadDistance = rememberPredictivePreloadDistance(prefs)
 
   // 换库 / 换分类 / 换排序 / 刷新 = 整批替换，必须回顶：停在上一批的中段会让人以为
@@ -194,7 +201,14 @@ fun CineLibraryScreen(
     return PagedResult(result.items, result.totalCount, limit)
   }
 
+  // 首屏加载闸门：返回本页时已加载页与分页游标都随路由留存，签名没变就不要再重拉
+  // （否则会清空列表、把滚动位置顶回 0）；换库 / 换分类 / 换排序 / 点刷新才重载。
+  var loadSig by rememberRouteState<String?>("library.loadSig") { null }
   LaunchedEffect(server?.id, libraryId, categoryIndex, sortBy, reloadTicket) {
+    val current = server ?: return@LaunchedEffect
+    val sig = "${current.id}|$libraryId|$categoryIndex|$sortBy|$reloadTicket"
+    if (loadSig == sig) return@LaunchedEffect
+    loadSig = sig
     page.reload(::loadPage)
   }
 

@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,6 +85,8 @@ import app.marlboroadvance.mpvex.ui.preferences.AppIconManager
 import app.marlboroadvance.mpvex.ui.theme.DarkMode
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.LocalRouteStateStore
+import app.marlboroadvance.mpvex.ui.utils.RouteStateRegistry
 import app.marlboroadvance.mpvex.ui.utils.enableTransparentSystemBars
 import app.marlboroadvance.mpvex.ui.utils.predictiveBackEnter
 import app.marlboroadvance.mpvex.ui.utils.predictiveBackExit
@@ -771,6 +774,14 @@ class MainActivity : ComponentActivity() {
       }
     }
 
+    // 路由级状态留存（见 ui/utils/RouteStateKeep.kt）：返回栈变化时丢弃已出栈路由的仓库，
+    // 仍在栈上的页面（含被压栈盖住但没出栈的上一页）保留滚动位置与页面状态。
+    LaunchedEffect(typedBackstack) {
+      snapshotFlow { typedBackstack.toList() }.collect { stack ->
+        RouteStateRegistry.retainOnly(stack.toSet())
+      }
+    }
+
     // Provide both LocalBackStack and the LazyList/Grid states to all screens
     CompositionLocalProvider(
       LocalBackStack provides typedBackstack,
@@ -783,10 +794,15 @@ class MainActivity : ComponentActivity() {
         // 这样「新界面」可以分期上线，任何一条没重做的路由都不会变成空白页。
         entryProvider = { route ->
           NavEntry(route) {
-            if (uiStyle == UiStyle.Cine) {
-              CineRoute(route) { route.Content() }
-            } else {
-              route.Content()
+            // 每个路由一份进程内仓库：页面离开组合后状态仍留在仓库里，返回时取回；
+            // 路由出栈时由上面的 retainOnly 统一清理。
+            val routeStateStore = remember(route) { RouteStateRegistry.store(route) }
+            CompositionLocalProvider(LocalRouteStateStore provides routeStateStore) {
+              if (uiStyle == UiStyle.Cine) {
+                CineRoute(route) { route.Content() }
+              } else {
+                route.Content()
+              }
             }
           }
         },

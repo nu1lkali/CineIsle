@@ -65,6 +65,7 @@ import app.marlboroadvance.mpvex.ui.cine.components.CineStatePanel
 import app.marlboroadvance.mpvex.ui.cine.components.LocalCineHaze
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
 import java.util.Locale
 
 /**
@@ -93,6 +94,8 @@ fun CineDownloadScreen(modifier: Modifier = Modifier) {
   val anyActive = tasks.any { it.isActive }
   val anyPausable = tasks.any { it.isActive || it.status == EmbyDownloadStatus.PAUSED }
   val anyCompleted = tasks.any { it.status == EmbyDownloadStatus.COMPLETED }
+
+  val listState = rememberRouteListState("download.list")
 
   Column(
     modifier = modifier
@@ -145,6 +148,7 @@ fun CineDownloadScreen(modifier: Modifier = Modifier) {
       )
 
       LazyColumn(
+        state = listState,
         modifier = Modifier
           .fillMaxSize()
           .cineHazeSource(LocalCineHaze.current),

@@ -47,6 +47,7 @@ import app.marlboroadvance.mpvex.ui.cine.local.CineLocalScreen
 import app.marlboroadvance.mpvex.ui.cine.network.CineNetworkScreen
 import app.marlboroadvance.mpvex.ui.preferences.PreferencesScreen
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import org.koin.compose.koinInject
 
 /**
@@ -96,7 +97,9 @@ fun CineRoot(modifier: Modifier = Modifier) {
   // 进程内第一次组合才按默认页签落位（消费式）。`rememberSaveable` 的旧值在这种场景下
   // 会把用户的默认页签设置盖掉 —— 与 Classic 的 `MainScreen.pendingDefaultTab` 同一口径。
   val startupTabConsumed = remember { MainScreen.takeStartupDefaultTab() }
-  var dockHidden by remember { mutableStateOf(false) }
+  // Dock 收起 / 抽屉 / 「全部」网格都随路由留存：从网格或搜索进详情再返回，
+  // 覆盖层仍停在原处（否则返回后整层消失，用户刚看过的位置也没了）。
+  var dockHidden by rememberRouteState("cine.dockHidden") { false }
   // 搜索层跨「详情页压栈」留存（需求：搜索结果返回保持 v1）：
   // searchOpen 与 CineSearchOverlay 里的词/结果都是页面内 remember，进详情就全没了，
   // 返回时搜索层会整层消失。这里用一个 rememberSaveable 的票据把两处串起来：
@@ -108,10 +111,10 @@ fun CineRoot(modifier: Modifier = Modifier) {
   }
   // 侧边抽屉（老 UI AppBar 功能的收纳处）。⚠️ CineDrawerOverlay 要求常驻组合播进出场动画，
   // 所以这个状态驱动的是 overlay 的 visible 参数，不是 if 包不包它。
-  var drawerOpen by remember { mutableStateOf(false) }
+  var drawerOpen by rememberRouteState("cine.drawerOpen") { false }
   // 「全部」网格：标题 + 当时那一批数据。**存快照而不是存个 id 再重查** ——
   // 网格只是「把这一行展开」，没必要再打一次服务端。
-  var grid by remember { mutableStateOf<CineGridPayload?>(null) }
+  var grid by rememberRouteState<CineGridPayload?>("cine.grid") { null }
 
   val selectedTab = CineTab.entries.getOrElse(tabIndex) { defaultTab }
 

@@ -81,6 +81,9 @@ import app.marlboroadvance.mpvex.ui.cine.components.cineGlass
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.cine.toCineMedia
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteIntState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.ui.utils.ScrollToTopOnOrderChange
 import app.marlboroadvance.mpvex.ui.utils.animateToTop
 import kotlinx.coroutines.launch
@@ -124,20 +127,22 @@ fun CinePersonScreen(
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var items by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var loading by remember { mutableStateOf(true) }
-  var error by remember { mutableStateOf<String?>(null) }
-  var personItem by remember { mutableStateOf<EmbyItem?>(null) }
-  var hasLoaded by remember { mutableStateOf(false) }
+  // 页面态全部随路由留存：进详情返回后作品列表、筛选、搜索词与排序原样接回，
+  // 不再整页重拉（筛选枚举存在本路由仓库里，与滚动位置同一生命周期）。
+  var items by rememberRouteState("person.items") { emptyList<EmbyItem>() }
+  var loading by rememberRouteState("person.loading") { true }
+  var error by rememberRouteState<String?>("person.error") { null }
+  var personItem by rememberRouteState<EmbyItem?>("person.item") { null }
+  var hasLoaded by rememberRouteState("person.hasLoaded") { false }
 
-  var typeTab by rememberSaveable { mutableStateOf(0) }
-  var roleFilter by rememberSaveable { mutableStateOf(0) }
-  var query by rememberSaveable { mutableStateOf("") }
-  var searchOpen by remember { mutableStateOf(false) }
-  var sortIndex by rememberSaveable { mutableStateOf(0) }
-  var sortAsc by rememberSaveable { mutableStateOf(true) }
-  var randomSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
-  var showSort by remember { mutableStateOf(false) }
+  var typeTab by rememberRouteIntState("person.typeTab")
+  var roleFilter by rememberRouteIntState("person.roleFilter")
+  var query by rememberRouteState("person.query") { "" }
+  var searchOpen by rememberRouteState("person.searchOpen") { false }
+  var sortIndex by rememberRouteIntState("person.sortIndex")
+  var sortAsc by rememberRouteState("person.sortAsc") { true }
+  var randomSeed by rememberRouteIntState("person.randomSeed", Random.nextInt())
+  var showSort by rememberRouteState("person.showSort") { false }
 
   val typeTabs = remember { listOf("全部", "电影", "剧集", "单集") }
   val roleTabs = remember { listOf("全部", "演员", "导演", "编剧") }
@@ -180,13 +185,28 @@ fun CinePersonScreen(
     if (list.isEmpty()) error = "没有找到「$personName」的作品"
   }
 
+  // 首屏加载闸门：已拉过的作品列表随路由留存，返回本页（如从详情页 / 合并页退回）
+  // 不再重新拉取覆盖；只单独刷新一次红心状态（详情页里改过收藏能反映回来）。
+  var loadSig by rememberRouteState<String?>("person.loadSig") { null }
   LaunchedEffect(personId, server?.id) {
     // 红心不等网络：先用最小条目顶上
-    personItem = EmbyItem(Id = personId, Name = personName, Type = "Person")
+    if (personItem == null) {
+      personItem = EmbyItem(Id = personId, Name = personName, Type = "Person")
+    }
     val current = server ?: return@LaunchedEffect
     // 与 Classic 演员页同一口径：这两个 ViewModel 方法内部没有 runCatching，
     // 服务器长时间不可达时会把 IOException 抛进组合作用域。读不到红心状态只是「灰着」，
     // 不该中断这一页，更不该升级成一次进程崩溃。
+    val sig = "${current.id}|$personId"
+    if (loadSig == sig && hasLoaded) {
+      val favorite = runCatching { viewModel.loadPersonFavoriteState(current, personId) }.getOrNull()
+      if (favorite != null) {
+        val base = personItem ?: EmbyItem(Id = personId, Name = personName, Type = "Person")
+        personItem = base.copy(UserData = (base.UserData ?: EmbyUserData()).copy(IsFavorite = favorite))
+      }
+      return@LaunchedEffect
+    }
+    loadSig = sig
     val favorite = runCatching { viewModel.loadPersonFavoriteState(current, personId) }.getOrNull()
     val loaded =
       if (favorite == null) {
@@ -262,7 +282,7 @@ fun CinePersonScreen(
     }
   }
 
-  val gridState = rememberLazyGridState()
+  val gridState = rememberRouteGridState("person.grid")
   // 换排序 / 反转 / 随机换一批就回顶 —— 统一走 ScrollToTopOnOrderChange
   // （内部 requestScrollToItem；直接 scrollToItem(0) 会被 LazyGrid 的 key 锚定抵掉，
   //  切随机后停在列表中间。规矩见 ui/utils/ScrollToTop.kt）。

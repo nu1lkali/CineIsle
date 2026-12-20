@@ -5240,8 +5240,12 @@ android {
     // versionName 1.7.20 / 4087（功能轮，末段 +1）：视界流控制栏新增队列级播放内核切换 ——
     //     单击在 自动 → mpv → 内置（Media3）之间循环；选定后本队列后续视频固定走该
     //     内核并禁用自动回退链（不再每条视频都重新试一遍软解 / 换内核）。
-    versionCode = 4087
-    versionName = "1.7.20"
+    // versionName 1.7.21 / 4088（功能轮，末段 +1）：统一页面状态留存（跨压栈 / 返回）——
+    //     新增路由级状态仓库（RouteStateKeep）：导航层给每个 NavEntry 下发独立仓库，
+    //     页面状态 / Lazy 列表与网格位置按路由留存，返回时等首帧真实数据落位再接回；
+    //     路由出栈即清理，只活在进程内存，不占 saved state 预算。
+    versionCode = 4088
+    versionName = "1.7.21"
 
     vectorDrawables {
       useSupportLibrary = true

@@ -48,6 +48,9 @@ class SimilarRecommendationViewModel(
   private val _similar = MutableStateFlow<List<SimilarityBreakdown>>(emptyList())
   val similar: StateFlow<List<SimilarityBreakdown>> = _similar.asStateFlow()
 
+  /** 当前 [similar] 结果（或正在加载的结果）对应的种子条目 Id；null = 还没加载过。 */
+  private var similarSeedId: String? = null
+
   private val _mix = MutableStateFlow<List<EmbyItem>>(emptyList())
   val mix: StateFlow<List<EmbyItem>> = _mix.asStateFlow()
 
@@ -79,12 +82,24 @@ class SimilarRecommendationViewModel(
    * @param seed 种子条目
    * @param refresh true = 换一批（本地算法会换一批候选，见 [shuffleSeed]）
    */
+  /**
+   * 详情页（返回 / 重组）用入口：同一个种子已经加载过、且上次没有出错就跳过，
+   * 避免每次返回详情页都重发一次相似推荐请求。
+   * 全局 ViewModel 的种子换成别的条目时（压栈到另一部片）照常重新加载。
+   */
+  fun loadSimilarIfNeeded(server: EmbyServer, seed: EmbyItem) {
+    val seedId = seed.Id ?: return
+    if (similarSeedId == seedId && _error.value == null) return
+    loadSimilar(server, seed)
+  }
+
   fun loadSimilar(server: EmbyServer, seed: EmbyItem, refresh: Boolean = false) {
     val seedId = seed.Id
     if (seedId == null) {
       _error.value = "这个条目没有可用的 ID"
       return
     }
+    similarSeedId = seedId
     val algorithm = preferences.embySimilarAlgorithm.get()
     val excludePlayed = preferences.embySimilarExcludePlayed.get()
 

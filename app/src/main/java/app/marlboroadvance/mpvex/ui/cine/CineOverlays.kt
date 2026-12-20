@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +40,7 @@ import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.ui.cine.components.CinePosterCard
 import app.marlboroadvance.mpvex.ui.cine.components.CineStatePanel
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
 
 
 /**
@@ -135,11 +137,13 @@ internal fun CineMediaGrid(
   onClick: (CineMediaUi) -> Unit,
   onLongClick: (CineMediaUi) -> Unit,
   modifier: Modifier = Modifier,
+  state: LazyGridState = rememberRouteGridState("mediaGrid"),
 ) {
   val space = CineTheme.space
 
   LazyVerticalGrid(
     columns = GridCells.Fixed(columns),
+    state = state,
     modifier = modifier.fillMaxSize(),
     contentPadding = PaddingValues(
       start = space.screenH,

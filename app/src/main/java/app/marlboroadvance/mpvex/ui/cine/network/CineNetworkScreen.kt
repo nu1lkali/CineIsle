@@ -78,6 +78,8 @@ import app.marlboroadvance.mpvex.ui.cine.components.LocalCineHaze
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.preferences.PreferencesScreen
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -117,11 +119,12 @@ fun CineNetworkScreen(modifier: Modifier = Modifier) {
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var searchOpen by remember { mutableStateOf(false) }
-  var query by remember { mutableStateOf("") }
-  var showAdd by remember { mutableStateOf(false) }
-  var editing by remember { mutableStateOf<NetworkConnection?>(null) }
-  var pendingDelete by remember { mutableStateOf<NetworkConnection?>(null) }
+  // 页面态随路由留存：进网络目录 / 设置返回后搜索态与面板原样接回
+  var searchOpen by rememberRouteState("network.searchOpen") { false }
+  var query by rememberRouteState("network.query") { "" }
+  var showAdd by rememberRouteState("network.showAdd") { false }
+  var editing by rememberRouteState<NetworkConnection?>("network.editing") { null }
+  var pendingDelete by rememberRouteState<NetworkConnection?>("network.pendingDelete") { null }
 
   val keyword = query.trim()
   val visible = remember(connections, keyword) {
@@ -137,6 +140,8 @@ fun CineNetworkScreen(modifier: Modifier = Modifier) {
       }
     }
   }
+
+  val listState = rememberRouteListState("network.list")
 
   Column(
     modifier = modifier
@@ -171,6 +176,7 @@ fun CineNetworkScreen(modifier: Modifier = Modifier) {
     )
 
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .cineHazeSource(LocalCineHaze.current),

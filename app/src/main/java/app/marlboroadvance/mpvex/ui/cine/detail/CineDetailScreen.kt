@@ -102,6 +102,10 @@ import app.marlboroadvance.mpvex.ui.cine.tokens.LocalCineColors
 import app.marlboroadvance.mpvex.ui.cine.tokens.cineColorsForPoster
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.pressDownScale
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteIntState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteStateMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -152,22 +156,24 @@ fun CineDetailScreen(
   val baseColors = CineTheme.colors
   val screenHeight = rememberCineScreenHeightDp()
 
-  var item by remember(itemId) { mutableStateOf<EmbyItem?>(null) }
-  var loading by remember(itemId) { mutableStateOf(true) }
-  var error by remember(itemId) { mutableStateOf<String?>(null) }
-  var reloadTick by remember(itemId) { mutableIntStateOf(0) }
+  // 页面态随路由留存：从演员页 / 相关作品 / 播放器返回后，详情数据、选中的季、
+  // 正倒序、简介展开态与滚动位置都原样接回，不再整页重拉。
+  var item by rememberRouteState<EmbyItem?>("detail.item") { null }
+  var loading by rememberRouteState("detail.loading") { true }
+  var error by rememberRouteState<String?>("detail.error") { null }
+  var reloadTick by rememberRouteIntState("detail.reloadTick")
 
-  var episodes by remember(itemId) { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var children by remember(itemId) { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var seasonIndex by remember(itemId) { mutableIntStateOf(0) }
-  var seasonSelectionTouched by remember(itemId) { mutableStateOf(false) }
+  var episodes by rememberRouteState("detail.episodes") { emptyList<EmbyItem>() }
+  var children by rememberRouteState("detail.children") { emptyList<EmbyItem>() }
+  var seasonIndex by rememberRouteIntState("detail.seasonIndex")
+  var seasonSelectionTouched by rememberRouteState("detail.seasonSelectionTouched") { false }
   // 正序 / 倒序：长篇番剧追更时倒序更实用，且只影响本地展示
-  var descending by remember(itemId) { mutableStateOf(false) }
+  var descending by rememberRouteState("detail.descending") { false }
 
-  val favoriteOverrides = remember { mutableStateMapOf<String, Boolean>() }
-  var favoriteBusy by remember { mutableStateOf(false) }
-  var overrideTick by remember { mutableIntStateOf(0) }
-  var overviewExpanded by remember(itemId) { mutableStateOf(false) }
+  val favoriteOverrides = rememberRouteStateMap<String, Boolean>("detail.favoriteOverrides")
+  var favoriteBusy by rememberRouteState("detail.favoriteBusy") { false }
+  var overrideTick by rememberRouteIntState("detail.overrideTick")
+  var overviewExpanded by rememberRouteState("detail.overviewExpanded") { false }
 
   val similar by similarViewModel.similar.collectAsState()
   // 剧照地址：纯由条目字段推导，不发网络请求，所以可以在组合期同步算出来。
@@ -183,7 +189,7 @@ fun CineDetailScreen(
     }
   }
   // 全屏查看器当前下标；null = 关闭
-  var shotViewerIndex by remember(itemId) { mutableStateOf<Int?>(null) }
+  var shotViewerIndex by rememberRouteState<Int?>("detail.shotViewerIndex") { null }
   val play = rememberCinePlayController(libraryId = libraryId)
   val failedText = stringResource(R.string.cine_favorite_failed)
 
@@ -212,11 +218,11 @@ fun CineDetailScreen(
   // 与 Classic 共用同一个 DlnaCastManager 单例：在播放器里正在投的片子，
   // 这边的面板一打开就是「正在投屏」状态，不会当成新会话
   val dlnaManager = koinInject<DlnaCastManager>()
-  var castSheetShown by remember { mutableStateOf(false) }
+  var castSheetShown by rememberRouteState("detail.castSheetShown") { false }
 
   // ── 外部播放器 ──
-  var externalPlayers by remember { mutableStateOf<List<ExternalPlayerOption>?>(null) }
-  var externalLastKey by remember { mutableStateOf("") }
+  var externalPlayers by rememberRouteState<List<ExternalPlayerOption>?>("detail.externalPlayers") { null }
+  var externalLastKey by rememberRouteState("detail.externalLastKey") { "" }
 
   val downloadStatusLabel = currentDownload?.let { task ->
     when (task.status) {
@@ -243,7 +249,15 @@ fun CineDetailScreen(
     loading = false
   }
 
-  LaunchedEffect(itemId, reloadTick) { load() }
+  // 首屏加载闸门：已加载详情随路由留存，返回本页（如从演员页退回）不再重拉覆盖；
+  // reloadTick（刷新 / 重试）变化才重新拉取。
+  var loadSig by rememberRouteState<String?>("detail.loadSig") { null }
+  LaunchedEffect(itemId, reloadTick) {
+    val sig = "$itemId|$reloadTick"
+    if (loadSig == sig && item != null) return@LaunchedEffect
+    loadSig = sig
+    load()
+  }
 
   // 分集 / 子条目：Series 拉全部分集（后面按季分组），季 / 合集 / 播放列表拉这一层
   LaunchedEffect(item?.Id, item?.Type, server?.id) {
@@ -251,17 +265,22 @@ fun CineDetailScreen(
     val currentServer = server ?: return@LaunchedEffect
     val id = current.Id ?: return@LaunchedEffect
     when (current.Type) {
-      "Series" -> episodes = runCatching { viewModel.loadSeriesEpisodes(currentServer, id) }
-        .getOrDefault(emptyList())
+      // 已留存的子项直接复用：返回本页时不重复拉整部剧的分集 / 子条目
+      "Series" -> if (episodes.isEmpty()) {
+        episodes = runCatching { viewModel.loadSeriesEpisodes(currentServer, id) }
+          .getOrDefault(emptyList())
+      }
 
-      "Season", "BoxSet", "Playlist" -> children = runCatching {
-        viewModel.loadItems(
-          server = currentServer,
-          parentId = id,
-          recursive = false,
-          limit = 100,
-        ).items
-      }.getOrDefault(emptyList())
+      "Season", "BoxSet", "Playlist" -> if (children.isEmpty()) {
+        children = runCatching {
+          viewModel.loadItems(
+            server = currentServer,
+            parentId = id,
+            recursive = false,
+            limit = 100,
+          ).items
+        }.getOrDefault(emptyList())
+      }
     }
   }
 
@@ -269,7 +288,8 @@ fun CineDetailScreen(
   LaunchedEffect(item?.Id, server?.id, showRecommendations) {
     val current = item ?: return@LaunchedEffect
     val currentServer = server ?: return@LaunchedEffect
-    if (showRecommendations) similarViewModel.loadSimilar(currentServer, current)
+    // 同一详情已加载过相似推荐就跳过（返回本页不重复请求）；换到别的详情照常重拉
+    if (showRecommendations) similarViewModel.loadSimilarIfNeeded(currentServer, current)
   }
 
   // 从播放器返回：进度是异步上报的，延迟 800ms 等落库再拉，否则进度条停在旧值
@@ -308,7 +328,7 @@ fun CineDetailScreen(
     cineColorsForPoster(baseColors, posterColor)
   }
 
-  val listState = rememberLazyListState()
+  val listState = rememberRouteListState("detail.list")
   val backdropHeight: Dp = if (wide) {
     minOf(340.dp, (screenHeight * 0.42f).dp).coerceAtLeast(240.dp)
   } else {

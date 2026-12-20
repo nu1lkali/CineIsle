@@ -53,6 +53,8 @@ import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyImage
 import app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -83,12 +85,16 @@ data class EmbyLiveTvChannelScreen(val channel: EmbyItem) : Screen {
     val vm: EmbyViewModel = viewModel(factory = EmbyViewModel.factory(application))
     val server by vm.currentServer.collectAsState()
 
-    var programs by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
+    // 节目单与滚动位置随路由留存
+    val listState = rememberRouteListState("emby_livetv_channel.list")
+    var programs by rememberRouteState("emby_livetv_channel.programs") {
+      emptyList<EmbyItem>()
+    }
+    var loading by rememberRouteState("emby_livetv_channel.loading") { false }
 
     // 「现在」每 30 秒走一步：否则「正在播出」的高亮会停在进页面那一刻，
     // 演到下一个节目也不动（节目单是给人看时间的东西，时间必须自己走）。
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var now by rememberRouteState("emby_livetv_channel.now") { System.currentTimeMillis() }
     LaunchedEffect(Unit) {
       while (true) {
         now = System.currentTimeMillis()
@@ -97,8 +103,12 @@ data class EmbyLiveTvChannelScreen(val channel: EmbyItem) : Screen {
     }
 
     // 只在「服务器」变化时拉一次：24 小时窗口在一次浏览里不会变
+    var loadSig by rememberRouteState<String?>("emby_livetv_channel.loadSig") { null }
     LaunchedEffect(server?.id, channel.Id) {
       val current = server ?: return@LaunchedEffect
+      val sig = "${current.id}|${channel.Id}"
+      if (loadSig == sig && programs.isNotEmpty()) return@LaunchedEffect
+      loadSig = sig
       loading = true
       programs = vm
         .loadLiveTvPrograms(current, channelId = channel.Id, hoursAhead = 24)
@@ -148,6 +158,7 @@ data class EmbyLiveTvChannelScreen(val channel: EmbyItem) : Screen {
           )
 
           else -> LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

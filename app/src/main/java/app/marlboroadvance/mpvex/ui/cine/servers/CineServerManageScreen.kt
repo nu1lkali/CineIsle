@@ -67,6 +67,8 @@ import app.marlboroadvance.mpvex.ui.cine.components.CineStatePanel
 import app.marlboroadvance.mpvex.ui.cine.components.LocalCineHaze
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import kotlinx.coroutines.launch
 
 /**
@@ -105,12 +107,14 @@ fun CineServerManageScreen(modifier: Modifier = Modifier) {
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var showAdd by remember { mutableStateOf(false) }
-  var editing by remember { mutableStateOf<EmbyServer?>(null) }
-  var addUserOn by remember { mutableStateOf<EmbyServer?>(null) }
-  var pendingDelete by remember { mutableStateOf<EmbyServer?>(null) }
-  var backupPicker by remember { mutableStateOf<EmbyServer?>(null) }
-  var altPicker by remember { mutableStateOf<EmbyServer?>(null) }
+  // 页面态随路由留存：进子页面返回后列表位置与弹层状态原样接回
+  var showAdd by rememberRouteState("servers.showAdd") { false }
+  var editing by rememberRouteState<EmbyServer?>("servers.editing") { null }
+  var addUserOn by rememberRouteState<EmbyServer?>("servers.addUserOn") { null }
+  var pendingDelete by rememberRouteState<EmbyServer?>("servers.pendingDelete") { null }
+  var backupPicker by rememberRouteState<EmbyServer?>("servers.backupPicker") { null }
+  var altPicker by rememberRouteState<EmbyServer?>("servers.altPicker") { null }
+  val listState = rememberRouteListState("servers.list")
 
   Column(
     modifier = modifier
@@ -148,6 +152,7 @@ fun CineServerManageScreen(modifier: Modifier = Modifier) {
       )
     } else {
       LazyColumn(
+        state = listState,
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()

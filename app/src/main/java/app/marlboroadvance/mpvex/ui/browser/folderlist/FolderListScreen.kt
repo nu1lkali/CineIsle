@@ -111,6 +111,9 @@ import app.marlboroadvance.mpvex.ui.browser.states.EmptyState
 import app.marlboroadvance.mpvex.ui.browser.states.LoadingState
 import app.marlboroadvance.mpvex.ui.browser.states.PermissionDeniedState
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.history.RecentlyPlayedOps
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import app.marlboroadvance.mpvex.utils.permission.PermissionUtils
@@ -177,26 +180,31 @@ object FolderListScreen : Screen {
     val tapThumbnailToSelect by gesturePreferences.tapThumbnailToSelect.collectAsState()
     val enableRecentlyPlayed by advancedPreferences.enableRecentlyPlayed.collectAsState()
 
-    // UI state - use standalone states to avoid scroll issues with predictive back gesture
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
+    // UI state - 路由级留存：进文件夹 / 详情返回后滚动位置、弹层状态接回
+    val listState = rememberRouteListState("folder_list.list")
+    val gridState = rememberRouteGridState("folder_list.grid")
     val navigationBarHeight = LocalNavigationBarHeight.current
-    val isRefreshing = remember { mutableStateOf(false) }
+    val isRefreshing = rememberRouteState("folder_list.isRefreshing") { false }
     val sortDialogOpen = rememberSaveable { mutableStateOf(false) }
     val deleteDialogOpen = rememberSaveable { mutableStateOf(false) }
-    val showLinkDialog = remember { mutableStateOf(false) }
+    val showLinkDialog = rememberRouteState("folder_list.showLinkDialog") { false }
 
     // Search state
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var isSearching by rememberSaveable { mutableStateOf(false) }
-    var searchResults by remember { mutableStateOf<List<FileSystemItem>>(emptyList()) }
-    var isSearchLoading by remember { mutableStateOf(false) }
+    var searchResults by rememberRouteState("folder_list.searchResults") {
+      emptyList<FileSystemItem>()
+    }
+    var isSearchLoading by rememberRouteState("folder_list.isSearchLoading") { false }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
-    // Search logic
+    // Search logic：搜索词与结果随路由留存，返回本页不重新全盘搜索
+    var searchSig by rememberRouteState<String?>("folder_list.searchSig") { null }
     LaunchedEffect(searchQuery, isSearching) {
       if (isSearching && searchQuery.isNotBlank()) {
+        if (searchSig == searchQuery && searchResults.isNotEmpty()) return@LaunchedEffect
+        searchSig = searchQuery
         isSearchLoading = true
         try {
           val results = searchFoldersAndVideos(context, searchQuery)
@@ -208,14 +216,15 @@ object FolderListScreen : Screen {
           isSearchLoading = false
         }
       } else {
+        searchSig = null
         searchResults = emptyList()
         isSearchLoading = false
       }
     }
 
     // FAB state
-    val isFabVisible = remember { mutableStateOf(true) }
-    val isFabExpanded = remember { mutableStateOf(false) }
+    val isFabVisible = rememberRouteState("folder_list.isFabVisible") { true }
+    val isFabExpanded = rememberRouteState("folder_list.isFabExpanded") { false }
 
     // File picker
     val filePicker = rememberLauncherForActivityResult(

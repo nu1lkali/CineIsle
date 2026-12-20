@@ -83,6 +83,9 @@ import app.marlboroadvance.mpvex.ui.cine.components.LocalCineHaze
 import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.preferences.PreferencesScreen
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.history.RecentlyPlayedOps
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import app.marlboroadvance.mpvex.utils.permission.PermissionUtils
@@ -166,12 +169,13 @@ private fun CineAlbumFolderBrowser(modifier: Modifier = Modifier) {
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var searchOpen by remember { mutableStateOf(false) }
-  var query by rememberSaveable { mutableStateOf("") }
-  var sortOpen by remember { mutableStateOf(false) }
-  var moreOpen by remember { mutableStateOf(false) }
-  var pendingHide by remember { mutableStateOf<VideoFolder?>(null) }
-  var showLink by remember { mutableStateOf(false) }
+  // 页面态随路由留存：进文件夹 / 设置返回后搜索态、排序面板、隐藏确认原样接回
+  var searchOpen by rememberRouteState("local.searchOpen") { false }
+  var query by rememberRouteState("local.query") { "" }
+  var sortOpen by rememberRouteState("local.sortOpen") { false }
+  var moreOpen by rememberRouteState("local.moreOpen") { false }
+  var pendingHide by rememberRouteState<VideoFolder?>("local.pendingHide") { null }
+  var showLink by rememberRouteState("local.showLink") { false }
 
   // 回到本页（从文件夹里退出来）时重算「新增」角标 —— 与 Classic 同一时机
   val backstackSize = backStack.size
@@ -213,6 +217,10 @@ private fun CineAlbumFolderBrowser(modifier: Modifier = Modifier) {
     onPermissionGranted = { viewModel.refresh() },
   )
   val granted = permissionState.status is PermissionStatus.Granted
+
+  // 滚动位置随路由留存（网格 / 列表各一份）
+  val gridState = rememberRouteGridState("local.grid")
+  val listState = rememberRouteListState("local.list")
 
   Column(
     modifier = modifier
@@ -323,6 +331,7 @@ private fun CineAlbumFolderBrowser(modifier: Modifier = Modifier) {
           if (layoutMode == MediaLayoutMode.GRID) {
             LazyVerticalGrid(
               columns = GridCells.Fixed(columns),
+              state = gridState,
               modifier = Modifier.fillMaxSize(),
               contentPadding = PaddingValues(
                 start = space.screenH,
@@ -347,6 +356,7 @@ private fun CineAlbumFolderBrowser(modifier: Modifier = Modifier) {
             }
           } else {
             LazyColumn(
+              state = listState,
               modifier = Modifier.fillMaxSize(),
               contentPadding = PaddingValues(
                 start = space.screenH,

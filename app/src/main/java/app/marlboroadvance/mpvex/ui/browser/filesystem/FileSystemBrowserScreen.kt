@@ -107,6 +107,8 @@ import app.marlboroadvance.mpvex.ui.browser.states.BrowserSkeletonRows
 import app.marlboroadvance.mpvex.ui.browser.states.EmptyState
 import app.marlboroadvance.mpvex.ui.browser.states.PermissionDeniedState
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.media.CopyPasteOps
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import app.marlboroadvance.mpvex.utils.permission.PermissionUtils
@@ -180,26 +182,28 @@ fun FileSystemBrowserScreen(path: String? = null) {
   val itemsWereDeletedOrMoved by viewModel.itemsWereDeletedOrMoved.collectAsState()
   val showSubtitleIndicator by browserPreferences.showSubtitleIndicator.collectAsState()
 
-  // Use standalone local states instead of CompositionLocal to avoid scroll issues with predictive back gesture
-  val listState = remember { LazyListState() }
+  // 路由级滚动状态：进子目录 / 详情返回后接回原位置
+  val listState = rememberRouteListState("fsb.list")
   
   // UI state
-  val isRefreshing = remember { mutableStateOf(false) }
-  val showLinkDialog = remember { mutableStateOf(false) }
+  val isRefreshing = rememberRouteState("fsb.isRefreshing") { false }
+  val showLinkDialog = rememberRouteState("fsb.showLinkDialog") { false }
   val sortDialogOpen = rememberSaveable { mutableStateOf(false) }
   val deleteDialogOpen = rememberSaveable { mutableStateOf(false) }
   val renameDialogOpen = rememberSaveable { mutableStateOf(false) }
   val addToPlaylistDialogOpen = rememberSaveable { mutableStateOf(false) }
 
   // FAB visibility for scroll-based hiding
-  val isFabVisible = remember { mutableStateOf(true) }
-  val isFabExpanded = remember { mutableStateOf(false) }
+  val isFabVisible = rememberRouteState("fsb.isFabVisible") { true }
+  val isFabExpanded = rememberRouteState("fsb.isFabExpanded") { false }
   
   // Search state
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var isSearching by rememberSaveable { mutableStateOf(false) }
-  var searchResults by remember { mutableStateOf<List<FileSystemItem>>(emptyList()) }
-  var isSearchLoading by remember { mutableStateOf(false) }
+  var searchResults by rememberRouteState("fsb.searchResults") {
+    emptyList<FileSystemItem>()
+  }
+  var isSearchLoading by rememberRouteState("fsb.isSearchLoading") { false }
   val keyboardController = LocalSoftwareKeyboardController.current
   val focusRequester = remember { FocusRequester() }
   
@@ -368,8 +372,12 @@ fun FileSystemBrowserScreen(path: String? = null) {
     }
   }
 
+  // 搜索词 / 结果随路由留存：返回本页不重新搜索
+  var searchSig by rememberRouteState<String?>("fsb.searchSig") { null }
   LaunchedEffect(searchQuery, isSearching, isAtRoot, items) {
     if (isSearching && searchQuery.isNotBlank()) {
+      if (searchSig == searchQuery && searchResults.isNotEmpty()) return@LaunchedEffect
+      searchSig = searchQuery
       isSearchLoading = true
       try {
         searchResults = viewModel.search(context, searchQuery)
@@ -382,6 +390,7 @@ fun FileSystemBrowserScreen(path: String? = null) {
         isSearchLoading = false
       }
     } else {
+      searchSig = null
       searchResults = emptyList()
     }
   }

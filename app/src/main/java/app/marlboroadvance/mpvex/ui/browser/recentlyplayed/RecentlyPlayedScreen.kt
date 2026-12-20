@@ -82,6 +82,9 @@ import app.marlboroadvance.mpvex.ui.browser.states.EmptyState
 import app.marlboroadvance.mpvex.ui.utils.LazyGridSideScrollbar
 import app.marlboroadvance.mpvex.ui.utils.LazyListSideScrollbar
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -108,9 +111,10 @@ object RecentlyPlayedScreen : Screen {
     val navigationBarHeight = app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight.current
 
     // FAB visibility for scroll-based hiding
-    val isFabVisible = remember { mutableStateOf(true) }
-    val isFabExpanded = remember { mutableStateOf(false) }
-    val showLinkDialog = remember { mutableStateOf(false) }
+    // 页面态随路由留存：进详情 / 播放器返回后 FAB、弹层与滚动位置都接回
+    val isFabVisible = rememberRouteState("recent.isFabVisible") { true }
+    val isFabExpanded = rememberRouteState("recent.isFabExpanded") { false }
+    val showLinkDialog = rememberRouteState("recent.showLinkDialog") { false }
     
     val coroutineScope = rememberCoroutineScope()
     
@@ -175,8 +179,9 @@ object RecentlyPlayedScreen : Screen {
     }
 
     // Track scroll for FAB visibility - create states here to pass to content
-    val listState = remember { LazyListState() }
-    val gridState = remember { LazyGridState() }
+    // 路由级滚动状态：返回本页接回上次停留的位置（不再被重置到顶部）
+    val listState = rememberRouteListState("recent.list")
+    val gridState = rememberRouteGridState("recent.grid")
     val browserPreferences = koinInject<BrowserPreferences>()
     val mediaLayoutMode by browserPreferences.mediaLayoutMode.collectAsState()
     // 加载态骨架屏要跟真实版式一致（列数也照抄），否则内容落地时照样跳变

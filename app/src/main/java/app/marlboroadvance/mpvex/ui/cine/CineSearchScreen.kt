@@ -92,6 +92,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.discover.SearchRecommendViewMod
 import app.marlboroadvance.mpvex.ui.cine.components.CineChevronIcon
 import app.marlboroadvance.mpvex.ui.cine.components.CineSectionAction
 import app.marlboroadvance.mpvex.ui.cine.components.CineStatePanel
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
 import app.marlboroadvance.mpvex.ui.theme.LocalCardCorner
 import app.marlboroadvance.mpvex.presentation.components.pullrefresh.PullRefreshBox
 import app.marlboroadvance.mpvex.presentation.components.pullrefresh.PullRefreshGridBox
@@ -242,6 +244,8 @@ fun CineSearchOverlay(
   val cardWidth = (
     (screenWidth - space.screenH * 2 - space.itemGap * (columns - 1)) / columns
     ).coerceAtLeast(88.dp)
+  // 搜索结果网格的滚动位置随路由留存（搜索态本身已由 EmbySearchMemory 跨详情留存）
+  val resultsGridState = rememberRouteGridState("search.grid")
 
   Column(
     modifier = modifier
@@ -326,6 +330,7 @@ fun CineSearchOverlay(
           items = results,
           cardWidth = cardWidth,
           columns = columns,
+          state = resultsGridState,
           onClick = { media ->
             dismissKeyboard()
             play(media.item, media.resumeSeconds)
@@ -496,7 +501,7 @@ private fun CineSearchLanding(
   val space = CineTheme.space
   val context = LocalContext.current
   val isRefreshing = remember { mutableStateOf(false) }
-  val listState = rememberLazyListState()
+  val listState = rememberRouteListState("search.landing")
   val rows = remember(recommendItems) { recommendItems.chunked(2) }
   val scope = rememberCoroutineScope()
   var confirmClear by remember { mutableStateOf(false) }

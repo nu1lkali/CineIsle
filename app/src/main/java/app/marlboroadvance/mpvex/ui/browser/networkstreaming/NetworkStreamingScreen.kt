@@ -75,6 +75,8 @@ import app.marlboroadvance.mpvex.ui.browser.dialogs.EditConnectionSheet
 import app.marlboroadvance.mpvex.ui.browser.states.EmptyState
 import app.marlboroadvance.mpvex.ui.preferences.PreferencesScreen
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import app.marlboroadvance.mpvex.utils.media.MediaUtils
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -107,8 +109,10 @@ object NetworkStreamingScreen : Screen {
     val repository = koinInject<app.marlboroadvance.mpvex.repository.NetworkRepository>()
     val favorites by repository.getAllFavorites()
       .collectAsState(initial = emptyList())
-    var showAddSheet by remember { mutableStateOf(false) }
-    var editingConnection by remember { mutableStateOf<NetworkConnection?>(null) }
+    var showAddSheet by rememberRouteState("network_streaming.showAddSheet") { false }
+    var editingConnection by rememberRouteState<NetworkConnection?>(
+      "network_streaming.editingConnection",
+    ) { null }
     val navigationBarHeight = app.marlboroadvance.mpvex.ui.browser.LocalNavigationBarHeight.current
 
     // ⚠️ 必须用 rememberLazyListState()：原先是 `LazyListState()` —— 每次重组都新建一个
@@ -116,7 +120,7 @@ object NetworkStreamingScreen : Screen {
     //    整体失效，用户看到的就是「只有滚回顶部才见得到 FAB」。
     //    （另：原来的显隐逻辑还把赋值写在 derivedStateOf 里 —— 推导里改快照状态是反模式，
     //     会让推导结果与实际滚动不同步。现已整段删掉，改为常驻显示。）
-    val listState = rememberLazyListState()
+    val listState = rememberRouteListState("network_streaming.list")
 
     // ── 搜索 ────────────────────────────────────────────────────────────────
     // 这一页原来的放大镜是被注释掉的（`// Search functionality disabled for production`），

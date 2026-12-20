@@ -45,6 +45,8 @@ import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyCardStyle
 import app.marlboroadvance.mpvex.ui.browser.emby.components.EmbyMediaCard
 import app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,15 +81,23 @@ object EmbyLiveTvScreen : Screen {
     val vm: EmbyViewModel = viewModel(factory = EmbyViewModel.factory(application))
     val server by vm.currentServer.collectAsState()
 
-    var channels by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    // 频道列表 / 正在播出随路由留存；返回本页直接复用，换服务器才重新加载
+    val gridState = rememberRouteGridState("emby_livetv.grid")
+    var channels by rememberRouteState("emby_livetv.channels") { emptyList<EmbyItem>() }
     /** 频道 Id → 正在播出的节目（来自一次全频道节目单请求） */
-    var nowPlaying by remember { mutableStateOf<Map<String, EmbyItem>>(emptyMap()) }
-    var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var nowPlaying by rememberRouteState("emby_livetv.nowPlaying") {
+      emptyMap<String, EmbyItem>()
+    }
+    var loading by rememberRouteState("emby_livetv.loading") { false }
+    var message by rememberRouteState<String?>("emby_livetv.message") { null }
 
     // 只在「服务器」变化时拉一次：频道列表很稳，没必要每次重组都请求
+    var loadSig by rememberRouteState<String?>("emby_livetv.loadSig") { null }
     LaunchedEffect(server?.id) {
       val current = server ?: return@LaunchedEffect
+      val sig = "${current.id}"
+      if (loadSig == sig && channels.isNotEmpty()) return@LaunchedEffect
+      loadSig = sig
       loading = true
       message = null
       val list = withContext(Dispatchers.IO) { vm.loadLiveTvChannels(current) }
@@ -131,6 +141,7 @@ object EmbyLiveTvScreen : Screen {
           )
           channels.isNotEmpty() -> LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 110.dp),
+            state = gridState,
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

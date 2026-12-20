@@ -66,6 +66,9 @@ import app.marlboroadvance.mpvex.ui.cine.components.cineHazeSource
 import app.marlboroadvance.mpvex.ui.theme.LocalCardCorner
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.pressDownScale
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteGridState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteListState
+import app.marlboroadvance.mpvex.ui.utils.rememberRouteState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -97,13 +100,19 @@ fun CineLiveTvScreen(modifier: Modifier = Modifier) {
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var channels by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var nowPlaying by remember { mutableStateOf<Map<String, EmbyItem>>(emptyMap()) }
-  var loading by remember { mutableStateOf(false) }
-  var message by remember { mutableStateOf<String?>(null) }
+  // 频道列表与"正在播"随路由留存；返回本页不再重拉（换服务器才重新加载）
+  var channels by rememberRouteState("livetv.channels") { emptyList<EmbyItem>() }
+  var nowPlaying by rememberRouteState("livetv.nowPlaying") { emptyMap<String, EmbyItem>() }
+  var loading by rememberRouteState("livetv.loading") { false }
+  var message by rememberRouteState<String?>("livetv.message") { null }
+  val gridState = rememberRouteGridState("livetv.grid")
 
+  var loadSig by rememberRouteState<String?>("livetv.loadSig") { null }
   LaunchedEffect(server?.id) {
     val current = server ?: return@LaunchedEffect
+    val sig = "${current.id}"
+    if (loadSig == sig && channels.isNotEmpty()) return@LaunchedEffect
+    loadSig = sig
     loading = true
     message = null
     val list = withContext(Dispatchers.IO) { vm.loadLiveTvChannels(current) }
@@ -153,6 +162,7 @@ fun CineLiveTvScreen(modifier: Modifier = Modifier) {
         )
         LazyVerticalGrid(
           columns = GridCells.Fixed(2),
+          state = gridState,
           modifier = Modifier
             .fillMaxSize()
             .cineHazeSource(LocalCineHaze.current),
@@ -304,9 +314,11 @@ fun CineLiveTvGuideScreen(channel: EmbyItem, modifier: Modifier = Modifier) {
   val type = CineTheme.type
   val space = CineTheme.space
 
-  var programs by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-  var loading by remember { mutableStateOf(false) }
-  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  // 节目单随路由留存：从节目单里起播 / 切后台回来仍是原来的节目单与原位置
+  var programs by rememberRouteState("guide.programs") { emptyList<EmbyItem>() }
+  var loading by rememberRouteState("guide.loading") { false }
+  var now by rememberRouteState("guide.now") { System.currentTimeMillis() }
+  val listState = rememberRouteListState("guide.list")
 
   LaunchedEffect(Unit) {
     while (true) {
@@ -315,8 +327,12 @@ fun CineLiveTvGuideScreen(channel: EmbyItem, modifier: Modifier = Modifier) {
     }
   }
 
+  var loadSig by rememberRouteState<String?>("guide.loadSig") { null }
   LaunchedEffect(server?.id, channel.Id) {
     val current = server ?: return@LaunchedEffect
+    val sig = "${current.id}|${channel.Id}"
+    if (loadSig == sig && programs.isNotEmpty()) return@LaunchedEffect
+    loadSig = sig
     loading = true
     programs = withContext(Dispatchers.IO) {
       vm.loadLiveTvPrograms(current, channelId = channel.Id, hoursAhead = 24)
@@ -364,6 +380,7 @@ fun CineLiveTvGuideScreen(channel: EmbyItem, modifier: Modifier = Modifier) {
       )
 
       else -> LazyColumn(
+        state = listState,
         modifier = Modifier
           .fillMaxSize()
           .cineHazeSource(LocalCineHaze.current),
