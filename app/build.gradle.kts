@@ -5234,7 +5234,10 @@ android {
     //        单条播放、随机播放、多版本/分集队列共用此函数，一处收紧全部覆盖。
     //     ② launchSingle 加 emby_single_launch 标记，PlayerActivity.onNewIntent 据此
     //        清空上一场残留的 playlist / ItemId 平行数组，避免 singleTask 复用时串台。
-    versionCode = 4085
+    // versionCode 4086（修复轮，不涨名，versionName 仍为 1.7.19）：播放器「下一集」图标
+    //     切集后立刻拖进度条会重播一次滑入动画。SkipEpisodeIcon 记住已播过的 pressTick，
+    //     只有 tick 变大才算一次新点击，控件重建带入的旧值不再误触发。
+    versionCode = 4086
     versionName = "1.7.19"
 
     vectorDrawables {

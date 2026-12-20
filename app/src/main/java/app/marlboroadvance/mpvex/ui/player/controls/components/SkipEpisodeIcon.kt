@@ -64,8 +64,15 @@ fun SkipEpisodeIcon(
   val zoom = remember { Animatable(1f) }
   val fade = remember { Animatable(1f) }
 
+  // 首次挂载时记录当前 pressTick：若控件因为布局/重组被重新创建，
+  // 初始化进来的 pressTick 可能已是「上一次点击」的旧值（例如切集后仍为 1），
+  // 不记录的话 LaunchedEffect 会把它当成一次新点击重播一次动画。
+  // 普通数组而非 State：记录只用于比较，不需要驱动重组。
+  val lastTick = remember { intArrayOf(pressTick) }
+
   LaunchedEffect(pressTick) {
-    if (pressTick == 0) return@LaunchedEffect
+    if (pressTick <= lastTick[0]) return@LaunchedEffect
+    lastTick[0] = pressTick
 
     // 先瞬移回起点，再播「进入」——这样每次点击都是完整的一次滑入，
     // 而不是从当前位置继续（否则第二下就是原地不动）。
