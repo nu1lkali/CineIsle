@@ -263,6 +263,15 @@ internal class ExoPlayerPool(
    */
   private val skipped = HashSet<Int>()
 
+  /**
+   * 整个队列都被用户锁定到别的内核（mpv）时为 true。
+   *
+   * 与 [skipped] 的区别：那条是按页号记账（个别条目被兜底/预判交给 mpv），
+   * 这条路是「当前会话里所有页都不该由内置内核出实例」—— 包括滑到的新页。
+   * 为 true 时 [acquire] 直接返回 null，[onPageChanged] 也不会再建窗口。
+   */
+  private var skipAll = false
+
   /** 当前真正出声出画面的那一条 */
   private var activeIndex = -1
 
@@ -281,7 +290,7 @@ internal class ExoPlayerPool(
    * 返回 null = 这一条已经交给别的内核（见 [skipped]），池子不为它建实例。
    */
   private fun acquire(index: Int, url: String): ExoPlayer? {
-    if (index in skipped) return null
+    if (skipAll || index in skipped) return null
     players[index]?.let { return it }
     val player =
       build(
@@ -1220,6 +1229,34 @@ internal class ExoPlayerPool(
   }
 
   /**
+   * 把**整个队列**交给别的内核（用户在控制栏把队列锁定到 mpv）。
+   *
+   * 与逐条 [handOffToOtherEngine] 的区别：不是「这次窗口里的三页」，而是从现在起
+   * 池子不再为**任何**页建实例（[skipAll]），包括之后才滑到的新页。这样每条视频
+   * 都不会先建一个必然失败的 ExoPlayer、再黑一下切走。
+   *
+   * 现有实例全部释放：mpv 是进程级单例，解码器 / 软解上下文都要让给它。
+   * 页面登记（[surfaces] 等）仍由页面的 `detach` 在重组时自行撤掉，这里不碰。
+   */
+  fun handOffAllToOtherEngine() {
+    skipAll = true
+    players.keys.toList().forEach(::releaseSlot)
+  }
+
+  /**
+   * 取消「整队交给别的内核」（用户把队列切回内置内核 / 自动）。
+   *
+   * @param keepSkipped 切换后仍归 mpv 的页号：
+   *   · 自动模式传此前交给 mpv 的条目（[skipped] 语义不变）；
+   *   · 固定内置模式传空集（全部收回）。
+   */
+  fun reclaimFromOtherEngine(keepSkipped: Set<Int> = emptySet()) {
+    skipAll = false
+    skipped.clear()
+    skipped.addAll(keepSkipped)
+  }
+
+  /**
    * 释放某个 index 的**实例**。
    *
    * 刻意不碰 [surfaces] / [containers] / [videoSizes] —— 那三份是页面的登记，
@@ -1274,6 +1311,7 @@ internal class ExoPlayerPool(
     forceSoftware.clear()
     forcePlatformSoftware.clear()
     skipped.clear()
+    skipAll = false
     mainHandler.removeCallbacksAndMessages(null)
     players.clear()
     activeIndex = -1

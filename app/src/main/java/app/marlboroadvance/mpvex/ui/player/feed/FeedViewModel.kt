@@ -78,6 +78,15 @@ class FeedViewModel(
   var landscape by mutableStateOf(false)
 
   /**
+   * 本队列的播放内核模式（见 [FeedKernelMode]）。
+   *
+   * 默认 [FeedKernelMode.AUTO] = 原有行为。用户在控制栏的内核控件上单击后进入
+   * 「固定内核」模式：Activity 侧据此把本队列后续条目直接交给所选内核并禁用自动回退。
+   * 只活在本次播放会话，不持久化。
+   */
+  var kernelMode by mutableStateOf(FeedKernelMode.AUTO)
+
+  /**
    * 每个下标对应的失败原因。
    *
    * 留着是为了在画面上给一句人话 + 重试，而不是让用户对着黑屏干等 ——

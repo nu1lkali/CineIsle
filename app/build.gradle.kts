@@ -5237,8 +5237,11 @@ android {
     // versionCode 4086（修复轮，不涨名，versionName 仍为 1.7.19）：播放器「下一集」图标
     //     切集后立刻拖进度条会重播一次滑入动画。SkipEpisodeIcon 记住已播过的 pressTick，
     //     只有 tick 变大才算一次新点击，控件重建带入的旧值不再误触发。
-    versionCode = 4086
-    versionName = "1.7.19"
+    // versionName 1.7.20 / 4087（功能轮，末段 +1）：视界流控制栏新增队列级播放内核切换 ——
+    //     单击在 自动 → mpv → 内置（Media3）之间循环；选定后本队列后续视频固定走该
+    //     内核并禁用自动回退链（不再每条视频都重新试一遍软解 / 换内核）。
+    versionCode = 4087
+    versionName = "1.7.20"
 
     vectorDrawables {
       useSupportLibrary = true

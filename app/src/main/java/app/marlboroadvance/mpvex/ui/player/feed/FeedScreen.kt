@@ -103,6 +103,13 @@ interface FeedPlayerController {
    */
   fun playInMpv()
 
+  /**
+   * 单击切换本队列的播放内核：默认 → mpv → 内置（Media3）→ 默认（见 [FeedKernelMode]）。
+   *
+   * 切到固定内核后当前这一条立刻交接、其余条目固定走该内核，自动回退链关闭。
+   */
+  fun cycleKernelMode()
+
   fun exit()
 }
 
@@ -234,6 +241,21 @@ internal fun FeedScreen(
         icon = { Icon(Icons.Filled.Refresh, contentDescription = "重载", tint = Color.White, modifier = Modifier.size(26.dp)) },
         onClick = { vm.requestReload() },
       )
+      // 播放内核：单击在 自动 → mpv → 内置（Media3）之间循环。
+      // 圆钮里直接写当前档位短名而不是图标 —— 这是「模式」，只看图标分不出现在锁在
+      // 哪个内核上；容器透明度（toolbarAlpha）与其它按钮同一套，这里不用另外处理。
+      FeedToolButton(
+        icon = {
+          Text(
+            text = vm.kernelMode.label,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        },
+        onClick = { controller.cycleKernelMode() },
+      )
     }
     if (toolbarBottomLeft) {
       Row(
@@ -364,16 +386,20 @@ internal fun FeedScreen(
           }
           // 「换 mpv」不是重试的同义词：它换的是**内核**（解复用器 + 解码器全换）。
           // 编码/容器本机解不了这类失败，点多少次「重试」都还是同一句话，只有这条路能过。
-          Surface(
-            onClick = { controller.playInMpv() },
-            shape = RoundedCornerShape(20),
-            color = Color.White.copy(alpha = 0.16f),
-          ) {
-            Text(
-              text = "用 mpv 播放",
-              color = Color.White,
-              modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
+          // 已锁在 mpv 内核时不显示：当前用的就是 mpv，再点一次没有意义
+          // （内置内核锁定下仍显示 —— 它是用户主动改换内核，不是自动回退）。
+          if (vm.kernelMode != FeedKernelMode.MPV) {
+            Surface(
+              onClick = { controller.playInMpv() },
+              shape = RoundedCornerShape(20),
+              color = Color.White.copy(alpha = 0.16f),
+            ) {
+              Text(
+                text = "用 mpv 播放",
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+              )
+            }
           }
         }
       }

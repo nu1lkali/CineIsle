@@ -195,6 +195,22 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
   /** 离开某条 mpv 条目时的播放位置（秒），滑回来时据此续播 */
   private val mpvResumeSec = HashMap<Int, Double>()
 
+  /**
+   * 这一条当前是否应由 mpv 负责（唯一判据，别在别处直接比较 `mpvServed` / `mpvIndex`）。
+   *
+   * - 队列锁定到 mpv（[FeedKernelMode.MPV]）：**所有**条目都归 mpv，不再先走内置内核；
+   * - 队列锁定到内置（[FeedKernelMode.MEDIA]）：谁都不归 mpv；
+   * - 自动（[FeedKernelMode.AUTO]）：只有此前被预判 / 兜底 / 手动交给 mpv 的条目归它。
+   *
+   * 在组合期调用会同时订阅 [FeedViewModel.kernelMode] 与 [mpvServed]，
+   * 模式一换页面就重组去接对应的画面层（见 [FeedVideoPage]）。
+   */
+  private fun mpvOwns(index: Int): Boolean = when (viewModel.kernelMode) {
+    FeedKernelMode.MPV -> true
+    FeedKernelMode.MEDIA -> false
+    FeedKernelMode.AUTO -> index in mpvServed
+  }
+
   /** 本次起播的时刻，用来做加载看门狗 */
   private var loadStartedAt = 0L
 
@@ -326,26 +342,33 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
           // 否则落定后 `syncMpvWithIndex` 可能已经错过（settledPage 早已发出），
           // 画面就停在上一帧。手动滑动时 targetPage 是用户要去的页，照常先停。
           leaveMpvFor(page, pagerState.targetPage)
-          // 起播前预判：内置内核必解不了的容器/编码在这里就交给 mpv，
-          // 用户不必先看两轮失败（判据见 startPlanOf）。必须先于 onPageChanged：
-          // 那一调会把这一页标记成 skipped，池子才不会白建一个必然失败的实例。
-          // ⚠️ 横竖屏切换期间不做：那几帧里 Pager 的页码是布局副作用带出来的漂移值，
-          // 照它起 mpv 会「先响一下别的片子」。漂移窗口只有两帧，不预判不影响结果 ——
-          // 兜底链照样会把这一条送到 mpv，只是多花一轮。
-          if (!orientationLock) preRouteToMpv(page)
-          pool.onPageChanged(
-            center = page,
-            urlOf = { index -> viewModel.items.getOrNull(index)?.url },
-            preferFfmpeg = { index ->
-              viewModel.items.getOrNull(index)?.let { startPlanOf(it) == FeedStartPlan.FFMPEG } == true
-            },
-          )
+          // 队列锁定到 mpv（[FeedKernelMode.MPV]）时整队不再碰内置内核：
+          // 不预判、不调 onPageChanged —— 池子那边 skipAll 也不会为任何页建实例，
+          // 这一页由落定后的 syncMpvWithIndex 直接交给 mpv。这正是「禁用自动回退」。
+          val mpvLocked = viewModel.kernelMode == FeedKernelMode.MPV
+          if (!mpvLocked) {
+            // 起播前预判：内置内核必解不了的容器/编码在这里就交给 mpv，
+            // 用户不必先看两轮失败（判据见 startPlanOf）。必须先于 onPageChanged：
+            // 那一调会把这一页标记成 skipped，池子才不会白建一个必然失败的实例。
+            // ⚠️ 横竖屏切换期间不做：那几帧里 Pager 的页码是布局副作用带出来的漂移值，
+            // 照它起 mpv 会「先响一下别的片子」。漂移窗口只有两帧，不预判不影响结果 ——
+            // 兜底链照样会把这一条送到 mpv，只是多花一轮。
+            // ⚠️ 只在默认模式做：锁定内置内核时预判会把条目推给 mpv，违背「固定内核」。
+            if (!orientationLock && viewModel.kernelMode == FeedKernelMode.AUTO) preRouteToMpv(page)
+            pool.onPageChanged(
+              center = page,
+              urlOf = { index -> viewModel.items.getOrNull(index)?.url },
+              preferFfmpeg = { index ->
+                viewModel.items.getOrNull(index)?.let { startPlanOf(it) == FeedStartPlan.FFMPEG } == true
+              },
+            )
+          }
           if (!orientationLock) {
             // 相邻那条在用户滑过来之前就已经 prepare 完，它的真实时长、进度、首帧
             // 状态全都在手边 —— 一次抄回来，UI 不需要先退回「未知」再等心跳填。
             // 只在这一页**就是当前条**时才抄：滑动途中 currentPage 会先于 settledPage
             // 变成下一页，此刻 vm.index 还没跟上，抄进去的会是一份对不上号的进度。
-            if (page == viewModel.index) viewModel.applySnapshot(pool.snapshotOf(page))
+            if (page == viewModel.index) applySnapshotFor(page)
             endHandled = false
             // 换页 = 换了一张片子：闸门的累计只对上一张有意义，必须一起清零
             endGuard.reset()
@@ -365,7 +388,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
               // syncFromPager 刚把 index 换过来，这里立刻用该页实例上的真实值把整套
               // 状态盖回去 —— 同一帧内完成，界面就没有「进度条先塌成细线、再被撑回来」
               // 的中间态。这就是切条时那下闪烁的根治点。
-              viewModel.applySnapshot(pool.snapshotOf(page))
+              applySnapshotFor(page)
               // mpv 只服务个别条目：滑走就停、滑回来再接管（mpv 是进程级单例，
               // 同一时刻只能有一条在用它 —— 见 switchToMpv 的说明）
               syncMpvWithIndex(page)
@@ -377,7 +400,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
           val target = viewModel.index
           // 自动续播走的是「改下标 → 滚过去」这条路，不经过 settledPage，所以这里
           // 也得回填一次 —— 否则滚过去的那小半秒里，进度条显示的还是上一条的数值。
-          viewModel.applySnapshot(pool.snapshotOf(target))
+          applySnapshotFor(target)
           // 自动续播同样要结算 mpv：下一条若是普通条目，必须把 mpv 停下（否则上一条
           // 的声音会跟着走），若是交给过 mpv 的条目则重新接管。
           syncMpvWithIndex(target)
@@ -405,9 +428,21 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
         LaunchedEffect(viewModel.playToken) {
           if (viewModel.playToken == 0) return@LaunchedEffect
           val item = viewModel.current ?: return@LaunchedEffect
-          pool.reloadCurrent(item.url)
           val resume = viewModel.consumeReloadSeek()
-          if (resume > 1.0) restoreSeek(resume)
+          // 交给 mpv 的条目（兜底条目 / 整队锁定 mpv）没有「重载 ExoPlayer」这回事：
+          // 错误卡片上的「重试」重新下发给 mpv 即可，否则在锁定 mpv 的队列里重试
+          // 什么都不做（池子里根本没有它的实例）。
+          if (mpvOwns(viewModel.index)) {
+            if (ensureMpvHost()) {
+              mpvRetriedIndex = -1
+              loadStartedAt = SystemClock.elapsedRealtime()
+              mpvEngine.play(item.url)
+              if (resume > 1.0) resumeMpvAt(resume)
+            }
+          } else {
+            pool.reloadCurrent(item.url)
+            if (resume > 1.0) restoreSeek(resume)
+          }
         }
 
         Box(
@@ -522,9 +557,10 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     item: FeedItem,
     pool: ExoPlayerPool,
   ) {
-    // 读一次「这一条是否已交给 mpv」：它决定了这一页还要不要接 ExoPlayer 的画面。
+    // 读一次「这一条当前是否由 mpv 负责」：它决定了这一页还要不要接 ExoPlayer 的画面。
     // 在组合里读（而不是在 update 回调里读）是为了让这层在身份变化时重新走一次 update。
-    val servedByMpv = index in mpvServed
+    // mpvOwns 同时读队列内核模式与 mpvServed ⇒ 切换内核控件时这一页会重组并改接画面层。
+    val servedByMpv = mpvOwns(index)
     Box(modifier = Modifier.fillMaxSize()) {
       AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -601,7 +637,9 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     // ── mpv 接管的那一条：状态改从 mpv 读 ──
     // 两条内核的状态字段完全对不上（playWhenReady / STATE_BUFFERING ↔ pause /
     // paused-for-cache），所以这里必须整段分流，不能混着读。
-    if (mpvIndex == idx) {
+    // 用 mpvOwns 而非 mpvIndex：队列锁在 mpv 时新页刚翻过来、mpv 还没起（mpvIndex=-1）
+    // 的那一小段，也必须留在 mpv 分支，不能去读已经没有实例的 ExoPlayer 池。
+    if (mpvOwns(idx)) {
       tickMpv(idx)
       return
     }
@@ -796,7 +834,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
       return
     }
     // 已经在由 mpv 负责的条目：没必要再走 ExoPlayer 的兜底链
-    if (index in mpvServed) return
+    if (mpvOwns(index)) return
 
     // ── 换内核前的否决 ──
     // 这一条**已经出过画面**说明解码链路是通的：此刻报「容器解析失败」更可能是
@@ -809,6 +847,16 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
         "FeedDecoder",
         "ignore transient container error while playing index=$index: $reason",
       )
+      return
+    }
+
+    // ── 固定内核模式：禁用自动回退 ──
+    // 用户已经明确锁定内核（mpv 在外层已直接 return；这里是锁内置 Media3）。
+    // 此时只把失败如实画成错误卡片，不再自作主张切软解 / 换 mpv ——
+    // 这正是「明知本队列在某内核放不了，不让每条视频再逐级回退一遍」的含义。
+    // 想换内核由用户点控制栏的内核控件（或错误卡片上的「用 mpv 播放」）显式决定。
+    if (viewModel.kernelMode != FeedKernelMode.AUTO) {
+      viewModel.errors[index] = reason
       return
     }
 
@@ -857,7 +905,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
    */
   private fun switchToMpv(index: Int) {
     val item = viewModel.items.getOrNull(index) ?: return
-    if (index in mpvServed) return
+    if (mpvOwns(index)) return
     android.util.Log.w(
       "FeedDecoder",
       "handoff-to-mpv index=$index container=${item.container ?: "unknown"} " +
@@ -894,9 +942,12 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
    */
   private fun preRouteToMpv(index: Int): Boolean {
     if (index !in viewModel.items.indices) return false
+    // 只有默认（自动）模式才允许起播前预判：锁定内置内核时预判会把条目推给 mpv，
+    // 违背「固定内核」；锁定 mpv 时由整队逻辑直接交给 mpv，不走单个预判。
+    if (viewModel.kernelMode != FeedKernelMode.AUTO) return false
     // 已经在由 mpv 负责的条目：起播交给 syncMpvWithIndex（它会带续播位置），
     // 这里再 play 一次会把这个位置冲掉。
-    if (index in mpvServed) return false
+    if (mpvOwns(index)) return false
     val item = viewModel.items[index]
     if (startPlanOf(item) != FeedStartPlan.MPV) return false
     // mpv 起不来就退回内置内核：预判的目的是「省一轮」，不是「唯一出路」——
@@ -958,15 +1009,19 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     if (mpvIndex == index) {
       // 索引对得上，但画面层可能因为上一轮翻页被收起（Surface 已销毁）。
       // 这是幂等自愈：该条仍由 mpv 负责时重新亮出来，并立刻尝试 pump。
-      if (index in mpvServed && !mpvVisible) {
+      if (mpvOwns(index) && !mpvVisible) {
         mpvVisible = true
         mpvEngine.pump()
       }
       return
     }
     val item = viewModel.items.getOrNull(index)
-    if (item != null && index in mpvServed) {
-      if (mpvIndex != index) mpvEngine.stop()
+    if (item != null && mpvOwns(index)) {
+      if (!ensureMpvHost()) {
+        viewModel.errors[index] = "无法播放：mpv 内核初始化失败"
+        return
+      }
+      if (mpvIndex >= 0) mpvEngine.stop()
       mpvIndex = index
       mpvRetriedIndex = -1
       mpvVisible = true
@@ -1048,7 +1103,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
 
   override fun togglePlayPause() {
     // mpv 接管的那条：两条内核的「暂停」不是一个字段，必须分流
-    if (mpvIndex == viewModel.index) {
+    if (mpvOwns(viewModel.index)) {
       val next = !mpvEngine.isPaused()
       mpvEngine.setPaused(!next)
       viewModel.paused = !next
@@ -1089,7 +1144,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
 
   override fun reload(url: String, resumeSec: Double) {
     // 已交给 mpv 的条目没有「重载 ExoPlayer」这回事：重新下发给 mpv 即可
-    if (mpvIndex == viewModel.index) {
+    if (mpvOwns(viewModel.index)) {
       mpvEngine.play(url)
       return
     }
@@ -1111,7 +1166,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     val name = "CineIsle_" +
       SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date()) + ".png"
 
-    if (mpvIndex == viewModel.index) {
+    if (mpvOwns(viewModel.index)) {
       shootMpvFrame(name)
       return
     }
@@ -1216,20 +1271,153 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
 
   /** 错误卡片上的「用 mpv 播放」：用户主动换内核，与自动兜底走同一条路 */
   override fun playInMpv() {
+    // 固定内置内核期间点它 = 用户明确要求改用 mpv：连队列模式一起切到 mpv，
+    // 否则下一条又被固定内核挡回内置，等于这个选择只对当前一条生效。
+    if (viewModel.kernelMode == FeedKernelMode.MEDIA) {
+      setKernelMode(FeedKernelMode.MPV)
+      return
+    }
     switchToMpv(viewModel.index)
+  }
+
+  /** 控制栏内核控件：单击切到下一档（自动 → mpv → 内置 → 自动，见 [FeedKernelMode]） */
+  override fun cycleKernelMode() {
+    setKernelMode(viewModel.kernelMode.next())
+  }
+
+  /**
+   * 应用队列级内核模式。
+   *
+   * 三层动作必须一起做完，否则会留下「界面说锁在 mpv、池子还在为下一页建实例」这类乱账：
+   * ① 改 [FeedViewModel.kernelMode]（Compose 据此重组 [FeedVideoPage] 的画面来源）；
+   * ② 结算池子：进 mpv 时整队放手（[ExoPlayerPool.handOffAllToOtherEngine]），
+   *    回内置/自动时按新模式收回（[ExoPlayerPool.reclaimFromOtherEngine]）并重建窗口；
+   * ③ 当前这一条立刻交接：保留播放位置与暂停状态。
+   */
+  private fun setKernelMode(next: FeedKernelMode) {
+    val prev = viewModel.kernelMode
+    if (next == prev) return
+    val idx = viewModel.index
+    val item = viewModel.items.getOrNull(idx)
+    if (item == null) {
+      viewModel.kernelMode = next
+      return
+    }
+
+    // 交接前记下当前播放位置与暂停态：换内核要接着播，不能弹回开头或自己播起来
+    val resumeSec = currentPositionSec()
+    val wasMpv = mpvOwns(idx)
+    val wasPaused = if (wasMpv) mpvEngine.isPaused() else {
+      pool.snapshotOf(idx)?.let { !it.playing } ?: viewModel.paused
+    }
+
+    if (next == FeedKernelMode.MPV) {
+      // mpv 起不来就拒绝切换、保持原模式 —— 挂在「已锁 mpv」却一直黑屏更糟
+      if (!ensureMpvHost()) {
+        viewModel.showHint("无法切换到 mpv：内核初始化失败")
+        return
+      }
+      viewModel.kernelMode = next
+      // 整队放手：释放全部 ExoPlayer 实例，之后任何页都不再建实例
+      pool.handOffAllToOtherEngine()
+      // 当前这条立刻交给 mpv 续播（画面层已由 ensureMpvHost 确保存在）
+      if (mpvIndex != idx) {
+        if (mpvIndex >= 0) mpvEngine.stop()
+        mpvIndex = idx
+        mpvRetriedIndex = -1
+        endHandled = false
+        endGuard.reset()
+        loadStartedAt = SystemClock.elapsedRealtime()
+        mpvVisible = true
+        mpvEngine.play(item.url)
+        mpvEngine.setPaused(wasPaused)
+        if (resumeSec > 1.0) resumeMpvAt(resumeSec)
+      } else {
+        // 已经在 mpv 上（自动模式下这条本来就是 mpv 兜底条目）：保持原样，只确保可见
+        mpvVisible = true
+        mpvEngine.pump()
+      }
+      viewModel.showHint(next.hint)
+      return
+    }
+
+    // ── 切回自动 / 固定内置 ──
+    viewModel.kernelMode = next
+    if (!mpvOwns(idx) && wasMpv) {
+      // mpv 若正占着这一条：先停它（否则 Exo 起播时两条音轨会叠一下），位置留给 Exo 续播
+      if (mpvIndex >= 0) mpvResumeSec[mpvIndex] = mpvEngine.positionSec()
+      mpvEngine.stop()
+      mpvIndex = -1
+      mpvVisible = false
+    }
+    val keepMpv = if (next == FeedKernelMode.AUTO) mpvServed.toSet() else emptySet()
+    pool.reclaimFromOtherEngine(keepMpv)
+    // 按新模式重建 ExoPlayer 窗口（当前条 + 相邻页；AUTO 下仍归 mpv 的页会被池子跳过）
+    pool.onPageChanged(
+      center = idx,
+      urlOf = { i -> viewModel.items.getOrNull(i)?.url },
+      preferFfmpeg = { i ->
+        viewModel.items.getOrNull(i)?.let { startPlanOf(it) == FeedStartPlan.FFMPEG } == true
+      },
+    )
+    if (mpvOwns(idx)) {
+      // 新模式仍由 mpv 负责（AUTO + 这条此前已在 mpvServed）：保持 / 重新接管 mpv
+      syncMpvWithIndex(idx)
+      applySnapshotFor(idx)
+      viewModel.showHint(next.hint)
+      return
+    }
+    mpvVisible = false
+    pool.setPlayWhenReady(!wasPaused)
+    applySnapshotFor(idx)
+    if (resumeSec > 1.0) restoreSeek(resumeSec * 1000.0)
+    viewModel.showHint(next.hint)
+  }
+
+  /**
+   * 把某一页此刻的播放状态抄进 UI 状态。
+   *
+   * mpv 负责的页（兜底条目 / 整队锁 mpv）在池子里没有实例，直接读池子只会拿到 null，
+   * 把时长和进度全清掉、等 250ms 心跳再填回来 —— 那就是一条明显的闪动。
+   * 这里按负责内核分流：mpv 页读 mpv 引擎，其余照旧读池子快照。
+   */
+  private fun applySnapshotFor(page: Int) {
+    if (mpvOwns(page) && mpvIndex == page) {
+      viewModel.applySnapshot(
+        FeedPlaybackSnapshot(
+          durationMs = (mpvEngine.durationSec() * 1000.0).toLong().coerceAtLeast(0L),
+          positionMs = (mpvEngine.positionSec() * 1000.0).toLong().coerceAtLeast(0L),
+          playing = !mpvEngine.isPaused(),
+          frameVisible = mpvEngine.hasPicture(),
+        ),
+      )
+      return
+    }
+    viewModel.applySnapshot(pool.snapshotOf(page))
+  }
+
+  /** 当前条此刻的播放位置（秒），切换内核时用来续播。 */
+  private fun currentPositionSec(): Double {
+    val idx = viewModel.index
+    val sec = if (mpvOwns(idx)) {
+      mpvEngine.positionSec()
+    } else {
+      (pool.snapshotOf(idx)?.positionMs ?: 0L) / 1000.0
+    }
+    return if (sec > 0.0) sec else viewModel.positionSec
   }
 
   // ══════════════════ FeedGestureHost ══════════════════
 
   override val durationMs: Long
-    get() = if (mpvIndex == viewModel.index) {
+    get() = if (mpvOwns(viewModel.index)) {
       (mpvEngine.durationSec() * 1000.0).toLong().takeIf { it > 0 } ?: 0L
     } else {
       pool.active()?.duration?.takeIf { it > 0 } ?: 0L
     }
 
   override val positionMs: Long
-    get() = if (mpvIndex == viewModel.index) {
+    get() = if (mpvOwns(viewModel.index)) {
       (mpvEngine.positionSec() * 1000.0).toLong().coerceAtLeast(0L)
     } else {
       pool.active()?.currentPosition?.coerceAtLeast(0L) ?: 0L
@@ -1321,7 +1509,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     lastPreviewCommitAt = 0L
     gestureUi.seekStartMs = startMs
     gestureUi.seekTargetMs = startMs
-    if (mpvIndex == viewModel.index) {
+    if (mpvOwns(viewModel.index)) {
       wasPlayingBeforeSeek = !mpvEngine.isPaused()
       mpvEngine.setPaused(true)
       return
@@ -1352,7 +1540,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     // 见 applySeek：所有 seek 都必须在那里给闸门记一笔，漏一处就等于没装闸门。
     applySeek(targetMs / 1000.0)
     if (wasPlayingBeforeSeek) {
-      if (mpvIndex == viewModel.index) mpvEngine.setPaused(false) else pool.active()?.playWhenReady = true
+      if (mpvOwns(viewModel.index)) mpvEngine.setPaused(false) else pool.active()?.playWhenReady = true
     }
     wasPlayingBeforeSeek = false
     gestureUi.endSeek()
@@ -1374,7 +1562,7 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     val targetMs = (sec * 1000.0).toLong().coerceAtLeast(0L)
     seekParkedAtEnd = FeedEndGuard.isInEndZone(targetMs, durationMs)
     endGuard.onSeek(parkedAtEnd = seekParkedAtEnd)
-    if (mpvIndex == viewModel.index) {
+    if (mpvOwns(viewModel.index)) {
       mpvEngine.seekTo(sec)
       return
     }
