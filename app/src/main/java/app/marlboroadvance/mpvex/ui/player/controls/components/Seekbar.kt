@@ -41,9 +41,14 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -53,7 +58,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.marlboroadvance.mpvex.ui.player.controls.LocalPlayerButtonsClickEvent
@@ -747,11 +751,30 @@ fun StandardSeekbar(
                         playedPx
                     }
 
+                // 轨道外轮廓：整条胶囊。所有分段都先与它求交再画，
+                // 这样任一段贴近左右两端时都被裁进圆角轮廓，不会把圆头盖成直角。
+                val trackClip =
+                    Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = trackHeight,
+                                topLeftCornerRadius = CornerRadius(outerRadius),
+                                bottomLeftCornerRadius = CornerRadius(outerRadius),
+                                topRightCornerRadius = CornerRadius(outerRadius),
+                                bottomRightCornerRadius = CornerRadius(outerRadius),
+                            ),
+                        )
+                    }
+
                 /**
-                 * 画一段轨道。
+                 * 画一段轨道（矩形区间与整条圆角外轮廓的交集）。
                  *
-                 * 只有**最外侧**那两个端点才是圆头：段与段之间必须留直角，
-                 * 否则圆角会在交界处咬出一个月牙缺口，三段看起来像三根断开的棍子。
+                 * 段与段之间仍保持直角交界，不会在交界处咬出月牙缺口；
+                 * 而缓存段 / 已播段伸到最右端时，交集会沿外轮廓收成原有圆角，
+                 * 不再靠「端点是否恰好等于 width」猜圆角（差几像素就会把圆头盖平）。
                  */
                 fun trackSegment(
                     startX: Float,
@@ -759,32 +782,20 @@ fun StandardSeekbar(
                     color: Color,
                 ) {
                     if (endX - startX <= 0.5f) return
-                    val leftRadius =
-                        if (startX <= 0.5f) {
-                            androidx.compose.ui.geometry.CornerRadius(outerRadius)
-                        } else {
-                            androidx.compose.ui.geometry.CornerRadius.Zero
+                    val segmentPath =
+                        Path().apply {
+                            addRect(
+                                Rect(
+                                    left = startX.coerceIn(0f, size.width),
+                                    top = 0f,
+                                    right = endX.coerceIn(0f, size.width),
+                                    bottom = trackHeight,
+                                ),
+                            )
                         }
-                    val rightRadius =
-                        if (endX >= size.width - 0.5f) {
-                            androidx.compose.ui.geometry.CornerRadius(outerRadius)
-                        } else {
-                            androidx.compose.ui.geometry.CornerRadius.Zero
-                        }
-                    val path = Path()
-                    path.addRoundRect(
-                        androidx.compose.ui.geometry.RoundRect(
-                            left = startX,
-                            top = 0f,
-                            right = endX,
-                            bottom = trackHeight,
-                            topLeftCornerRadius = leftRadius,
-                            bottomLeftCornerRadius = leftRadius,
-                            topRightCornerRadius = rightRadius,
-                            bottomRightCornerRadius = rightRadius,
-                        ),
-                    )
-                    drawPath(path, color)
+                    val clipped = Path()
+                    clipped.op(segmentPath, trackClip, PathOperation.Intersect)
+                    if (!clipped.isEmpty) drawPath(clipped, color)
                 }
 
                 // 三段互不重叠、按「底 → 上」顺序画，每段往左多铺 1px：
