@@ -5257,7 +5257,13 @@ android {
     //     网格页的圆环加载态（用户说的是大图加载时的「空心圆角矩形」骨架占位）——
     //     现把 EmbyPhotoPageImage / NetworkPhotoPageImage 的 Loading 分支（4:3 圆角
     //     shimmer 骨架块 + 细进度条）换成 PhotoLoadingGif，网格页恢复原 AppLoadingIndicator。
-    versionCode = 4091
+    // versionCode 4092（修复轮，不涨名，versionName 仍为 1.7.22）：加载 GIF 体验修复 ——
+    //     ① GIF 加 12dp 圆角矩形裁切；② 下方恢复原有 LinearProgressIndicator；
+    //     ③ 弃用 AndroidView+ImageView 改为 Compose Canvas 自绘：AnimatedImageDrawable
+    //        通过 Drawable.Callback→tick 驱动重绘（不再因视图可见性变化停播/黑屏），
+    //        API 28+ 用 ByteBuffer 解码、26~27 用 Movie.decodeByteArray + withFrameNanos 帧时钟；
+    //     ④ Loading 与 Empty 都显示加载态（避免请求刚发出时闪黑帧）。
+    versionCode = 4092
     versionName = "1.7.22"
 
     vectorDrawables {

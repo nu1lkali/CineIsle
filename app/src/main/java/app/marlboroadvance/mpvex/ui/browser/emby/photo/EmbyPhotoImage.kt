@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -275,10 +277,23 @@ fun EmbyPhotoPageImage(
     }
 
     when (holder.state) {
-      is AsyncImagePainter.State.Loading -> {
-        // 加载中：显示动态插画 GIF（替换原先「空心圆角骨架块 + 细进度条」）。
-        // Box 本身 contentAlignment = Center，GIF 自动居中；加载完成 / 失败即撤下。
-        PhotoLoadingGif(maxWidth = 240.dp)
+      is AsyncImagePainter.State.Loading,
+      is AsyncImagePainter.State.Empty -> {
+        // 加载中（Empty = 请求刚发出、还没进入 Loading，一并按加载中处理，避免闪一帧黑屏）：
+        // 动态插画 GIF（圆角矩形）+ 下方原有细进度条；加载完成 / 失败即撤下。
+        if (!url.isNullOrBlank() || !fallbackUrl.isNullOrBlank()) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            PhotoLoadingGif(maxWidth = 240.dp)
+            LinearProgressIndicator(
+              modifier = Modifier
+                .padding(top = 18.dp)
+                .fillMaxWidth(0.4f),
+            )
+          }
+        }
       }
 
       is AsyncImagePainter.State.Error -> {
