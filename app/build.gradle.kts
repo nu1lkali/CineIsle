@@ -5263,7 +5263,13 @@ android {
     //        通过 Drawable.Callback→tick 驱动重绘（不再因视图可见性变化停播/黑屏），
     //        API 28+ 用 ByteBuffer 解码、26~27 用 Movie.decodeByteArray + withFrameNanos 帧时钟；
     //     ④ Loading 与 Empty 都显示加载态（避免请求刚发出时闪黑帧）。
-    versionCode = 4092
+    // versionCode 4093（修复轮，不涨名，versionName 仍为 1.7.22）：加载图进程级内存缓存 ——
+    //     原先每次进入加载态都重新读 raw + 重新解码，Loading 态很短时解码来不及 ⇒ 偶发
+    //     「不显示 loading 图」。改为 PhotoLoadingGifCache 单例只解码一次、结果常驻内存
+    //     （Drawable/Movie 为 Compose State，解码完成自动触发重组），后续加载态首帧即有图；
+    //     解码在缓存自己的协程里跑不随页面销毁取消；AnimatedImageDrawable 用引用计数
+    //     retain/release 管理 start/stop，多加载态共享同一实例。
+    versionCode = 4093
     versionName = "1.7.22"
 
     vectorDrawables {
