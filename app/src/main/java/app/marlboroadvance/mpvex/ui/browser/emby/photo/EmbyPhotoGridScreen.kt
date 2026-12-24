@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.marlboroadvance.mpvex.domain.emby.EmbyItem
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
@@ -52,7 +54,7 @@ import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.presentation.Screen
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyViewModel
 import app.marlboroadvance.mpvex.ui.browser.emby.rememberPredictivePreloadDistance
-import app.marlboroadvance.mpvex.ui.browser.photo.PhotoLoadingGif
+import app.marlboroadvance.mpvex.ui.theme.AppLoadingIndicator
 import app.marlboroadvance.mpvex.ui.utils.LocalBackStack
 import app.marlboroadvance.mpvex.ui.utils.scrollToTop
 import kotlinx.coroutines.Dispatchers
@@ -510,8 +512,11 @@ data class EmbyPhotoGridScreen(
         // ── 图区（工具行**下面**那一行）──
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           when {
-            loading -> PhotoLoadingGif(
-              modifier = Modifier.align(Alignment.Center),
+            loading -> AppLoadingIndicator(
+              modifier = Modifier
+                .size(48.dp)
+                .align(Alignment.Center),
+              tint = Color.White,
             )
 
             errorMessage != null -> Text(

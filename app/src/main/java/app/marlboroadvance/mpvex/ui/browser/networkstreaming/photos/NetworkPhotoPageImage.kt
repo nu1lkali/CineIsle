@@ -4,16 +4,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,17 +20,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import app.marlboroadvance.mpvex.ui.browser.emby.components.rememberShimmer
-import app.marlboroadvance.mpvex.ui.browser.emby.components.shimmer
 import app.marlboroadvance.mpvex.ui.browser.emby.photo.PhotoZoomRegistry
 import app.marlboroadvance.mpvex.ui.browser.photo.PhotoLoadRegistry
 import app.marlboroadvance.mpvex.ui.browser.photo.PhotoLoadState
+import app.marlboroadvance.mpvex.ui.browser.photo.PhotoLoadingGif
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import me.saket.telephoto.zoomable.OverzoomEffect
@@ -107,7 +101,6 @@ fun NetworkPhotoPageImage(
     contentScale = ContentScale.Fit,
   )
   val state by painter.state.collectAsState()
-  val shimmer = rememberShimmer()
 
   // ⚠️ 参数名以 javap 出的真实签名为准（见 EmbyPhotoImage.kt 同款注释）：
   //    ZoomSpec(maxZoomFactor, minZoomFactor, overzoomEffect)。
@@ -157,23 +150,9 @@ fun NetworkPhotoPageImage(
 
     when (state) {
       is AsyncImagePainter.State.Loading -> {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth(0.72f)
-              .aspectRatio(4f / 3f)
-              .clip(RoundedCornerShape(10.dp))
-              .shimmer(shimmer),
-          )
-          LinearProgressIndicator(
-            modifier = Modifier
-              .padding(top = 18.dp)
-              .fillMaxWidth(0.4f),
-          )
-        }
+        // 加载中：显示动态插画 GIF（替换原先「空心圆角骨架块 + 细进度条」）。
+        // 与 Emby 版共用同一份 [PhotoLoadingGif]；Box 已居中，加载完成 / 失败即撤下。
+        PhotoLoadingGif(maxWidth = 240.dp)
       }
 
       is AsyncImagePainter.State.Error -> {

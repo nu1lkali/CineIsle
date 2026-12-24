@@ -5248,13 +5248,16 @@ android {
     //     与圆角不一致修复 —— 缓存段原先按独立矩形绘制，仅端点恰好贴边才加圆角，
     //     缓存末端距最右端还差几像素时会把轨道右侧圆头盖成直角。现改为每段先与整条
     //     胶囊外轮廓求交再绘制，缓存段始终受圆角边界约束，到达终点保持原有圆角。
-    // versionName 1.7.22 / 4090（功能轮，末段 +1）：照片库网格页加载动画换成
-    //     res/raw/photo_loading.gif（600×400，3:2）—— 原先是跟随「加载动画」设置的
-    //     空心圆环（默认 System）。GIF 放 raw 不做密度缩放，显示宽度按原始像素宽度
-    //     换算 dp 封顶（只缩不放，高分屏清晰、3:2 不变形）；API 28+ 走 ImageDecoder
-    //     → AnimatedImageDrawable 后台解码 + 硬件合成无限循环，API 26~27 走 Movie
-    //     兜底（IO 解码 + withFrameNanos 帧时钟 + Canvas 等比绘制），解码均不占主线程。
-    versionCode = 4090
+    // versionName 1.7.22 / 4090（功能轮，末段 +1）：照片浏览器加载动画换成
+    //     res/raw/photo_loading.gif（600×400，3:2）。GIF 放 raw 不做密度缩放，显示宽度
+    //     按原始像素宽度换算 dp 封顶（只缩不放，高分屏清晰、3:2 不变形）；API 28+ 走
+    //     ImageDecoder → AnimatedImageDrawable 后台解码 + 硬件合成无限循环，API 26~27
+    //     走 Movie 兜底（IO 解码 + withFrameNanos 帧时钟 + Canvas 等比绘制），解码均不占主线程。
+    // versionCode 4091（修复轮，不涨名，versionName 仍为 1.7.22）：上一轮误改在照片库
+    //     网格页的圆环加载态（用户说的是大图加载时的「空心圆角矩形」骨架占位）——
+    //     现把 EmbyPhotoPageImage / NetworkPhotoPageImage 的 Loading 分支（4:3 圆角
+    //     shimmer 骨架块 + 细进度条）换成 PhotoLoadingGif，网格页恢复原 AppLoadingIndicator。
+    versionCode = 4091
     versionName = "1.7.22"
 
     vectorDrawables {
