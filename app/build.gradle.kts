@@ -5248,8 +5248,14 @@ android {
     //     与圆角不一致修复 —— 缓存段原先按独立矩形绘制，仅端点恰好贴边才加圆角，
     //     缓存末端距最右端还差几像素时会把轨道右侧圆头盖成直角。现改为每段先与整条
     //     胶囊外轮廓求交再绘制，缓存段始终受圆角边界约束，到达终点保持原有圆角。
-    versionCode = 4089
-    versionName = "1.7.21"
+    // versionName 1.7.22 / 4090（功能轮，末段 +1）：照片库网格页加载动画换成
+    //     res/raw/photo_loading.gif（600×400，3:2）—— 原先是跟随「加载动画」设置的
+    //     空心圆环（默认 System）。GIF 放 raw 不做密度缩放，显示宽度按原始像素宽度
+    //     换算 dp 封顶（只缩不放，高分屏清晰、3:2 不变形）；API 28+ 走 ImageDecoder
+    //     → AnimatedImageDrawable 后台解码 + 硬件合成无限循环，API 26~27 走 Movie
+    //     兜底（IO 解码 + withFrameNanos 帧时钟 + Canvas 等比绘制），解码均不占主线程。
+    versionCode = 4090
+    versionName = "1.7.22"
 
     vectorDrawables {
       useSupportLibrary = true
