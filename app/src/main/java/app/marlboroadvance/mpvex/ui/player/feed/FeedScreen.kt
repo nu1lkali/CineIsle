@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.marlboroadvance.mpvex.ui.browser.emby.components.FavoriteHeartIcon
 import app.marlboroadvance.mpvex.ui.player.DislikeRemarkDialog
+import app.marlboroadvance.mpvex.ui.player.controls.HDRFormatBadge
 
 /**
  * 播放器 UI 需要内核做的动作，由 Activity 实现。
@@ -156,19 +157,21 @@ internal fun FeedScreen(
     // 本层剩下的都是「边缘控件」：顶栏、右侧工具栏、底部进度条。它们各自只在自己
     // 的尺寸范围内拦截触摸，中间那一大片画面仍然完整地留给 Pager。
 
-    // ── 顶栏：返回 + 进度 ──
+    // ── 顶栏：返回 + 标题 + HDR 徽标 + 进度 ──
     Row(
       modifier = Modifier
         .align(Alignment.TopStart)
         .statusBarsPadding()
-        .padding(horizontal = 4.dp)
+        .padding(start = 4.dp, end = 12.dp)
         .alpha(controlsAlpha),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       IconButton(onClick = { controller.exit() }) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
       }
-      Column {
+      // weight(fill = false)：标题列只按需占宽，长标题压缩后自己省略，
+      // 右侧 HDR 胶囊始终放得下，不会把胶囊挤出屏幕或与标题叠字。
+      Column(modifier = Modifier.weight(1f, fill = false)) {
         Text(
           text = item.title,
           color = Color.White,
@@ -182,6 +185,11 @@ internal fun FeedScreen(
           color = Color.White.copy(alpha = 0.6f),
           fontSize = 12.sp,
         )
+      }
+      // 片源 HDR 格式胶囊：贴在标题右侧同一行，随控件一起显隐；SDR / UNKNOWN 不占位
+      if (vm.hdrFormat.badgeLabel != null) {
+        Spacer(modifier = Modifier.width(6.dp))
+        HDRFormatBadge(format = vm.hdrFormat)
       }
     }
 

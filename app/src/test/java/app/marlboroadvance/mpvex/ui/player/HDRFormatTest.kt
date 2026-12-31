@@ -88,6 +88,17 @@ class HDRFormatTest {
   }
 
   @Test
+  fun media3ClassificationFollowsPriority() {
+    // DV codec 优先于 PQ / HLG
+    assertEquals(HDRFormat.DOLBY_VISION, classifyMedia3HdrFormat(isDolbyVision = true, isPq = true, isHlg = false))
+    assertEquals(HDRFormat.DOLBY_VISION, classifyMedia3HdrFormat(isDolbyVision = true, isPq = false, isHlg = true))
+    assertEquals(HDRFormat.HLG, classifyMedia3HdrFormat(isDolbyVision = false, isPq = true, isHlg = true))
+    // Media3 读不到 HDR10+ 动态元数据：PQ 非 DV 只能判 HDR10，不得猜测 HDR10+
+    assertEquals(HDRFormat.HDR10, classifyMedia3HdrFormat(isDolbyVision = false, isPq = true, isHlg = false))
+    assertEquals(HDRFormat.SDR, classifyMedia3HdrFormat(isDolbyVision = false, isPq = false, isHlg = false))
+  }
+
+  @Test
   fun badgeLabelsMatchSpec() {
     assertEquals("DOLBY VISION", HDRFormat.DOLBY_VISION.badgeLabel)
     assertEquals("HDR10+", HDRFormat.HDR10_PLUS.badgeLabel)

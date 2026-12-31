@@ -5276,8 +5276,13 @@ android {
     // versionCode 4095（修复轮，不涨名，versionName 仍为 1.7.23）：HDR 徽标位置调整 ——
     //     竖屏从顶栏下方挪到标题右侧同一行（长标题只压自己跑马灯，不挤掉徽章），
     //     横屏从右上按钮簇下方挪到与按钮簇同一行、排在按钮左侧。
-    versionCode = 4095
-    versionName = "1.7.23"
+    // versionName 1.7.24 / 4096（功能轮，末段 +1）：视界流播放器新增片源 HDR 格式徽标 ——
+    //     混合内核两条路径都接：内置 Media3 ExoPlayer 走 Format.colorInfo / DV codec 识别
+    //     （无 HDR10+ 动态元数据，PQ 非 DV 降级 HDR10）；mpv 兜底路径经 FeedHdrFormatDetector
+    //     监听同一套 mpv 属性。结果写入 FeedViewModel.hdrFormat，FeedScreen 顶栏标题右侧
+    //     复用 HDRFormatBadge，随控件显隐，SDR / UNKNOWN 不占位。
+    versionCode = 4096
+    versionName = "1.7.24"
 
     vectorDrawables {
       useSupportLibrary = true

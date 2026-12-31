@@ -7,7 +7,9 @@ import android.view.SurfaceHolder
 import android.view.View
 import app.marlboroadvance.mpvex.R
 import app.marlboroadvance.mpvex.domain.emby.EmbyClient
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import app.marlboroadvance.mpvex.ui.player.MPVView
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.Utils as MpvUtils
@@ -91,6 +93,12 @@ internal class FeedMpvEngine(
   /** 是否已经成功初始化（之后才允许碰任何 `MPVLib` 属性） */
   val ready: Boolean get() = mpvView != null
 
+  /** 视界流 mpv 路径的片源 HDR 识别器（事件驱动，换片 / 停止时自动清回 UNKNOWN） */
+  private val hdrDetector = FeedHdrFormatDetector()
+
+  /** 当前片子的 HDR 格式：SDR / UNKNOWN 时 UI 不显示徽标 */
+  val hdrFormat: StateFlow<HDRFormat> get() = hdrDetector.format
+
   /** 已建好的画面 View（交给 Compose 的 AndroidView 托管用） */
   fun hostView(): View? = host
 
@@ -145,6 +153,9 @@ internal class FeedMpvEngine(
       "FeedMpv",
       "idle=" + runCatching { MPVLib.getPropertyString("idle") }.getOrNull(),
     )
+
+    // HDR 片源识别：内核 create 完成之后才能安全注册 observer / 监听属性
+    runCatching { hdrDetector.attach() }
 
     // 记下 initOptions 选定的输出（见 [voName] 的说明）：surfaceDestroyed 会把它
     // 置成 null，而我们不会走 AAR 那条「无待加载文件才恢复」的分支。
@@ -416,6 +427,8 @@ internal class FeedMpvEngine(
    * 自己会 detachSurface，重复销毁反而容易碰上已释放的句柄。
    */
   fun release() {
+    // 先摘 HDR observer / 属性监听，再 stop / destroy（避免回调打在已释放的句柄上）
+    runCatching { hdrDetector.detach() }
     stop()
     if (mpvView != null) runCatching { MPVLib.destroy() }
     mpvView = null

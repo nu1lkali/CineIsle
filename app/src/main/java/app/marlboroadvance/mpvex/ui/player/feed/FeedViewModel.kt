@@ -15,6 +15,7 @@ import app.marlboroadvance.mpvex.domain.dislike.DislikeMark
 import app.marlboroadvance.mpvex.domain.dislike.DislikeRepository
 import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.preferences.BrowserPreferences
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -76,6 +77,14 @@ class FeedViewModel(
   var buffering by mutableStateOf(false)
   var controlsVisible by mutableStateOf(true)
   var landscape by mutableStateOf(false)
+
+  /**
+   * 当前条目的片源 HDR 格式（混合内核两条路径都会写进来）。
+   *
+   * 由 [VerticalFeedActivity] 按当前负责内核同步：ExoPlayer 路径取 `Format.colorInfo`，
+   * mpv 路径取 [FeedHdrFormatDetector] 的识别结果。SDR / UNKNOWN 时 UI 不显示徽标。
+   */
+  var hdrFormat by mutableStateOf(HDRFormat.UNKNOWN)
 
   /**
    * 本队列的播放内核模式（见 [FeedKernelMode]）。
@@ -254,6 +263,8 @@ class FeedViewModel(
     cancelUltraShortWait()
     index = newIndex
     positionSec = 0.0
+    // 换片：旧片的 HDR 标识立刻撤掉，等新片（任一内核）识别结果到位再填回来
+    hdrFormat = HDRFormat.UNKNOWN
     // 「不喜欢」状态与换页**同帧**完成：按钮不会先亮后暗。
     syncDislike()
     // durationSec / buffered / paused **刻意不在这里归零**。
@@ -337,6 +348,7 @@ class FeedViewModel(
     positionSec = 0.0
     durationSec = 0.0
     buffered = false
+    hdrFormat = HDRFormat.UNKNOWN
     playToken++
   }
 

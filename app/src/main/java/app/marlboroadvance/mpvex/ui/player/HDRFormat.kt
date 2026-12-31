@@ -44,6 +44,24 @@ internal data class HdrProbe(
 private fun Double?.isPositive(): Boolean = this != null && isFinite() && this > 0.0
 
 /**
+ * 内置内核（Media3 ExoPlayer）路径的片源归类（纯函数）。
+ *
+ * Media3 只提供颜色传递函数与 DV codec 标识，**读不到 HDR10+ 动态元数据**，
+ * 因此 PQ 且非 DV 的片源按 HDR10 处理，不猜测 HDR10+。
+ * 这里的 [isPq] / [isHlg] 由调用方从 `ColorInfo.colorTransfer` 映射而来。
+ */
+internal fun classifyMedia3HdrFormat(
+  isDolbyVision: Boolean,
+  isPq: Boolean,
+  isHlg: Boolean,
+): HDRFormat = when {
+  isDolbyVision -> HDRFormat.DOLBY_VISION
+  isHlg -> HDRFormat.HLG
+  isPq -> HDRFormat.HDR10
+  else -> HDRFormat.SDR
+}
+
+/**
  * 按优先级识别片源格式（纯函数，便于单测）：
  *
  * 1. **Dolby Vision**：`track-list` / `video-params` 中有 DV profile，或 `colormatrix`

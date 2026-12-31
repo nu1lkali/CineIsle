@@ -54,6 +54,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyClient
 import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -654,6 +655,10 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
       if (snap.durationMs > 0L) loadStartedAt = 0L
     }
 
+    // 内置内核的片源 HDR 识别：轨道映射完成后 Format.colorInfo 才有值，读不到按 UNKNOWN
+    val hdr = pool.hdrFormatOf(idx)
+    if (viewModel.hdrFormat != hdr) viewModel.hdrFormat = hdr
+
     // ── 撤加载圈的判据必须落在「屏幕上正在出画面的那一条」上 ──
     // 快滑时 viewModel.index 会落后于 Pager 的当前页（要等 settledPage 才回填），
     // 若按 viewModel.index 去读帧账本，读到的可能是相邻页/上一条的 false ——
@@ -757,6 +762,9 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     // 画面层刚挂上去那几帧 Surface 还没 attach，`play` 只登记不打开（见 FeedMpvEngine.pump）。
     // 心跳是天然的重试点：Surface 一就绪这一行就会把地址真正送进 mpv。
     mpvEngine.pump()
+    // mpv 路径的片源 HDR 识别（属性事件驱动；换片 / 停止时 detector 自己清回 UNKNOWN）
+    val hdr = mpvEngine.hdrFormat.value
+    if (viewModel.hdrFormat != hdr) viewModel.hdrFormat = hdr
     val pos = mpvEngine.positionSec()
     val dur = mpvEngine.durationSec()
     viewModel.positionSec = pos
@@ -1297,6 +1305,8 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
   private fun setKernelMode(next: FeedKernelMode) {
     val prev = viewModel.kernelMode
     if (next == prev) return
+    // 换内核：旧内核的识别结果立即作废，等新内核的心跳重新识别
+    viewModel.hdrFormat = HDRFormat.UNKNOWN
     val idx = viewModel.index
     val item = viewModel.items.getOrNull(idx)
     if (item == null) {

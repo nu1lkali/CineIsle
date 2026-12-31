@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.marlboroadvance.mpvex.R
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
@@ -1026,6 +1027,16 @@ internal class ExoPlayerPool(
         .firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
         ?.getTrackFormat(0)
     }.getOrNull()
+
+  /**
+   * 这一条当前片源的 HDR 格式（内置内核路径）。
+   *
+   * 没实例 / 轨道还没映射 / 没有 `colorInfo` 时返回 UNKNOWN（不显示徽标），不猜。
+   */
+  fun hdrFormatOf(index: Int): HDRFormat {
+    val player = players[index] ?: return HDRFormat.UNKNOWN
+    return detectMedia3HdrFormat(videoFormatOf(player))
+  }
 
   /**
    * NextLib 的 FFmpeg 扩展认不认这个 mime。
