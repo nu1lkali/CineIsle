@@ -148,6 +148,12 @@ open class PlayerActivity :
    */
   private val playerObserver by lazy { PlayerObserver(this) }
 
+  /**
+   * 片源 HDR 格式识别（仅 mpv 内核；GSY / VLC 走各自独立的 Activity，不受影响）。
+   * 生命周期与 mpv 内核绑定：初始化完成 [HDRFormatDetector.attach]，退出 / 释放前 detach。
+   */
+  private val hdrFormatDetector = HDRFormatDetector()
+
   // ==================== Dependency Injection ====================
 
   /**
@@ -794,6 +800,7 @@ open class PlayerActivity :
 
     // Add observer after initialization
     PlayerLib.addObserver(playerObserver)
+    hdrFormatDetector.attach()
 
     MediaPlaybackService.createNotificationChannel(this)
     setupAudio()
@@ -1300,6 +1307,7 @@ open class PlayerActivity :
   private fun setupPlayerControls() {
     binding.controls.setContent {
       MpvexTheme {
+        val hdrFormat by hdrFormatDetector.format.collectAsState()
         Box(modifier = Modifier.fillMaxSize()) {
           PlayerControls(
             viewModel = viewModel,
@@ -1308,6 +1316,7 @@ open class PlayerActivity :
               finish()
             },
             modifier = Modifier,
+            hdrFormat = hdrFormat,
           )
           // ── 「出画面前」的加载层 ────────────────────────────────
           // 从进入播放器到首帧真正上屏（MPV_EVENT_PLAYBACK_RESTART）之间，
@@ -1558,6 +1567,9 @@ open class PlayerActivity :
   @RequiresApi(Build.VERSION_CODES.P)
   override fun onDestroy() {
     Log.d(TAG, "PlayerActivity onDestroy")
+
+    // HDR 识别：先移除 mpv 属性 / 事件监听并清空徽标状态，避免内核销毁后仍有回调。
+    hdrFormatDetector.detach()
 
     // 兜底：有的 ROM 关掉小窗时直接把活动销毁，既不给「退出小窗」回调的终态时间，
     // 也可能跳过后台播放那条判断（手动后台播放标记为真时 `stopService` 本来就不执行）。

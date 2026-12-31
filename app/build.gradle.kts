@@ -5269,8 +5269,12 @@ android {
     //     （Drawable/Movie 为 Compose State，解码完成自动触发重组），后续加载态首帧即有图；
     //     解码在缓存自己的协程里跑不随页面销毁取消；AnimatedImageDrawable 用引用计数
     //     retain/release 管理 start/stop，多加载态共享同一实例。
-    versionCode = 4093
-    versionName = "1.7.22"
+    // versionName 1.7.23 / 4094（功能轮，末段 +1）：mpv 内核播放器右上角新增片源 HDR 格式徽标 ——
+    //     新增独立 HDRFormat 枚举与 HDRFormatDetector（监听 video-params/gamma、colormatrix、
+    //     scene-max-* / scene-avg、vid），按 Dolby Vision > HLG > HDR10+ > HDR10 > SDR 判定，
+    //     结果经 StateFlow 通知 HDRFormatBadge；SDR / UNKNOWN 不显示，仅 mpv 内核生效。
+    versionCode = 4094
+    versionName = "1.7.23"
 
     vectorDrawables {
       useSupportLibrary = true

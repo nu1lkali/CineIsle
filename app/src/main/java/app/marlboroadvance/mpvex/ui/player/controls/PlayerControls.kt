@@ -110,6 +110,7 @@ import app.marlboroadvance.mpvex.preferences.preference.minusAssign
 import app.marlboroadvance.mpvex.ui.player.Decoder.Companion.getDecoderFromValue
 import app.marlboroadvance.mpvex.ui.player.DislikePlayerActions
 import app.marlboroadvance.mpvex.ui.player.DislikeRemarkDialog
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import app.marlboroadvance.mpvex.ui.player.Panels
 import app.marlboroadvance.mpvex.ui.player.PlaybackMemory
 import app.marlboroadvance.mpvex.ui.player.PlayerActivity
@@ -320,6 +321,8 @@ fun PlayerControls(
   viewModel: PlayerViewModel,
   onBackPress: () -> Unit,
   modifier: Modifier = Modifier,
+  /** 当前片源的 HDR 格式（仅 mpv 内核由 HDRFormatDetector 提供；GSY 保持默认 UNKNOWN） */
+  hdrFormat: HDRFormat = HDRFormat.UNKNOWN,
 ) {
   val spacing = MaterialTheme.spacing
   val context = LocalContext.current
@@ -577,6 +580,8 @@ fun PlayerControls(
             ),
       ) {
         val (topLeftControls, topRightControls) = createRefs()
+        // 片源 HDR 格式胶囊：锚在顶栏按钮簇下方、右对齐（见下方 HDRFormatBadge 块）
+        val hdrBadge = createRef()
         val unlockControlsButton = createRef()
         // 锁屏态下的只读进度条（解锁条上方那一行）
         val lockedProgress = createRef()
@@ -1414,6 +1419,32 @@ fun PlayerControls(
             activity = activity,
             onDislikeRemarkRequest = onDislikeRemarkRequest,
           )
+        }
+
+        // ── 片源 HDR 格式胶囊（SDR / UNKNOWN 不出现）──
+        // 位置：横屏锚在右上按钮簇下方、竖屏锚在整条顶栏下方，统一贴右。
+        // 这样两种朝向下都不会压到解码器 / 更多等按钮；显隐跟控制条一致，
+        // 控件收起后不占画面（不增加常驻信息），且不可点击、不拦手势。
+        if (hdrFormat.badgeLabel != null) {
+          AnimatedVisibility(
+            visible = controlsShown && !areControlsLocked,
+            enter = fadeIn(playerControlsEnterAnimationSpec()),
+            exit = fadeOut(playerControlsExitAnimationSpec()),
+            modifier =
+              Modifier.constrainAs(hdrBadge) {
+                top.linkTo(
+                  if (isPortrait) {
+                    topLeftControls.bottom
+                  } else {
+                    topRightControls.bottom
+                  },
+                  spacing.small,
+                )
+                end.linkTo(parent.end, spacing.large)
+              },
+          ) {
+            HDRFormatBadge(format = hdrFormat)
+          }
         }
 
         // 系统时钟 / 电量：**按朝向锚到按钮簇上方**、右对齐。
