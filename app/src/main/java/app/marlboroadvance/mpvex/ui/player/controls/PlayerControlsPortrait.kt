@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import app.marlboroadvance.mpvex.ui.player.controls.components.ControlsButton
 import app.marlboroadvance.mpvex.ui.theme.controlColor
 import app.marlboroadvance.mpvex.ui.theme.spacing
@@ -82,6 +83,8 @@ fun PortraitBottomTitle(
   hideBackground: Boolean,
   clickable: Boolean,
   onClick: () -> Unit,
+  /** 片源 HDR 格式胶囊：排在标题右侧同一行；SDR / UNKNOWN 不显示、不占位 */
+  hdrFormat: HDRFormat = HDRFormat.UNKNOWN,
 ) {
   val textColor = controlColor
   // 底部控件层下面就是画面，加一层阴影让白字在任何底图上都看得清
@@ -95,7 +98,7 @@ fun PortraitBottomTitle(
         .clickable(enabled = clickable, onClick = onClick)
         .padding(horizontal = MaterialTheme.spacing.extraSmall),
     verticalAlignment = Alignment.CenterVertically,
-    // 序号角标 + 片名作为一个整体水平居中，不再顶着左边排
+    // 序号角标 + 片名 + HDR 胶囊作为一个整体水平居中，不再顶着左边排
     horizontalArrangement = Arrangement.Center,
   ) {
     if (!playlistInfo.isNullOrBlank()) {
@@ -111,7 +114,13 @@ fun PortraitBottomTitle(
       textAlign = TextAlign.Center,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.basicMarquee(),
+      // weight(fill = false)：长标题只压缩自己（跑马灯滚动），不会把右侧 HDR 胶囊挤出屏幕
+      modifier = Modifier.weight(1f, fill = false).basicMarquee(),
     )
+
+    if (hdrFormat.badgeLabel != null) {
+      Spacer(modifier = Modifier.width(8.dp))
+      HDRFormatBadge(format = hdrFormat)
+    }
   }
 }

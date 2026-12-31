@@ -580,8 +580,6 @@ fun PlayerControls(
             ),
       ) {
         val (topLeftControls, topRightControls) = createRefs()
-        // 片源 HDR 格式胶囊：锚在顶栏按钮簇下方、右对齐（见下方 HDRFormatBadge 块）
-        val hdrBadge = createRef()
         val unlockControlsButton = createRef()
         // 锁屏态下的只读进度条（解锁条上方那一行）
         val lockedProgress = createRef()
@@ -1401,49 +1399,33 @@ fun PlayerControls(
                 end.linkTo(parent.end, spacing.large)
               },
         ) {
-          TopRightPlayerControlsLandscape(
-            buttons = topRightButtons,
-            chapters = chapters,
-            currentChapter = currentChapter,
-            isSpeedNonOne = isSpeedNonOne,
-            currentZoom = currentZoom,
-            aspect = aspect,
-            mediaTitle = mediaTitle,
-            hideBackground = hideBackground,
-            decoder = decoder,
-            playbackSpeed = playbackSpeed ?: 1f,
-            onBackPress = onBackPress,
-            onOpenSheet = onOpenSheet,
-            onOpenPanel = onOpenPanel,
-            viewModel = viewModel,
-            activity = activity,
-            onDislikeRemarkRequest = onDislikeRemarkRequest,
-          )
-        }
-
-        // ── 片源 HDR 格式胶囊（SDR / UNKNOWN 不出现）──
-        // 位置：横屏锚在右上按钮簇下方、竖屏锚在整条顶栏下方，统一贴右。
-        // 这样两种朝向下都不会压到解码器 / 更多等按钮；显隐跟控制条一致，
-        // 控件收起后不占画面（不增加常驻信息），且不可点击、不拦手势。
-        if (hdrFormat.badgeLabel != null) {
-          AnimatedVisibility(
-            visible = controlsShown && !areControlsLocked,
-            enter = fadeIn(playerControlsEnterAnimationSpec()),
-            exit = fadeOut(playerControlsExitAnimationSpec()),
-            modifier =
-              Modifier.constrainAs(hdrBadge) {
-                top.linkTo(
-                  if (isPortrait) {
-                    topLeftControls.bottom
-                  } else {
-                    topRightControls.bottom
-                  },
-                  spacing.small,
-                )
-                end.linkTo(parent.end, spacing.large)
-              },
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
           ) {
-            HDRFormatBadge(format = hdrFormat)
+            // 横屏：HDR 片源胶囊与右上按钮簇同一行、排在其左侧，随控件一起显隐，
+            // 不可点击、不拦手势。
+            if (hdrFormat.badgeLabel != null) {
+              HDRFormatBadge(format = hdrFormat)
+            }
+            TopRightPlayerControlsLandscape(
+              buttons = topRightButtons,
+              chapters = chapters,
+              currentChapter = currentChapter,
+              isSpeedNonOne = isSpeedNonOne,
+              currentZoom = currentZoom,
+              aspect = aspect,
+              mediaTitle = mediaTitle,
+              hideBackground = hideBackground,
+              decoder = decoder,
+              playbackSpeed = playbackSpeed ?: 1f,
+              onBackPress = onBackPress,
+              onOpenSheet = onOpenSheet,
+              onOpenPanel = onOpenPanel,
+              viewModel = viewModel,
+              activity = activity,
+              onDislikeRemarkRequest = onDislikeRemarkRequest,
+            )
           }
         }
 
@@ -1535,6 +1517,8 @@ fun PlayerControls(
               mediaTitle = mediaTitle,
               playlistInfo = viewModel.getPlaylistInfo(),
               hideBackground = hideBackground,
+              // 竖屏：HDR 片源胶囊贴在标题右侧同一行（SDR / UNKNOWN 不占位）
+              hdrFormat = hdrFormat,
               // 有播放队列时点标题打开队列（与横屏顶栏那枚标题胶囊行为一致）
               clickable = playlistMode && viewModel.hasPlaylistSupport(),
               onClick = {

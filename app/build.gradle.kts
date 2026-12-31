@@ -5273,7 +5273,10 @@ android {
     //     新增独立 HDRFormat 枚举与 HDRFormatDetector（监听 video-params/gamma、colormatrix、
     //     scene-max-* / scene-avg、vid），按 Dolby Vision > HLG > HDR10+ > HDR10 > SDR 判定，
     //     结果经 StateFlow 通知 HDRFormatBadge；SDR / UNKNOWN 不显示，仅 mpv 内核生效。
-    versionCode = 4094
+    // versionCode 4095（修复轮，不涨名，versionName 仍为 1.7.23）：HDR 徽标位置调整 ——
+    //     竖屏从顶栏下方挪到标题右侧同一行（长标题只压自己跑马灯，不挤掉徽章），
+    //     横屏从右上按钮簇下方挪到与按钮簇同一行、排在按钮左侧。
+    versionCode = 4095
     versionName = "1.7.23"
 
     vectorDrawables {
