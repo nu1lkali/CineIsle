@@ -34,6 +34,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -52,6 +54,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -586,6 +591,7 @@ fun PlayerControls(
         val (bottomRightControls, bottomLeftControls) = createRefs()
         val playerPauseButton = createRef()
         val seekbar = createRef()
+        val bottomGestureGuard = createRef()
         // 系统时钟 + 电量：独立约束块。
         // ⚠️ **锚点必须跟着朝向变**（这条吃过亏）：
         // 之前两种朝向都锚 `bottom→seekbar.top`，而那一行在两种朝向下都已被占 ——
@@ -1263,6 +1269,48 @@ fun PlayerControls(
             // 终点 = 当前能秒拖到的位置。拖动时不清零 —— 缓存是播放器侧的事实，
             // 不跟着手指走；播放头由上面的 position 单独负责。
             cachedRange = cachedWindow?.let { it.startSec..it.endSec },
+          )
+        }
+
+        // ── 横屏：底部系统手势热区拦截条 ──
+        // 进度条贴底、触摸区高（48dp），从导航条起步的上滑很容易先擦进拖动判定，
+        // 「想回主屏却把进度条拖走了」。控件显示期间在这条热区上放一个全消费
+        // 拦截层：起步就吃掉指针事件，进不了 seekbar；返回主屏的系统手势照常
+        // （手势条本体归 SystemUI 处理，app 内消费不拦它）。控件隐藏时不创建，
+        // 底部边缘手势不受影响。声明在 seekbar 之后 = 画在其上层，起步即拦截。
+        if (!isPortrait && controlsShown && !areControlsLocked) {
+          val density = LocalDensity.current
+          // Compose foundation 这版没有 mandatorySystemGestureInsets 扩展属性，
+          // 直接从 View 体系的 root insets 拿（沉浸模式下仍有手势条热区读数）。
+          val gestureBottomPx =
+            androidx.core.view.ViewCompat
+              .getRootWindowInsets(LocalView.current)
+              ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.mandatorySystemGestures())
+              ?.bottom ?: 0
+          val guardHeightDp =
+            gestureBottomPx
+              .takeIf { it > 0 }
+              ?.let { with(density) { it.toDp() } }
+              ?: 24.dp
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(guardHeightDp)
+                .pointerInput(Unit) {
+                  awaitEachGesture {
+                    while (true) {
+                      val event = awaitPointerEvent()
+                      event.changes.forEach { it.consume() }
+                      if (event.changes.none { it.pressed }) break
+                    }
+                  }
+                }
+                .constrainAs(bottomGestureGuard) {
+                  bottom.linkTo(parent.bottom)
+                  start.linkTo(parent.start)
+                  end.linkTo(parent.end)
+                },
           )
         }
 

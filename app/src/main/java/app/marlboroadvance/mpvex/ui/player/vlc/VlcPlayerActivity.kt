@@ -117,6 +117,8 @@ import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.preferences.VlcPreferences
 import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
+import app.marlboroadvance.mpvex.presentation.components.MobileDataPrompt
+import app.marlboroadvance.mpvex.presentation.components.MobileDataWarningDialog
 import app.marlboroadvance.mpvex.presentation.components.PlayerSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
 import app.marlboroadvance.mpvex.ui.player.AudioRouteWatcher
@@ -199,6 +201,9 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
   private var surfaceReady = false
   private var hasStarted = false
   private var mobileDataConfirmed = false
+
+  /** 待确认的移动数据起播（Compose 三按钮弹窗，状态驱动）。 */
+  private var mobileDataPrompt by mutableStateOf<MobileDataPrompt?>(null)
   private var enteringPip = false
   /** 系统文件选择器打开期间不要因为 onStop 把播放暂停（回来后用户会以为卡住了）。 */
   private var pickerOpen = false
@@ -275,6 +280,15 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
           onRotate = { toggleOrientation() },
           onRetry = { retryPlayback() },
           onSurfaceReady = ::onSurfaceReady,
+        )
+
+        // 移动数据提醒（Compose 三按钮弹窗，与播放器同一套主题）
+        MobileDataWarningDialog(
+          prompt = mobileDataPrompt,
+          onDismiss = { mobileDataPrompt = null },
+          onNeverAsk = {
+            runCatching { playerPreferences.warnOnMobileData.set(false) }
+          },
         )
 
         DisposableEffect(Unit) {
@@ -385,9 +399,8 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
     onCancelled: () -> Unit,
   ) {
     if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri?.toString(), mobileDataConfirmed)) {
-      MobileDataPlaybackGuard.showDialog(
-        activity = this,
-        preferences = playerPreferences,
+      mobileDataPrompt = MobileDataPrompt(
+        uri = uri?.toString() ?: "",
         onContinue = {
           mobileDataConfirmed = true
           onAllowed()

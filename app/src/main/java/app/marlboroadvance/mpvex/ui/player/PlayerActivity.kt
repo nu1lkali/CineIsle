@@ -84,6 +84,8 @@ import app.marlboroadvance.mpvex.preferences.preference.collectAsState
 import app.marlboroadvance.mpvex.ui.player.controls.PlayerControls
 import app.marlboroadvance.mpvex.ui.player.danmaku.DanmakuRenderParams
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
+import app.marlboroadvance.mpvex.presentation.components.MobileDataPrompt
+import app.marlboroadvance.mpvex.presentation.components.MobileDataWarningDialog
 import app.marlboroadvance.mpvex.utils.feedback.PlayerHaptics
 import app.marlboroadvance.mpvex.utils.history.RecentlyPlayedOps
 import app.marlboroadvance.mpvex.utils.media.HttpUtils
@@ -159,6 +161,12 @@ open class PlayerActivity :
    * 同一会话里的切集 / 重试不再重复弹窗；新的播放请求（onNewIntent）会重置。
    */
   private var mobileDataConfirmed = false
+
+  /**
+   * 待确认的移动数据起播（Compose 三按钮弹窗，状态驱动）。
+   * 弹窗渲染在 controls 的 `setContent` 里；确认 / 取消的回调由各入口自行闭包。
+   */
+  private var mobileDataPrompt by mutableStateOf<MobileDataPrompt?>(null)
 
   // ==================== Dependency Injection ====================
 
@@ -968,9 +976,8 @@ open class PlayerActivity :
    */
   private fun requestStartPlayback(uri: String) {
     if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri, mobileDataConfirmed)) {
-      MobileDataPlaybackGuard.showDialog(
-        activity = this,
-        preferences = playerPreferences,
+      mobileDataPrompt = MobileDataPrompt(
+        uri = uri,
         onContinue = {
           mobileDataConfirmed = true
           startPlayback(uri)
@@ -1001,7 +1008,22 @@ open class PlayerActivity :
     // mpv 的 JNI 门面在极端情况下会直接抛（初始化竞态、Surface 已销毁、地址格式非法…）。
     // 网络层的失败不会走到这里 —— 那是 `end-file` 事件，见 [handleEndFileWithError]；
     // 但真抛出来时也不该让播放页跟着崩，拦下来转成同一张错误卡片即可。
-    runCatching { player.playFile(uri) }.onFailure { error ->
+    //
+    // ⚠️⚠️ BaseMPVView.playFile() 只是**把路径写进 filePath 字段就返回**，真正的
+    // `loadfile` 在 surfaceCreated 回调里发出（发完即把 filePath 清空）。所以：
+    //  - Surface 还没 created（弹窗在首帧 traversal 前就被确认的极端时序）→ 走
+    //    playFile，等 surfaceCreated 发；
+    //  - Surface 已经 created（移动数据提醒确认后回到页面的常态）→ 那次回调里
+    //    filePath 还是 null、走的是设 vo 分支，之后再也没人消费 filePath——必须
+    //    在这里直接补发 loadfile，否则永远停在「打开中」连 end-file 都没有。
+    //    （1.7.25 移动数据提醒把 playFile 挪到弹窗确认后，就是栽在这里。）
+    runCatching {
+      if (mpvSurfaceValid()) {
+        PlayerLib.command("loadfile", uri)
+      } else {
+        player.playFile(uri)
+      }
+    }.onFailure { error ->
       startupWatchJob?.cancel()
       dipLog(
         "start-playback-failed",
@@ -1013,6 +1035,10 @@ open class PlayerActivity :
       )
     }
   }
+
+  /** SurfaceView 的 surface 当前是否有效（created ~ destroyed 之间）。 */
+  private fun mpvSurfaceValid(): Boolean =
+    runCatching { binding.player.holder.surface?.isValid == true }.getOrDefault(false)
 
   /**
    * 起播看门狗：地址交出去之后，[STARTUP_WATCHDOG_MS] 内连 `file-loaded` 都没有 ⇒ 提示。
@@ -1051,9 +1077,17 @@ open class PlayerActivity :
       if (PlayerLib.getPropertyBoolean("eof-reached") == true) return@launch
       if (viewModel.playbackError.value != null) return@launch
 
+      // 片源是内网地址时把「为什么连不上」当场说出来：移动数据网络路由不到
+      // 192.168.x.x 这类地址，用户只会看到无限转圈，不给提示等于让用户猜。
+      val lanHint =
+        if (MobileDataPlaybackGuard.isLanHost(uri)) {
+          "\n" + getString(app.marlboroadvance.mpvex.R.string.mobile_data_warning_lan_hint)
+        } else {
+          ""
+        }
       viewModel.showPlaybackError(
         "等了 ${STARTUP_WATCHDOG_MS / 1000} 秒还没从服务器取到视频数据。\n" +
-          "服务器或反代可能不可达；可以继续等，也可以点「重试」重新请求一次。",
+          "服务器或反代可能不可达；可以继续等，也可以点「重试」重新请求一次。" + lanHint,
       )
     }
   }
@@ -1467,6 +1501,15 @@ open class PlayerActivity :
               getPlayableUri(intent)?.let { uri -> retryPlayback(uri) }
             },
             modifier = Modifier.align(Alignment.Center),
+          )
+          // ── 移动数据提醒（Compose 三按钮弹窗，声明在最后 = 最上层）──
+          // 状态驱动：mobileDataPrompt 非空才弹；确认 / 取消的语义在各入口的闭包里。
+          MobileDataWarningDialog(
+            prompt = mobileDataPrompt,
+            onDismiss = { mobileDataPrompt = null },
+            onNeverAsk = {
+              runCatching { playerPreferences.warnOnMobileData.set(false) }
+            },
           )
           // 弹幕层**不在这里**了（V118）：它已挪到 `binding.danmaku` 这一独立图层，
           // 声明在 controls **之前**（= 画在它下面、触摸也让给它）。
@@ -5802,9 +5845,8 @@ private fun cancelAutoplayCountdown() {
         }
       }
       if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri, mobileDataConfirmed)) {
-        MobileDataPlaybackGuard.showDialog(
-          activity = this,
-          preferences = playerPreferences,
+        mobileDataPrompt = MobileDataPrompt(
+          uri = uri,
           onContinue = {
             mobileDataConfirmed = true
             startLoad()
@@ -6508,9 +6550,8 @@ private fun cancelAutoplayCountdown() {
     // 本次会话已经确认过就不再打扰；取消只是不切这一集，当前播放保持不动。
     val target = playlist[index]
     if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, target.toString(), mobileDataConfirmed)) {
-      MobileDataPlaybackGuard.showDialog(
-        activity = this,
-        preferences = playerPreferences,
+      mobileDataPrompt = MobileDataPrompt(
+        uri = target.toString(),
         onContinue = {
           mobileDataConfirmed = true
           loadPlaylistItem(index)

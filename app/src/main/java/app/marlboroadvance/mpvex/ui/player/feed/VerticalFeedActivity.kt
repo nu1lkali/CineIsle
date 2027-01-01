@@ -56,6 +56,8 @@ import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.ui.player.HDRFormat
 import app.marlboroadvance.mpvex.ui.player.MobileDataPlaybackGuard
+import app.marlboroadvance.mpvex.presentation.components.MobileDataPrompt
+import app.marlboroadvance.mpvex.presentation.components.MobileDataWarningDialog
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -162,6 +164,9 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
    */
   private var playbackAllowed by mutableStateOf(true)
 
+  /** 待确认的移动数据起播（Compose 三按钮弹窗，状态驱动）。 */
+  private var mobileDataPrompt by mutableStateOf<MobileDataPrompt?>(null)
+
   /** 同一条片子播完不应该反复触发「下一个」 */
   private var endHandled = false
 
@@ -267,17 +272,14 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
     }
 
     // 移动数据网络提醒：整场视界流只确认一次；确认前不建池 / 不 prepare，避免预加载偷跑流量。
+    // 弹窗改为状态驱动的 Compose 组件（与播放器同一套主题），setContent 里渲染。
     if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, items.firstOrNull()?.url, alreadyConfirmed = false)) {
       playbackAllowed = false
-      window.decorView.post {
-        if (isFinishing || isDestroyed) return@post
-        MobileDataPlaybackGuard.showDialog(
-          activity = this,
-          preferences = playerPreferences,
-          onContinue = { playbackAllowed = true },
-          onCancel = { finish() },
-        )
-      }
+      mobileDataPrompt = MobileDataPrompt(
+        uri = items.firstOrNull()?.url ?: "",
+        onContinue = { playbackAllowed = true },
+        onCancel = { finish() },
+      )
     }
 
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -472,6 +474,15 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
             if (resume > 1.0) restoreSeek(resume)
           }
         }
+
+        // 移动数据提醒（Compose 三按钮弹窗，与播放器同一套主题）
+        MobileDataWarningDialog(
+          prompt = mobileDataPrompt,
+          onDismiss = { mobileDataPrompt = null },
+          onNeverAsk = {
+            runCatching { playerPreferences.warnOnMobileData.set(false) }
+          },
+        )
 
         Box(
           modifier = Modifier

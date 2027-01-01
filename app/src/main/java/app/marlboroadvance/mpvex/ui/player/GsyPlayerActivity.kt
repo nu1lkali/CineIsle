@@ -577,6 +577,7 @@ class GsyPlayerActivity : ComponentActivity() {
       MobileDataPlaybackGuard.showDialog(
         activity = this,
         preferences = playerPreferences,
+        uri = currentUri?.toString(),
         onContinue = {
           mobileDataConfirmed = true
           startSession(positionMs, forceRestore, playFromStart)
@@ -716,6 +717,7 @@ class GsyPlayerActivity : ComponentActivity() {
       MobileDataPlaybackGuard.showDialog(
         activity = this,
         preferences = playerPreferences,
+        uri = playlist[index].toString(),
         onContinue = {
           mobileDataConfirmed = true
           playIndex(index)

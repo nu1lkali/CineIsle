@@ -5285,7 +5285,11 @@ android {
     //     NetworkTransportMonitor == CELLULAR 且片源为远程 http(s) 流时，起播前弹三按钮框
     //     （继续播放 / 取消播放 / 不再提示）；设置页「播放器 → 常规」新增总开关，
     //     「不再提示」写同一个偏好键。覆盖 mpv / GSY / VLC / 视界流四个播放入口。
-    versionCode = 4097
+    // versionName 1.7.25 / 4098（修包轮，不涨名）：移动数据提醒补「内网地址」提示 ——
+    //     片源主机是 RFC1918 / 回环 / .local 等内网地址时，提醒弹窗与 mpv 40s 起播看门狗
+    //     卡片都会注明「移动数据网络下通常无法访问，可能一直加载」，不再让用户对着
+    //     无限转圈猜原因（LAN IP 在蜂窝网络下本来就路由不到）。
+    versionCode = 4098
     versionName = "1.7.25"
 
     vectorDrawables {

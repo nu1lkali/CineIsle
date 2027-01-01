@@ -696,6 +696,7 @@
   <string name="mobile_data_warning_continue">继续播放</string>
   <string name="mobile_data_warning_cancel">取消播放</string>
   <string name="mobile_data_warning_never">不再提示</string>
+  <string name="mobile_data_warning_lan_hint">该片源服务器是局域网地址（如 192.168.x.x），移动数据网络下通常无法访问，可能会一直加载。</string>
   <string name="pref_media_source_pref_title">多版本优先选择</string>
   <string name="pref_media_source_pref_summary">同一影片存在多个版本时按此规则自动选择</string>
   <string name="media_source_pref_default">跟随服务器默认版本</string>
