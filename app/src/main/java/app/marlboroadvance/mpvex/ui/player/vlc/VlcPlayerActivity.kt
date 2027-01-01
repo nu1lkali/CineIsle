@@ -120,6 +120,7 @@ import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.presentation.components.PlayerSheet
 import app.marlboroadvance.mpvex.ui.browser.emby.EmbyPlaybackReporter
 import app.marlboroadvance.mpvex.ui.player.AudioRouteWatcher
+import app.marlboroadvance.mpvex.ui.player.MobileDataPlaybackGuard
 import app.marlboroadvance.mpvex.ui.player.PipAutoHome
 import app.marlboroadvance.mpvex.ui.player.SleepTimerController
 import app.marlboroadvance.mpvex.ui.player.SleepTimerState
@@ -170,6 +171,9 @@ import kotlin.math.roundToInt
  */
 class VlcPlayerActivity : ComponentActivity(), KoinComponent {
   private val prefs: VlcPreferences by inject()
+
+  /** 移动数据提醒等全局播放偏好（与 mpv / GSY / 视界流共用同一份）。 */
+  private val playerPreferences: PlayerPreferences by inject()
   private val sleepTimer: SleepTimerController by inject()
 
   /** 本页对定时器的绑定令牌（见 SleepTimerController.detach 的注释）。 */
@@ -194,6 +198,7 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
   private var videoLayoutRef: VLCVideoLayout? = null
   private var surfaceReady = false
   private var hasStarted = false
+  private var mobileDataConfirmed = false
   private var enteringPip = false
   /** 系统文件选择器打开期间不要因为 onStop 把播放暂停（回来后用户会以为卡住了）。 */
   private var pickerOpen = false
@@ -292,11 +297,19 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
     super.onNewIntent(intent)
     setIntent(intent)
     readIntent(intent)
+    // 新的播放请求 = 新的播放会话
+    mobileDataConfirmed = false
     currentIndex = intent.getIntExtra("playlist_index", 0)
       .coerceIn(0, (playlist.size - 1).coerceAtLeast(0))
     if (surfaceReady) {
-      startEmbyReporting(intent)
-      loadCurrent()
+      confirmMobileDataIfNeeded(
+        uri = playlist.getOrNull(currentIndex),
+        onAllowed = {
+          startEmbyReporting(intent)
+          loadCurrent()
+        },
+        onCancelled = { finish() },
+      )
     } else {
       hasStarted = false
     }
@@ -347,11 +360,42 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
       if (!hasStarted && !isFinishing && !isDestroyed) {
         hasStarted = true
         if (mediaPlayer != null) {
-          applyAspectPreference()
-          startEmbyReporting(intent)
-          loadCurrent()
+          confirmMobileDataIfNeeded(
+            uri = playlist.getOrNull(currentIndex),
+            onAllowed = {
+              if (!isFinishing && !isDestroyed && mediaPlayer != null) {
+                applyAspectPreference()
+                startEmbyReporting(intent)
+                loadCurrent()
+              }
+            },
+            onCancelled = { finish() },
+          )
         }
       }
+    }
+  }
+
+  /**
+   * 移动数据提醒门控：需要确认时弹三按钮框，取消由调用方决定是退出页面还是保持当前播放。
+   */
+  private fun confirmMobileDataIfNeeded(
+    uri: android.net.Uri?,
+    onAllowed: () -> Unit,
+    onCancelled: () -> Unit,
+  ) {
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri?.toString(), mobileDataConfirmed)) {
+      MobileDataPlaybackGuard.showDialog(
+        activity = this,
+        preferences = playerPreferences,
+        onContinue = {
+          mobileDataConfirmed = true
+          onAllowed()
+        },
+        onCancel = onCancelled,
+      )
+    } else {
+      onAllowed()
     }
   }
 
@@ -794,8 +838,14 @@ class VlcPlayerActivity : ComponentActivity(), KoinComponent {
 
   private fun playIndex(index: Int) {
     if (index !in playlist.indices) return
-    currentIndex = index
-    loadCurrent()
+    confirmMobileDataIfNeeded(
+      uri = playlist[index],
+      onAllowed = {
+        currentIndex = index
+        loadCurrent()
+      },
+      onCancelled = {},
+    )
   }
 
   /** 横竖屏切换：与 mpv 播放页的旋转键同义，解决系统自动旋转关掉时无法横屏。 */

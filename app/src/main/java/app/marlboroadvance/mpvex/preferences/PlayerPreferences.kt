@@ -291,6 +291,14 @@ class PlayerPreferences(
   val showPlayerNetSpeed = preferenceStore.getBoolean("show_player_net_speed", true)
 
   /**
+   * 使用移动数据网络播放网络视频前，是否弹出流量提醒（默认开）。
+   *
+   * 弹窗里的「不再提示」也是写这个键（置 false），与设置页的开关是同一份状态；
+   * 用户之后想恢复提醒，在设置里重新打开即可。仅对 http(s) 远程流生效，本地文件不提示。
+   */
+  val warnOnMobileData = preferenceStore.getBoolean("warn_on_mobile_data", true)
+
+  /**
    * GIF 录制的输出宽度（px，等比缩放）。
    *
    * GIF 只有 256 色，宽度就是「清晰度 ↔ 体积」的主开关，而体积是**按宽度平方**涨的：

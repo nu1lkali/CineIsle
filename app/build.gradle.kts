@@ -5281,8 +5281,12 @@ android {
     //     （无 HDR10+ 动态元数据，PQ 非 DV 降级 HDR10）；mpv 兜底路径经 FeedHdrFormatDetector
     //     监听同一套 mpv 属性。结果写入 FeedViewModel.hdrFormat，FeedScreen 顶栏标题右侧
     //     复用 HDRFormatBadge，随控件显隐，SDR / UNKNOWN 不占位。
-    versionCode = 4096
-    versionName = "1.7.24"
+    // versionName 1.7.25 / 4097（功能轮，末段 +1）：移动数据网络播放提醒 ——
+    //     NetworkTransportMonitor == CELLULAR 且片源为远程 http(s) 流时，起播前弹三按钮框
+    //     （继续播放 / 取消播放 / 不再提示）；设置页「播放器 → 常规」新增总开关，
+    //     「不再提示」写同一个偏好键。覆盖 mpv / GSY / VLC / 视界流四个播放入口。
+    versionCode = 4097
+    versionName = "1.7.25"
 
     vectorDrawables {
       useSupportLibrary = true

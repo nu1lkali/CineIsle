@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SdCard
+import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storage
@@ -829,6 +830,29 @@ object PlayerPreferencesScreen : Screen {
                       "Screen stays awake while video is paused"
                     else
                       "Screen can turn off while video is paused",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+
+              val warnOnMobileData by preferences.warnOnMobileData.collectAsState()
+              SwitchPreference(
+                icon = {
+                  Icon(
+                    Icons.Outlined.SignalCellularAlt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                value = warnOnMobileData,
+                onValueChange = preferences.warnOnMobileData::set,
+                modifier = Modifier.settingsAnchor(R.string.pref_mobile_data_warning_title),
+                title = { Text(stringResource(R.string.pref_mobile_data_warning_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                summary = {
+                  Text(
+                    stringResource(R.string.pref_mobile_data_warning_summary),
                     color = MaterialTheme.colorScheme.outline,
                   )
                 },

@@ -329,6 +329,13 @@ internal val generatedSearchablePreferences: List<SearchablePreference> = buildL
         screen = PlayerPreferencesScreen,
     ))
     add(SearchablePreference(
+        titleRes = R.string.pref_mobile_data_warning_title,
+        summaryRes = R.string.pref_mobile_data_warning_summary,
+        screenKeywords = listOf("移动数据", "流量", "cellular", "mobile data", "流量提醒"),
+        category = "常规",
+        screen = PlayerPreferencesScreen,
+    ))
+    add(SearchablePreference(
         titleRes = R.string.pref_player_save_position_on_quit,
         category = "常规",
         screen = PlayerPreferencesScreen,

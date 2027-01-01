@@ -196,6 +196,9 @@ class GsyPlayerActivity : ComponentActivity() {
   /** 当前标题（`setUp` 与「标题为空就别留空底栏」都要用） */
   private var videoTitle: String = ""
 
+  /** 本次播放会话是否已经确认过移动数据提醒（同一会话内切集不再重复弹窗）。 */
+  private var mobileDataConfirmed = false
+
   // ── 本次播放的队列（由 [PlayerHandoff] 灌入，切集时在页内自行维护）──
   private var playlist: List<Uri> = emptyList()
   private var titles: List<String> = emptyList()
@@ -391,7 +394,7 @@ class GsyPlayerActivity : ComponentActivity() {
 
     // 续播 / 起播；显式「从头播放」时带 play_from_start，重建播放页（换渲染方式）时带
     // gsy_restore_position，此时不受「续播到上次位置」开关影响。
-    startSession(
+    startSessionWithMobileDataCheck(
       positionMs = intent.getIntExtra("position", 0).toLong(),
       forceRestore = intent.getBooleanExtra(EXTRA_RESTORE_POSITION, false),
       playFromStart = intent.getBooleanExtra("play_from_start", false),
@@ -489,6 +492,8 @@ class GsyPlayerActivity : ComponentActivity() {
     setIntent(intent)
     val view = player ?: return
     if (!readSession(intent)) return
+    // 新的播放请求 = 新的播放会话
+    mobileDataConfirmed = false
 
     // 换片子了，上一部的外挂字幕不再适用
     clearSubtitle()
@@ -497,7 +502,7 @@ class GsyPlayerActivity : ComponentActivity() {
     configurePlayer(view)
     applyTitlePlacement(view)
     bindControls(view)
-    startSession(
+    startSessionWithMobileDataCheck(
       positionMs = intent.getIntExtra("position", 0).toLong(),
       forceRestore = true,
       playFromStart = intent.getBooleanExtra("play_from_start", false),
@@ -558,6 +563,29 @@ class GsyPlayerActivity : ComponentActivity() {
     // Emby 收藏态：extras 的 key 与 mpv 播放页完全一致，直接交给那个单例去拉
     EmbyPlayerActions.bind(source)
     return true
+  }
+
+  /**
+   * 起播前的移动数据提醒门控：通过后走 [startSession]；取消则直接退出本页。
+   */
+  private fun startSessionWithMobileDataCheck(
+    positionMs: Long,
+    forceRestore: Boolean,
+    playFromStart: Boolean,
+  ) {
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, currentUri?.toString(), mobileDataConfirmed)) {
+      MobileDataPlaybackGuard.showDialog(
+        activity = this,
+        preferences = playerPreferences,
+        onContinue = {
+          mobileDataConfirmed = true
+          startSession(positionMs, forceRestore, playFromStart)
+        },
+        onCancel = { finish() },
+      )
+    } else {
+      startSession(positionMs, forceRestore, playFromStart)
+    }
   }
 
   /**
@@ -682,6 +710,20 @@ class GsyPlayerActivity : ComponentActivity() {
   private fun playIndex(index: Int) {
     if (index !in playlist.indices) return
     val target = activePlayer ?: return
+
+    // 切集同样走移动数据提醒（本次会话已确认过则不再弹）；取消时保持当前这一集不动。
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, playlist[index].toString(), mobileDataConfirmed)) {
+      MobileDataPlaybackGuard.showDialog(
+        activity = this,
+        preferences = playerPreferences,
+        onContinue = {
+          mobileDataConfirmed = true
+          playIndex(index)
+        },
+        onCancel = {},
+      )
+      return
+    }
 
     currentIndex = index
     currentUri = playlist[index]

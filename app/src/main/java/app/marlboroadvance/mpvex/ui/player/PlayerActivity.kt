@@ -154,6 +154,12 @@ open class PlayerActivity :
    */
   private val hdrFormatDetector = HDRFormatDetector()
 
+  /**
+   * 本次播放会话已经确认过移动数据提醒（点过「继续播放」/「不再提示」）。
+   * 同一会话里的切集 / 重试不再重复弹窗；新的播放请求（onNewIntent）会重置。
+   */
+  private var mobileDataConfirmed = false
+
   // ==================== Dependency Injection ====================
 
   /**
@@ -940,7 +946,7 @@ open class PlayerActivity :
     if (preflightError != null) {
       viewModel.showPlaybackError(preflightError)
     } else {
-      getPlayableUri(intent)?.let { uri -> startPlayback(uri) }
+      getPlayableUri(intent)?.let { uri -> requestStartPlayback(uri) }
     }
 
     // Only set orientation immediately if NOT in Video mode
@@ -954,6 +960,26 @@ open class PlayerActivity :
 
     window.attributes.layoutInDisplayCutoutMode =
       WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+  }
+
+  /**
+   * 起播前的移动数据提醒门控：移动数据网络 + 远程 http(s) 流 + 用户没关提醒时先弹三按钮框。
+   * 只挡 `loadfile`，mpv 内核已在 `onCreate` 同步初始化完毕，不影响 SurfaceView 时序。
+   */
+  private fun requestStartPlayback(uri: String) {
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri, mobileDataConfirmed)) {
+      MobileDataPlaybackGuard.showDialog(
+        activity = this,
+        preferences = playerPreferences,
+        onContinue = {
+          mobileDataConfirmed = true
+          startPlayback(uri)
+        },
+        onCancel = { finish() },
+      )
+    } else {
+      startPlayback(uri)
+    }
   }
 
   /**
@@ -1044,19 +1070,19 @@ open class PlayerActivity :
   private fun retryPlayback(uri: String) {
     // 本地文件 / content:// / 本地 ISO 代理（127.0.0.1）：不需要探测，直接播
     if (!uri.startsWith("http://") && !uri.startsWith("https://")) {
-      startPlayback(uri)
+      requestStartPlayback(uri)
       return
     }
     lifecycleScope.launch {
       val probe = withContext(Dispatchers.IO) { EmbyClient.probeStreamUrl(uri) }
       when (probe) {
         // 用探测跟完 302 后的最终地址：省得内核自己再跳一次，也避免「内核不跟 302」
-        is StreamProbe.Ok -> startPlayback(probe.finalUrl)
+        is StreamProbe.Ok -> requestStartPlayback(probe.finalUrl)
         // 明确不可播：不调 playFile ⇒ mpv 不会去碰死链 ⇒ 不会 native 崩溃，
         // 改成界面上的一张错误卡片（用户能看到原因，而不是整个 App 消失）。
         is StreamProbe.Denied -> viewModel.showPlaybackError(probe.message)
-        // 探不出来照样试：走 [startPlayback] 是为了重新挂上起播看门狗 + JNI 兜底
-        StreamProbe.Unknown -> startPlayback(uri)
+        // 探不出来照样试：走 [requestStartPlayback] 是为了重新挂上起播看门狗 + JNI 兜底
+        StreamProbe.Unknown -> requestStartPlayback(uri)
       }
     }
   }
@@ -5547,6 +5573,8 @@ private fun cancelAutoplayCountdown() {
 
     // Update the intent first so getFileName uses the new intent data
     setIntent(intent)
+    // 新的播放请求 = 新的播放会话，移动数据提醒需要重新确认
+    mobileDataConfirmed = false
 
     // 本页是 singleTask，第二次「起播放」走的是这里而不是 onCreate，
     // 所以默认内核的转交判断也得在这儿兜一次，否则「默认内核 = GSY」只在冷启动生效。
@@ -5763,13 +5791,28 @@ private fun cancelAutoplayCountdown() {
 
     viewModel.onLoadingNewFile()
     getPlayableUriForEngine(intent)?.let { uri ->
-      // Avoid blocking UI thread while mpv opens network streams (e.g., HLS).
-      lifecycleScope.launch(Dispatchers.Default) {
-        trimDiskCacheBeforeLoad()
-        // ⭐⭐ 只有仍是本次请求才能 loadfile：被更新的请求顶掉的旧协程必须直接丢弃，
-        // 否则上一场视频会在新请求之后晚到并覆盖画面（串台）。
-        if (loadGeneration != playbackLoadGeneration) return@launch
-        PlayerLib.command("loadfile", uri)
+      val startLoad = {
+        // Avoid blocking UI thread while mpv opens network streams (e.g., HLS).
+        lifecycleScope.launch(Dispatchers.Default) {
+          trimDiskCacheBeforeLoad()
+          // ⭐⭐ 只有仍是本次请求才能 loadfile：被更新的请求顶掉的旧协程必须直接丢弃，
+          // 否则上一场视频会在新请求之后晚到并覆盖画面（串台）。
+          if (loadGeneration != playbackLoadGeneration) return@launch
+          PlayerLib.command("loadfile", uri)
+        }
+      }
+      if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, uri, mobileDataConfirmed)) {
+        MobileDataPlaybackGuard.showDialog(
+          activity = this,
+          preferences = playerPreferences,
+          onContinue = {
+            mobileDataConfirmed = true
+            startLoad()
+          },
+          onCancel = { finish() },
+        )
+      } else {
+        startLoad()
       }
     }
   }
@@ -6459,6 +6502,21 @@ private fun cancelAutoplayCountdown() {
     // All items are loaded - just validate index and load directly
     if (index < 0 || index >= playlist.size) {
       Log.e(TAG, "Invalid playlist index: $index (playlist size: ${playlist.size})")
+      return
+    }
+    // 切集同样可能落在移动数据网络（例如 Wi-Fi 播到一半切到了蜂窝）：
+    // 本次会话已经确认过就不再打扰；取消只是不切这一集，当前播放保持不动。
+    val target = playlist[index]
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, target.toString(), mobileDataConfirmed)) {
+      MobileDataPlaybackGuard.showDialog(
+        activity = this,
+        preferences = playerPreferences,
+        onContinue = {
+          mobileDataConfirmed = true
+          loadPlaylistItem(index)
+        },
+        onCancel = {},
+      )
       return
     }
     // 切集了：记忆键要跟着换成新一集所属的剧，否则会把上一部剧的速度记到这部剧名下

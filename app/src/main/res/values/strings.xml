@@ -707,6 +707,13 @@
   <string name="pref_show_player_battery_summary">Show the battery icon and percentage (turns red below 15%%)</string>
   <string name="pref_show_player_net_speed_title">Show network speed</string>
   <string name="pref_show_player_net_speed_summary">Shows the current network loading speed next to the clock and battery. Only network sources have a reading.</string>
+  <string name="pref_mobile_data_warning_title">Warn on mobile data</string>
+  <string name="pref_mobile_data_warning_summary">Ask before playing a network video over cellular data</string>
+  <string name="mobile_data_warning_dialog_title">Mobile data in use</string>
+  <string name="mobile_data_warning_dialog_message">You are playing a video over mobile data. This will consume your data allowance. Continue?</string>
+  <string name="mobile_data_warning_continue">Continue playing</string>
+  <string name="mobile_data_warning_cancel">Cancel playback</string>
+  <string name="mobile_data_warning_never">Don\'t ask again</string>
   <string name="pref_media_source_pref_title">Preferred version</string>
   <string name="pref_media_source_pref_summary">When a title has multiple versions, pick one automatically by this rule</string>
   <string name="media_source_pref_default">Follow server default</string>

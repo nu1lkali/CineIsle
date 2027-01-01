@@ -689,6 +689,13 @@
   <string name="pref_show_player_battery_summary">在控制栏显示电池图标与电量百分比（低于 15%% 时标红）</string>
   <string name="pref_show_player_net_speed_title">显示网络速度</string>
   <string name="pref_show_player_net_speed_summary">仅网络片源有读数</string>
+  <string name="pref_mobile_data_warning_title">移动数据网络提醒</string>
+  <string name="pref_mobile_data_warning_summary">使用移动数据播放网络视频前提示，避免消耗流量</string>
+  <string name="mobile_data_warning_dialog_title">正在使用移动数据</string>
+  <string name="mobile_data_warning_dialog_message">当前处于移动数据网络，播放视频会消耗数据流量，是否继续？</string>
+  <string name="mobile_data_warning_continue">继续播放</string>
+  <string name="mobile_data_warning_cancel">取消播放</string>
+  <string name="mobile_data_warning_never">不再提示</string>
   <string name="pref_media_source_pref_title">多版本优先选择</string>
   <string name="pref_media_source_pref_summary">同一影片存在多个版本时按此规则自动选择</string>
   <string name="media_source_pref_default">跟随服务器默认版本</string>

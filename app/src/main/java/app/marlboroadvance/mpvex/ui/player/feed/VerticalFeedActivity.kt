@@ -55,6 +55,7 @@ import app.marlboroadvance.mpvex.domain.emby.EmbyRepository
 import app.marlboroadvance.mpvex.preferences.PlayerPreferences
 import app.marlboroadvance.mpvex.privacy.AppBackgroundBlurController
 import app.marlboroadvance.mpvex.ui.player.HDRFormat
+import app.marlboroadvance.mpvex.ui.player.MobileDataPlaybackGuard
 import app.marlboroadvance.mpvex.ui.theme.MpvexTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -153,6 +154,13 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
 
   private var tickerJob: Job? = null
   private var isExiting = false
+
+  /**
+   * 视界流页面的起播门控：移动数据网络下等用户在提醒框里确认后才为 true。
+   * 门控关闭期间所有起播路径（池子 prepare / mpv 起播 / 重载 / 自动续播）都不执行，
+   * 避免相邻页预加载在用户点「取消播放」前就把流量花出去。
+   */
+  private var playbackAllowed by mutableStateOf(true)
 
   /** 同一条片子播完不应该反复触发「下一个」 */
   private var endHandled = false
@@ -258,6 +266,20 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
       return
     }
 
+    // 移动数据网络提醒：整场视界流只确认一次；确认前不建池 / 不 prepare，避免预加载偷跑流量。
+    if (MobileDataPlaybackGuard.shouldConfirm(this, playerPreferences, items.firstOrNull()?.url, alreadyConfirmed = false)) {
+      playbackAllowed = false
+      window.decorView.post {
+        if (isFinishing || isDestroyed) return@post
+        MobileDataPlaybackGuard.showDialog(
+          activity = this,
+          preferences = playerPreferences,
+          onContinue = { playbackAllowed = true },
+          onCancel = { finish() },
+        )
+      }
+    }
+
     WindowCompat.setDecorFitsSystemWindows(window, false)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -333,7 +355,9 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
 
         // 预加载：页码一变（含滑动途中）就把窗口内三页备好、接好画面。
         // 这是「滑过去就有画面」的来源，所以必须跟着实时页码走，不能等落定。
-        LaunchedEffect(pagerState.currentPage, viewModel.items.size) {
+        LaunchedEffect(pagerState.currentPage, viewModel.items.size, playbackAllowed) {
+          // 移动数据提醒还没确认：一帧都不 prepare，等确认后这个 effect 会重跑
+          if (!playbackAllowed) return@LaunchedEffect
           val page = pagerState.currentPage
           // 页码一变（哪怕还在滑动途中）就先把 mpv 那条停掉：相邻页这一刻要接手播放，
           // 两边同时出声就是双音轨。**必须先停 mpv 再让池子起播** —— 顺序反了会有
@@ -380,11 +404,12 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
         // 落定 → 「当前条」。用 settledPage 而不是 currentPage：后者在滑动途中一直在变，
         // 而且会被上面那种布局副作用带偏；前者只在真正吸附停稳后才动，语义恰好就是
         // 「用户现在停在哪一条」。标题、进度、自动续播都以它为准。
-        LaunchedEffect(pagerState) {
+        LaunchedEffect(pagerState, playbackAllowed) {
           snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
               if (orientationLock) return@collect
+              if (!playbackAllowed) return@collect
               if (page != viewModel.index) viewModel.syncFromPager(page)
               // syncFromPager 刚把 index 换过来，这里立刻用该页实例上的真实值把整套
               // 状态盖回去 —— 同一帧内完成，界面就没有「进度条先塌成细线、再被撑回来」
@@ -397,7 +422,8 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
         }
 
         // 下标 → 页码。自动播完下一个时由这里把画面滚过去。
-        LaunchedEffect(viewModel.index) {
+        LaunchedEffect(viewModel.index, playbackAllowed) {
+          if (!playbackAllowed) return@LaunchedEffect
           val target = viewModel.index
           // 自动续播走的是「改下标 → 滚过去」这条路，不经过 settledPage，所以这里
           // 也得回填一次 —— 否则滚过去的那小半秒里，进度条显示的还是上一条的数值。
@@ -426,7 +452,8 @@ class VerticalFeedActivity : ComponentActivity(), FeedPlayerController, FeedGest
         }
 
         // 换片令牌：只处理「重载」这一件事（初始进入时 token 为 0，不能误伤）
-        LaunchedEffect(viewModel.playToken) {
+        LaunchedEffect(viewModel.playToken, playbackAllowed) {
+          if (!playbackAllowed) return@LaunchedEffect
           if (viewModel.playToken == 0) return@LaunchedEffect
           val item = viewModel.current ?: return@LaunchedEffect
           val resume = viewModel.consumeReloadSeek()
